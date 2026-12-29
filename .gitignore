@@ -6,6 +6,8 @@ dist/
 plugger.lock
 .DS_Store
 .swiftpm/
+__pycache__/
+*.pyc
 hosts/macos-swiftui/.build/
 plugin/runtime/ferro-memories-macos-arm64
 plugin/runtime/ferro-memories-linux-aarch64
