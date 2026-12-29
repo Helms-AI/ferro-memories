@@ -52,13 +52,29 @@ struct AuditLogRow: Identifiable, Sendable {
     let blocked: Bool
 }
 
-enum GraphNodeCategory: String, Sendable {
+enum GraphNodeCategory: String, Sendable, CaseIterable {
     case atom = "Atom"
     case file = "File"
     case errorSig = "ErrorSig"
+    case commit = "Commit"
     case harness = "Harness"
     case peer = "Peer"
     case rule = "Rule"
+}
+
+enum GraphTopologyMode: String, CaseIterable, Identifiable, Sendable {
+    case neuralSphere = "Neural Sphere"
+    case fourStrata = "4-Strata Stack"
+    case gitTimeline = "Git Timeline"
+    case vaultIslands = "Vault Islands"
+
+    var id: String { rawValue }
+}
+
+struct Vec3D: Sendable, Equatable {
+    var x: Double
+    var y: Double
+    var z: Double
 }
 
 struct KnowledgeGraphNode: Identifiable, Sendable {
@@ -68,12 +84,16 @@ struct KnowledgeGraphNode: Identifiable, Sendable {
     let subtitle: String
     let body: String
     let category: GraphNodeCategory
+    let atomKind: AtomKind?
     let atomId: String?
+    let vaultId: String
     let ring: Int
+    let stratumLayer: Int // 0 = Hippocampus/Entity, 1 = Code/Git, 2 = Neocortex, 3 = Working/Primed
+    let commitOrder: Double // -1.0 (oldest) .. +1.0 (newest)
     let freshness: String
     let weight: Double
-    let xFrac: Double
-    let yFrac: Double
+    let tokenCost: Int
+    let spherePos: Vec3D
 }
 
 struct KnowledgeGraphEdge: Identifiable, Sendable {
@@ -109,11 +129,19 @@ final class FerroMemoriesAppModel {
     var rememberPath: String = "src/core/router.ferro"
     var rememberErrorSig: String = ""
 
-    // Knowledge Graph
+    // Interactive 3D Knowledge Graph Explorer
     var selectedGraphNodeId: String = "atom_g004_sha256"
-    var graphHopDepth: Int = 1 // 0 = Off, 1 = 1-Hop, 2 = 2-Hop
-    var graphFilter: String = "All" // All, Atoms, Entities
-    var graphZoom: Double = 1.0
+    var graphSearchQuery: String = ""
+    var graphTopology: GraphTopologyMode = .neuralSphere
+    var graphHopDepth: Int = 1 // 0 = Focus, 1 = 1-Hop, 2 = 2-Hop
+    var graphFilter: String = "All" // All, Atoms, Code & Git, Drifted
+    var graphPathTargetId: String = ""
+    var graphYaw: Double = -0.38
+    var graphPitch: Double = 0.28
+    var graphZoom: Double = 1.04
+    var graphAutoOrbit: Bool = false
+    var graphBlastRadiusMode: Bool = false
+    var graphContextPackNotice: String = ""
 
     // Working Context & Search Debugger
     var workingContext: WorkingContext = WorkingContext()
@@ -480,48 +508,227 @@ final class FerroMemoriesAppModel {
         statusBanner = "Copied help --llms cheat sheet"
     }
 
-    // MARK: - Rich Multi-Type Knowledge Graph Projection
+    // MARK: - Rich 24-Node 3D Developer Knowledge Graph Projection & Search
+
+    func resetCameraForTopology(_ topology: GraphTopologyMode) {
+        graphAutoOrbit = false
+        switch topology {
+        case .neuralSphere:
+            graphYaw = -0.38; graphPitch = 0.28; graphZoom = 1.04
+        case .fourStrata:
+            graphYaw = -0.46; graphPitch = 0.34; graphZoom = 1.02
+        case .gitTimeline:
+            graphYaw = -0.22; graphPitch = 0.20; graphZoom = 1.04
+        case .vaultIslands:
+            graphYaw = -0.22; graphPitch = 0.22; graphZoom = 1.02
+        }
+    }
+
+    func positionForNode(_ node: KnowledgeGraphNode, topology: GraphTopologyMode) -> Vec3D {
+        switch topology {
+        case .neuralSphere:
+            return node.spherePos
+        case .fourStrata:
+            let yPlane: Double
+            switch node.stratumLayer {
+            case 3: yPlane = -0.58
+            case 2: yPlane = -0.18
+            case 1: yPlane = 0.22
+            default: yPlane = 0.58
+            }
+            return Vec3D(x: node.spherePos.x * 1.05, y: yPlane, z: node.spherePos.z * 1.05)
+        case .gitTimeline:
+            // Stratified 3D Git-Blame Archaeology along X = commitOrder (-0.90 .. +0.90)
+            let x = node.commitOrder * 0.90
+            switch node.category {
+            case .commit:
+                return Vec3D(x: x, y: 0.0, z: 0.0)
+            case .atom:
+                return Vec3D(x: x, y: -0.38 + node.spherePos.y * 0.24, z: node.spherePos.z * 0.48)
+            case .file:
+                return Vec3D(x: x, y: 0.30 + node.spherePos.y * 0.16, z: 0.18 + node.spherePos.z * 0.34)
+            case .errorSig:
+                return Vec3D(x: x, y: 0.62 + node.spherePos.x * 0.10, z: -0.22 + node.spherePos.z * 0.32)
+            case .harness, .peer, .rule:
+                return Vec3D(x: x, y: -0.66 + node.spherePos.x * 0.08, z: node.spherePos.z * 0.42)
+            }
+        case .vaultIslands:
+            // Separate 3D spatial security compartments: helms-ai (left), personal (upper center), isolated-client (right behind crimson wall)
+            if MemoryRouter.isIsolatedVault(node.vaultId) {
+                let yOffset = node.category == .atom ? -0.18 : 0.24
+                return Vec3D(x: 0.80 + node.spherePos.x * 0.10, y: yOffset, z: node.spherePos.z * 0.28)
+            }
+            if node.vaultId == "personal" {
+                return Vec3D(x: 0.06 + node.spherePos.x * 0.26, y: -0.48 + node.spherePos.y * 0.20, z: node.spherePos.z * 0.34)
+            }
+            return Vec3D(x: -0.52 + node.spherePos.x * 0.46, y: 0.14 + node.spherePos.y * 0.48, z: node.spherePos.z * 0.48)
+        }
+    }
 
     func buildKnowledgeGraph() -> (nodes: [KnowledgeGraphNode], edges: [KnowledgeGraphEdge]) {
         var nodes: [KnowledgeGraphNode] = [
-            // Central hub & core Neocortex atoms
-            KnowledgeGraphNode(id: "atom_g004_sha256", shortLabel: "FixPlaybook: G004", title: "Recompute FIPS 180-4 SHA-256 digests in plugger.lock on provider edits", subtitle: "blake3:9d4f7a18 · Ring 2 · pinned", body: "Resolves G004 lockfile governance verification failure across macOS, Linux, and Windows targets without loosening link_flags allowlists.", category: .atom, atomId: "atom_g004_sha256", ring: 2, freshness: "fresh", weight: 0.94, xFrac: 0.50, yFrac: 0.48),
-            KnowledgeGraphNode(id: "atom_ferro_pubfn", shortLabel: "Gotcha: pub fn -> str", title: "Export cross-namespace string constants as pub fn in Ferro v0.2.0", subtitle: "blake3:f665744b · Ring 2 · corroborated(3)", body: "Avoids self-host add %Buf 0, 0 codegen pitfall when sharing version or contract IDs across namespaces.", category: .atom, atomId: "atom_ferro_pubfn", ring: 2, freshness: "fresh", weight: 0.91, xFrac: 0.28, yFrac: 0.72),
-            KnowledgeGraphNode(id: "atom_synapse_novec", shortLabel: "Arch: Merkle-DAG Sync", title: "Sync signed Merkle-DAG atoms across Synapse, never raw embedding vectors", subtitle: "blake3:22aa54bb · Ring 2 · codeowners", body: "Prevents embedding-inversion leaks and allows each node to embed locally using Apple NaturalLanguage, CoreML, or Ollama.", category: .atom, atomId: "atom_synapse_novec", ring: 2, freshness: "fresh", weight: 0.89, xFrac: 0.72, yFrac: 0.30),
-            KnowledgeGraphNode(id: "atom_legacy_v01", shortLabel: "Superseded: v0.1 Blobs", title: "Legacy vector blob replication replaced by signed Merkle-DAG", subtitle: "blake3:1100fa89 · drifted(2) · superseded", body: "Deprecated v0.1 approach; 2 cited files modified since commit 4a91c02 and superseded by atom_synapse_novec.", category: .atom, atomId: "atom_legacy_v01", ring: 2, freshness: "drifted(2)", weight: 0.34, xFrac: 0.75, yFrac: 0.68),
-            KnowledgeGraphNode(id: "atom_mcp_boundary", shortLabel: "Decision: 1:1 CLI/MCP", title: "Keep MCP server strictly on stdio JSON-RPC 2.0 -> CLI dispatcher boundary", subtitle: "blake3:32ffd26d · Ring 2 · self", body: "Guarantees 1:1 GUI == CLI == MCP parity and enforces GuardedPipeline fail-closed rules in one process.", category: .atom, atomId: "atom_mcp_boundary", ring: 2, freshness: "fresh", weight: 0.88, xFrac: 0.50, yFrac: 0.16),
-            KnowledgeGraphNode(id: "atom_pref_tokens", shortLabel: "Pref: <=150 tok Prime", title: "Cap priming hooks at <= 150 tokens and search cards at 600 whole tokens", subtitle: "blake3:7c19e02a · Ring 1 · pinned", body: "Eliminates context-window tax using 2-step progressive disclosure (search compact cards -> get full body).", category: .atom, atomId: "atom_pref_tokens", ring: 1, freshness: "fresh", weight: 0.92, xFrac: 0.25, yFrac: 0.26),
+            // Core Neocortex Atoms (9 rich developer memories)
+            KnowledgeGraphNode(id: "atom_g004_sha256", shortLabel: "FixPlaybook: G004", title: "Recompute FIPS 180-4 SHA-256 digests in plugger.lock on provider edits", subtitle: "blake3:9d4f7a18 · Ring 2 · pinned · 19 recalls", body: "Resolves G004 lockfile governance verification failure across macOS, Linux, and Windows targets without loosening link_flags allowlists.", category: .atom, atomKind: .fixPlaybook, atomId: "atom_g004_sha256", vaultId: "helms-ai", ring: 2, stratumLayer: 3, commitOrder: 0.35, freshness: "fresh", weight: 0.94, tokenCost: 76, spherePos: Vec3D(x: 0.0, y: 0.0, z: 0.08)),
+            KnowledgeGraphNode(id: "atom_ferro_pubfn", shortLabel: "Gotcha: pub fn -> str", title: "Export cross-namespace string constants as pub fn in Ferro v0.2.0", subtitle: "blake3:f665744b · Ring 2 · corroborated(3)", body: "Avoids self-host add %Buf 0, 0 codegen pitfall when sharing version or contract IDs across namespaces.", category: .atom, atomKind: .gotcha, atomId: "atom_ferro_pubfn", vaultId: "helms-ai", ring: 2, stratumLayer: 2, commitOrder: 0.20, freshness: "fresh", weight: 0.91, tokenCost: 65, spherePos: Vec3D(x: -0.46, y: 0.36, z: 0.28)),
+            KnowledgeGraphNode(id: "atom_synapse_novec", shortLabel: "Arch: Merkle-DAG Sync", title: "Sync signed Merkle-DAG atoms across Synapse, never raw embedding vectors", subtitle: "blake3:22aa54bb · Ring 2 · codeowners", body: "Prevents embedding-inversion leaks and allows each node to embed locally using Apple NaturalLanguage, CoreML, or Ollama.", category: .atom, atomKind: .architecture, atomId: "atom_synapse_novec", vaultId: "helms-ai", ring: 2, stratumLayer: 2, commitOrder: 0.45, freshness: "fresh", weight: 0.89, tokenCost: 73, spherePos: Vec3D(x: 0.46, y: -0.28, z: 0.32)),
+            KnowledgeGraphNode(id: "atom_legacy_v01", shortLabel: "Superseded: v0.1 Blobs", title: "Legacy vector blob replication replaced by signed Merkle-DAG", subtitle: "blake3:1100fa89 · drifted(2) · superseded", body: "Deprecated v0.1 approach; 2 cited files modified since commit 4a91c02 and superseded by atom_synapse_novec.", category: .atom, atomKind: .architecture, atomId: "atom_legacy_v01", vaultId: "helms-ai", ring: 2, stratumLayer: 2, commitOrder: -0.82, freshness: "drifted(2)", weight: 0.34, tokenCost: 62, spherePos: Vec3D(x: 0.64, y: 0.34, z: -0.34)),
+            KnowledgeGraphNode(id: "atom_mcp_boundary", shortLabel: "Decision: 1:1 CLI/MCP", title: "Keep MCP server strictly on stdio JSON-RPC 2.0 -> CLI dispatcher boundary", subtitle: "blake3:32ffd26d · Ring 2 · self", body: "Guarantees 1:1 GUI == CLI == MCP parity and enforces GuardedPipeline fail-closed rules in one process.", category: .atom, atomKind: .decision, atomId: "atom_mcp_boundary", vaultId: "helms-ai", ring: 2, stratumLayer: 3, commitOrder: 0.55, freshness: "fresh", weight: 0.88, tokenCost: 74, spherePos: Vec3D(x: 0.04, y: -0.54, z: 0.24)),
+            KnowledgeGraphNode(id: "atom_termset_index", shortLabel: "FixPlaybook: O(1) Index", title: "Pre-tokenize code terms into O(1) Set index for < 10 ms Swift retrieval", subtitle: "blake3:81e0c4d2 · Ring 2 · 7 recalls", body: "Replaces per-query ICU String.contains scans with precomputed camelCase/snake_case term sets and 128-bit n-gram signatures.", category: .atom, atomKind: .fixPlaybook, atomId: "atom_termset_index", vaultId: "helms-ai", ring: 2, stratumLayer: 2, commitOrder: 0.78, freshness: "fresh", weight: 0.86, tokenCost: 84, spherePos: Vec3D(x: -0.34, y: -0.24, z: -0.46)),
+            KnowledgeGraphNode(id: "atom_pref_tokens", shortLabel: "Pref: <=150 tok Prime", title: "Cap priming hooks at <= 150 tokens and search cards at 600 whole tokens", subtitle: "blake3:7c19e02a · Ring 1 · pinned", body: "Eliminates context-window tax using 2-step progressive disclosure (search compact cards -> get full body).", category: .atom, atomKind: .preference, atomId: "atom_pref_tokens", vaultId: "personal", ring: 1, stratumLayer: 3, commitOrder: 0.50, freshness: "fresh", weight: 0.92, tokenCost: 76, spherePos: Vec3D(x: -0.52, y: -0.44, z: 0.16)),
+            KnowledgeGraphNode(id: "atom_open_winui", shortLabel: "OpenThread: Win/Linux", title: "Run native WinUI 3 & Wayland integration tests on target OS runners", subtitle: "blake3:4a99d10e · Ring 2 · aged", body: "Cross-compiled core objects and typed hosts are complete; schedule native Windows 11 and Linux Wayland runtime smoke tests.", category: .atom, atomKind: .openThread, atomId: "atom_open_winui", vaultId: "helms-ai", ring: 2, stratumLayer: 2, commitOrder: 0.92, freshness: "aged", weight: 0.72, tokenCost: 68, spherePos: Vec3D(x: 0.28, y: 0.56, z: -0.32)),
+            KnowledgeGraphNode(id: "atom_iso_canary", shortLabel: "Isolated: XENON_9942", title: "Client NDA billing architecture codename XENON_ISOLATED_9942", subtitle: "vault:isolated-client · Ring 0 · Isolated", body: "Strictly confined Ring-0 client workspace note; zero edges cross the isolation firewall into Auto or Personal vaults.", category: .atom, atomKind: .decision, atomId: "atom_iso_canary", vaultId: "isolated-client", ring: 0, stratumLayer: 0, commitOrder: 0.10, freshness: "fresh", weight: 0.84, tokenCost: 58, spherePos: Vec3D(x: 0.82, y: -0.14, z: -0.22)),
+            KnowledgeGraphNode(id: "ent_file_client_billing", shortLabel: "File: client-a/billing.ts", title: "client-a/billing.ts", subtitle: "Entity · Isolated Ring 0 File", body: "Isolated client repository file; connected only inside vault:isolated-client with zero cross-vault edges.", category: .file, atomKind: nil, atomId: nil, vaultId: "isolated-client", ring: 0, stratumLayer: 0, commitOrder: 0.12, freshness: "fresh", weight: 0.80, tokenCost: 30, spherePos: Vec3D(x: 0.84, y: 0.24, z: 0.18)),
 
-            // Linked Entity Nodes (File, ErrorSig, Harness, Peer, Rule)
-            KnowledgeGraphNode(id: "ent_file_lock", shortLabel: "File: plugger.lock", title: "plugger.lock", subtitle: "Entity · Source Manifest", body: "Compile-time zero-vtable DI manifest wiring @ferro/theme@1 and src/core/*.ferro across 3 targets.", category: .file, atomId: nil, ring: 2, freshness: "fresh", weight: 0.95, xFrac: 0.27, yFrac: 0.48),
-            KnowledgeGraphNode(id: "ent_err_g004", shortLabel: "ErrorSig: G004", title: "Governance Rule G004", subtitle: "Entity · Error Signature", body: "Triggered when plugger.lock SHA-256 digests drift or unallowlisted link_flags appear.", category: .errorSig, atomId: nil, ring: 2, freshness: "fresh", weight: 0.90, xFrac: 0.50, yFrac: 0.78),
-            KnowledgeGraphNode(id: "ent_harness_claude", shortLabel: "Harness: Claude Code", title: "Claude Code (~/.claude)", subtitle: "Entity · @ferro/harness-discovery@1", body: "Detected harness wired with stdio MCP, SKILL.md, and <=150-token priming hook.", category: .harness, atomId: nil, ring: 1, freshness: "fresh", weight: 0.85, xFrac: 0.12, yFrac: 0.14),
-            KnowledgeGraphNode(id: "ent_peer_alex", shortLabel: "Peer: @alex-studio", title: "Peer Node @alex-studio", subtitle: "Entity · Ring 2 Codeowner", body: "Corroborated G004 fix and Merkle-DAG architecture over refs/ferro/memories.", category: .peer, atomId: nil, ring: 2, freshness: "fresh", weight: 0.90, xFrac: 0.88, yFrac: 0.18),
-            KnowledgeGraphNode(id: "ent_rule_core", shortLabel: "Rule: .rules/core.md", title: "Rulebook .rules/core.md", subtitle: "Entity · Graduated Rule", body: "Canonical Rulebook projection governing Helms-AI/ferro-memories across Claude, Codex, and Antigravity.", category: .rule, atomId: nil, ring: 2, freshness: "fresh", weight: 0.98, xFrac: 0.12, yFrac: 0.84),
+            // Code & File Entities (5)
+            KnowledgeGraphNode(id: "ent_file_lock", shortLabel: "File: plugger.lock", title: "plugger.lock", subtitle: "Entity · Compile-Time DI Manifest", body: "Zero-vtable plugger lockfile binding @ferro/theme@1 and src/core/*.ferro across macOS, Linux, and Windows.", category: .file, atomKind: nil, atomId: nil, vaultId: "helms-ai", ring: 2, stratumLayer: 1, commitOrder: 0.30, freshness: "fresh", weight: 0.95, tokenCost: 34, spherePos: Vec3D(x: -0.50, y: 0.02, z: 0.38)),
+            KnowledgeGraphNode(id: "ent_file_router", shortLabel: "File: router.ferro", title: "src/core/router.ferro", subtitle: "Entity · 4-Layer EIP MemoryRouter", body: "Implements Hard Security Floor, .ferro-memories.toml, ordered User Rules, and Context Lens isolation.", category: .file, atomKind: nil, atomId: nil, vaultId: "helms-ai", ring: 2, stratumLayer: 1, commitOrder: 0.38, freshness: "fresh", weight: 0.90, tokenCost: 36, spherePos: Vec3D(x: -0.22, y: 0.24, z: -0.52)),
+            KnowledgeGraphNode(id: "ent_file_synapse", shortLabel: "File: synapse.ferro", title: "src/core/synapse.ferro", subtitle: "Entity · Ring 0-3 Merkle-DAG", body: "Enforces E_RING_VIOLATION on Ring 0 egress, path generalization, and vector_bytes_omitted: true.", category: .file, atomKind: nil, atomId: nil, vaultId: "helms-ai", ring: 2, stratumLayer: 1, commitOrder: 0.42, freshness: "fresh", weight: 0.92, tokenCost: 38, spherePos: Vec3D(x: 0.56, y: 0.04, z: 0.14)),
+            KnowledgeGraphNode(id: "ent_file_version", shortLabel: "File: version.ferro", title: "src/core/version.ferro", subtitle: "Entity · SemVer Lockstep", body: "Exports pub fn ferro_memories_version() -> str { \"0.1.0\" } and contract IDs cleanly across namespaces.", category: .file, atomKind: nil, atomId: nil, vaultId: "helms-ai", ring: 2, stratumLayer: 1, commitOrder: 0.15, freshness: "fresh", weight: 0.85, tokenCost: 32, spherePos: Vec3D(x: -0.74, y: 0.28, z: -0.10)),
+            KnowledgeGraphNode(id: "ent_file_engine", shortLabel: "File: CognitiveEngine.swift", title: "Sources/FerroMemoriesKit/CognitiveEngine.swift", subtitle: "Entity · Swift 6 Hybrid Index", body: "O(1) pre-tokenized BM25F term-set index + 128-bit char 3-gram bitmask scorer running < 3 ms.", category: .file, atomKind: nil, atomId: nil, vaultId: "helms-ai", ring: 2, stratumLayer: 1, commitOrder: 0.76, freshness: "fresh", weight: 0.87, tokenCost: 38, spherePos: Vec3D(x: -0.58, y: -0.18, z: -0.44)),
+
+            // Error Signatures (3)
+            KnowledgeGraphNode(id: "ent_err_g004", shortLabel: "ErrorSig: G004", title: "Governance Rule G004", subtitle: "Entity · Lockfile SHA-256 Gate", body: "Triggered when plugger.lock SHA-256 digest drifts or an unallowlisted linker flag appears.", category: .errorSig, atomKind: nil, atomId: nil, vaultId: "helms-ai", ring: 2, stratumLayer: 1, commitOrder: 0.32, freshness: "fresh", weight: 0.92, tokenCost: 28, spherePos: Vec3D(x: -0.04, y: 0.52, z: 0.36)),
+            KnowledgeGraphNode(id: "ent_err_ring0", shortLabel: "ErrorSig: E_RING_VIOLATION", title: "Hard Guard E_RING_VIOLATION", subtitle: "Entity · Ring-0 Sovereignty Error", body: "Fail-closed error emitted whenever a Ring-0 episode or local scratchpad attempts Synapse egress.", category: .errorSig, atomKind: nil, atomId: nil, vaultId: "helms-ai", ring: 0, stratumLayer: 0, commitOrder: 0.44, freshness: "fresh", weight: 0.95, tokenCost: 32, spherePos: Vec3D(x: 0.34, y: -0.06, z: 0.64)),
+            KnowledgeGraphNode(id: "ent_err_buf", shortLabel: "ErrorSig: add %Buf 0,0", title: "Ferro v0.2.0 Cross-NS Const Pitfall", subtitle: "Entity · Compiler Diagnostic", body: "Resolved permanently by exporting string constants as pub fn name() -> str.", category: .errorSig, atomKind: nil, atomId: nil, vaultId: "helms-ai", ring: 2, stratumLayer: 1, commitOrder: 0.18, freshness: "fresh", weight: 0.80, tokenCost: 26, spherePos: Vec3D(x: -0.34, y: 0.66, z: -0.04)),
+
+            // Git Commits (3)
+            KnowledgeGraphNode(id: "ent_commit_old", shortLabel: "Commit: 4a91c02", title: "Git Commit 4a91c02 (Pre-Merkle)", subtitle: "Entity · Historical Anchor", body: "Legacy commit where raw float vector replication was prototyped and subsequently superseded.", category: .commit, atomKind: nil, atomId: nil, vaultId: "helms-ai", ring: 2, stratumLayer: 1, commitOrder: -0.84, freshness: "aged", weight: 0.45, tokenCost: 22, spherePos: Vec3D(x: 0.78, y: 0.50, z: -0.08)),
+            KnowledgeGraphNode(id: "ent_commit_8233", shortLabel: "Commit: 8233b1b", title: "Git Commit 8233b1b (Phase 0/1 Core)", subtitle: "Entity · Active Anchor", body: "Canonical Git anchor for verified pure-Ferro core modules and 5-Trap TDD suite.", category: .commit, atomKind: nil, atomId: nil, vaultId: "helms-ai", ring: 2, stratumLayer: 1, commitOrder: 0.36, freshness: "fresh", weight: 0.90, tokenCost: 24, spherePos: Vec3D(x: 0.18, y: 0.24, z: -0.58)),
+            KnowledgeGraphNode(id: "ent_commit_8543", shortLabel: "Commit: 8543346", title: "Git Commit 8543346 (SwiftUI M2)", subtitle: "Entity · Active Anchor", body: "Native SwiftUI 6 app, FerroMemoriesKit O(1) index, and 20-verb 1:1 CLI/MCP release.", category: .commit, atomKind: nil, atomId: nil, vaultId: "helms-ai", ring: 2, stratumLayer: 1, commitOrder: 0.80, freshness: "fresh", weight: 0.88, tokenCost: 24, spherePos: Vec3D(x: -0.10, y: -0.56, z: -0.44)),
+
+            // Harnesses, Peer & Graduated Rule (4)
+            KnowledgeGraphNode(id: "ent_harness_claude", shortLabel: "Harness: Claude Code", title: "Claude Code (~/.claude)", subtitle: "Entity · @ferro/harness-discovery@1", body: "Detected harness wired with stdio MCP, SKILL.md, and <=150-token priming hook.", category: .harness, atomKind: nil, atomId: nil, vaultId: "personal", ring: 1, stratumLayer: 0, commitOrder: 0.62, freshness: "fresh", weight: 0.86, tokenCost: 28, spherePos: Vec3D(x: -0.78, y: -0.48, z: 0.04)),
+            KnowledgeGraphNode(id: "ent_harness_codex", shortLabel: "Harness: Codex CLI", title: "OpenAI Codex CLI (~/.codex)", subtitle: "Entity · @ferro/harness-discovery@1", body: "Detected harness ready for 1-click config.toml diff wiring and 150-token SessionStart priming.", category: .harness, atomKind: nil, atomId: nil, vaultId: "personal", ring: 1, stratumLayer: 0, commitOrder: 0.65, freshness: "fresh", weight: 0.82, tokenCost: 28, spherePos: Vec3D(x: -0.26, y: -0.76, z: 0.26)),
+            KnowledgeGraphNode(id: "ent_peer_alex", shortLabel: "Peer: @alex-studio", title: "Peer Node @alex-studio", subtitle: "Entity · Ring 2 Codeowner", body: "Corroborated G004 fix and Merkle-DAG architecture over refs/ferro/memories.", category: .peer, atomKind: nil, atomId: nil, vaultId: "helms-ai", ring: 2, stratumLayer: 0, commitOrder: 0.52, freshness: "fresh", weight: 0.90, tokenCost: 26, spherePos: Vec3D(x: 0.78, y: -0.46, z: 0.22)),
+            KnowledgeGraphNode(id: "ent_rule_core", shortLabel: "Rule: .rules/core.md", title: "Rulebook .rules/core.md", subtitle: "Entity · Graduated Rule", body: "Canonical Rulebook projection governing Helms-AI/ferro-memories across Claude, Codex, and Antigravity.", category: .rule, atomKind: nil, atomId: nil, vaultId: "helms-ai", ring: 2, stratumLayer: 0, commitOrder: 0.25, freshness: "fresh", weight: 0.98, tokenCost: 30, spherePos: Vec3D(x: -0.72, y: 0.62, z: 0.14)),
         ]
 
         let allEdges: [KnowledgeGraphEdge] = [
             KnowledgeGraphEdge(fromId: "atom_g004_sha256", toId: "ent_file_lock", relation: "applies_to"),
+            KnowledgeGraphEdge(fromId: "atom_g004_sha256", toId: "ent_file_router", relation: "impacts"),
             KnowledgeGraphEdge(fromId: "atom_g004_sha256", toId: "ent_err_g004", relation: "resolves"),
             KnowledgeGraphEdge(fromId: "atom_g004_sha256", toId: "atom_ferro_pubfn", relation: "corroborates"),
             KnowledgeGraphEdge(fromId: "atom_g004_sha256", toId: "atom_synapse_novec", relation: "links"),
             KnowledgeGraphEdge(fromId: "atom_g004_sha256", toId: "atom_mcp_boundary", relation: "links"),
+            KnowledgeGraphEdge(fromId: "atom_g004_sha256", toId: "ent_commit_8233", relation: "anchored_at"),
+            KnowledgeGraphEdge(fromId: "atom_ferro_pubfn", toId: "ent_file_version", relation: "applies_to"),
+            KnowledgeGraphEdge(fromId: "atom_ferro_pubfn", toId: "ent_err_buf", relation: "resolves"),
+            KnowledgeGraphEdge(fromId: "atom_ferro_pubfn", toId: "ent_rule_core", relation: "graduated_to"),
+            KnowledgeGraphEdge(fromId: "atom_synapse_novec", toId: "ent_file_synapse", relation: "applies_to"),
+            KnowledgeGraphEdge(fromId: "atom_synapse_novec", toId: "ent_err_ring0", relation: "enforces"),
             KnowledgeGraphEdge(fromId: "atom_synapse_novec", toId: "atom_legacy_v01", relation: "supersedes"),
             KnowledgeGraphEdge(fromId: "atom_synapse_novec", toId: "ent_peer_alex", relation: "corroborated_by"),
+            KnowledgeGraphEdge(fromId: "atom_legacy_v01", toId: "ent_file_synapse", relation: "drifted_on"),
+            KnowledgeGraphEdge(fromId: "atom_legacy_v01", toId: "ent_commit_old", relation: "anchored_at"),
             KnowledgeGraphEdge(fromId: "atom_mcp_boundary", toId: "atom_pref_tokens", relation: "enforces"),
+            KnowledgeGraphEdge(fromId: "atom_mcp_boundary", toId: "ent_commit_8543", relation: "anchored_at"),
+            KnowledgeGraphEdge(fromId: "atom_mcp_boundary", toId: "ent_harness_codex", relation: "wires"),
             KnowledgeGraphEdge(fromId: "atom_pref_tokens", toId: "ent_harness_claude", relation: "primes"),
-            KnowledgeGraphEdge(fromId: "atom_ferro_pubfn", toId: "ent_rule_core", relation: "graduated_to"),
+            KnowledgeGraphEdge(fromId: "atom_pref_tokens", toId: "ent_harness_codex", relation: "primes"),
+            KnowledgeGraphEdge(fromId: "atom_termset_index", toId: "ent_file_engine", relation: "applies_to"),
+            KnowledgeGraphEdge(fromId: "atom_termset_index", toId: "ent_commit_8543", relation: "anchored_at"),
+            KnowledgeGraphEdge(fromId: "atom_termset_index", toId: "atom_g004_sha256", relation: "accelerates"),
+            KnowledgeGraphEdge(fromId: "atom_open_winui", toId: "ent_commit_8543", relation: "tracks"),
+            KnowledgeGraphEdge(fromId: "ent_file_lock", toId: "ent_err_g004", relation: "triggers"),
+            KnowledgeGraphEdge(fromId: "atom_iso_canary", toId: "ent_file_client_billing", relation: "applies_to"),
         ]
 
+        // Respect Context Lens for Isolated Vault unless in Vault Islands topology (where isolation wall is showcased)
+        if activeLens != .isolated && graphTopology != .vaultIslands {
+            nodes.removeAll { MemoryRouter.isIsolatedVault($0.vaultId) }
+        }
         if graphFilter == "Atoms" {
             nodes = nodes.filter { $0.category == .atom }
-        } else if graphFilter == "Entities" {
-            let keep = Set(nodes.filter { $0.category != .atom || $0.id == selectedGraphNodeId }.map(\.id))
+        } else if graphFilter == "Code & Git" {
+            nodes = nodes.filter { $0.category == .file || $0.category == .errorSig || $0.category == .commit || $0.id == selectedGraphNodeId }
+        } else if graphFilter == "Drifted" {
+            let keep: Set<String> = ["atom_legacy_v01", "atom_synapse_novec", "ent_file_synapse", "ent_commit_old", "atom_open_winui"]
             nodes = nodes.filter { keep.contains($0.id) }
         }
+
         let validIds = Set(nodes.map(\.id))
         let edges = allEdges.filter { validIds.contains($0.fromId) && validIds.contains($0.toId) }
         return (nodes, edges)
+    }
+
+    func matchingGraphNodes(nodes: [KnowledgeGraphNode]) -> [KnowledgeGraphNode] {
+        let q = graphSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        let tokens = CodeTokenizer.tokenize(q)
+        let aliases = tokens.compactMap { CodeTokenizer.expandAlias($0) }
+        let allTerms = tokens + aliases
+        return nodes.compactMap { node -> (KnowledgeGraphNode, Int)? in
+            let hay = "\(node.shortLabel) \(node.title) \(node.subtitle) \(node.body) \(node.category.rawValue) \(node.vaultId) \(node.freshness)".lowercased()
+            var score = 0
+            for t in allTerms {
+                if node.shortLabel.lowercased().contains(t) { score += 5 }
+                if node.title.lowercased().contains(t) { score += 3 }
+                if hay.contains(t) { score += 1 }
+            }
+            return score > 0 ? (node, score) : nil
+        }
+        .sorted { $0.1 > $1.1 }
+        .map(\.0)
+    }
+
+    func shortestGraphPath(from startId: String, to goalId: String, edges: [KnowledgeGraphEdge]) -> [String] {
+        guard !startId.isEmpty, !goalId.isEmpty, startId != goalId else { return [] }
+        var adj: [String: [String]] = [:]
+        for e in edges {
+            adj[e.fromId, default: []].append(e.toId)
+            adj[e.toId, default: []].append(e.fromId)
+        }
+        var queue: [[String]] = [[startId]]
+        var visited: Set<String> = [startId]
+        while !queue.isEmpty {
+            let path = queue.removeFirst()
+            guard let cur = path.last else { continue }
+            for next in adj[cur] ?? [] {
+                if next == goalId { return path + [next] }
+                if visited.insert(next).inserted {
+                    queue.append(path + [next])
+                }
+            }
+        }
+        return []
+    }
+
+    func focusCameraOnNode(_ node: KnowledgeGraphNode) {
+        graphAutoOrbit = false
+        selectedGraphNodeId = node.id
+        let p = positionForNode(node, topology: graphTopology)
+        // Rotate yaw & pitch smoothly so the target node rotates toward +Z (front of the 3D sphere)
+        if abs(p.x) > 0.01 || abs(p.z) > 0.01 {
+            graphYaw = -atan2(p.x, max(0.25, p.z + 0.55)) * 0.65
+        }
+        graphPitch = max(-0.75, min(0.75, p.y * 0.45))
+    }
+
+    func applyGraphSearch(_ query: String, autoFocus: Bool = true) {
+        graphSearchQuery = query
+        let graph = buildKnowledgeGraph()
+        if autoFocus, let top = matchingGraphNodes(nodes: graph.nodes).first {
+            focusCameraOnNode(top)
+        }
+    }
+
+    func exportIlluminatedContextPack(nodes: [KnowledgeGraphNode], activeIds: Set<String>, budget: Int = 600) {
+        let chosen = nodes.filter { activeIds.contains($0.id) }.sorted { $0.weight > $1.weight }
+        var packed: [KnowledgeGraphNode] = []
+        var used = 16
+        for n in chosen {
+            if used + n.tokenCost <= budget {
+                used += n.tokenCost
+                packed.append(n)
+            }
+        }
+        let lines = packed.map { "- [\($0.category.rawValue) · \($0.freshness)] \($0.title): \($0.body)" }.joined(separator: "\n")
+        let payload = "# FerroMemories 3D Subgraph Context Pack (\(packed.count) nodes · \(used)/\(budget) tok · 0 truncated)\n\(lines)"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(payload, forType: .string)
+        graphContextPackNotice = "Copied \(packed.count)-node Context Pack (\(used)/\(budget) tok · 0 truncated)"
+        statusBanner = graphContextPackNotice
+        recordAudit(harness: "3D Graph", tool: "memories_briefing", detail: "Exported \(packed.count) connected nodes (\(used) tok)", status: "Allowed", blocked: false)
     }
 
     func activatedNodeIds(center: String, edges: [KnowledgeGraphEdge], depth: Int) -> Set<String> {
