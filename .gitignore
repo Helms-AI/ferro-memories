@@ -1,0 +1,12 @@
+.build/
+target/
+dist/
+*.o
+*.obj
+plugger.lock
+.DS_Store
+.swiftpm/
+hosts/macos-swiftui/.build/
+plugin/runtime/ferro-memories-macos-arm64
+plugin/runtime/ferro-memories-linux-aarch64
+plugin/runtime/ferro-memories-windows-x86_64.exe

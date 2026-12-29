@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: macos-15
+    env:
+      FERRO_VERSION: "v0.2.0"
+      FERRO_MACOS_ARM64_SHA256: "5fac3d3c0a88bba51ad91268bd02183be1607415c17e079d470855089118b10f"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify Rulebook Sync
+        run: node .rules/sync.mjs --check
+
+      - name: Verify SemVer & Pure-Ferro Core Parity
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          echo "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+          grep -Fq "pub fn ferro_memories_version() -> str { \"$VER\" }" src/core/version.ferro
+          grep -Fq "## [$VER]" CHANGELOG.md
+          test -z "$(find src/core tests -type f ! -name '*.ferro')"
+
+      - name: Install Pinned Ferro v0.2.0 (SHA-256 Verified)
+        run: |
+          set -euo pipefail
+          URL="https://github.com/Helms-AI/ferro/releases/download/${FERRO_VERSION}/ferro-${FERRO_VERSION}-macos-arm64.tar.gz"
+          curl -fsSL "$URL" -o /tmp/ferro.tar.gz
+          echo "${FERRO_MACOS_ARM64_SHA256}  /tmp/ferro.tar.gz" | shasum -a 256 -c -
+          tar -xzf /tmp/ferro.tar.gz -C /tmp
+          chmod +x /tmp/ferro
+          /tmp/ferro --version
+
+      - name: Check & Test Pure-Ferro Core
+        env:
+          FERRO_BIN: /tmp/ferro
+        run: |
+          set -euo pipefail
+          /tmp/ferro check --json .
+          /tmp/ferro test .
+
+      - name: Test macOS SwiftUI Host, CLI & MCP
+        if: hashFiles('hosts/macos-swiftui/Package.swift') != ''
+        run: swift test --package-path hosts/macos-swiftui
