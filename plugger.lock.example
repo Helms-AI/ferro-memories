@@ -5,6 +5,8 @@
       "sources": [
         "<FERRO_UI_ROOT>/src/ui/version.ferro",
         "<FERRO_UI_ROOT>/src/ui/i18n.ferro",
+        "<FERRO_UI_ROOT>/src/ui/base.ferro",
+        "<FERRO_UI_ROOT>/src/ui/icons.ferro",
         "<FERRO_UI_ROOT>/src/ui/theme.ferro",
         "<FERRO_UI_ROOT>/src/ui/themes.ferro",
         "<FERRO_UI_ROOT>/src/ui/nodes.ferro",
@@ -26,6 +28,8 @@
       "sources": [
         "<FERRO_UI_ROOT>/src/ui/version.ferro",
         "<FERRO_UI_ROOT>/src/ui/i18n.ferro",
+        "<FERRO_UI_ROOT>/src/ui/base.ferro",
+        "<FERRO_UI_ROOT>/src/ui/icons.ferro",
         "<FERRO_UI_ROOT>/src/ui/theme.ferro",
         "<FERRO_UI_ROOT>/src/ui/themes.ferro",
         "<FERRO_UI_ROOT>/src/ui/nodes.ferro",
@@ -47,6 +51,8 @@
       "sources": [
         "<FERRO_UI_ROOT>/src/ui/version.ferro",
         "<FERRO_UI_ROOT>/src/ui/i18n.ferro",
+        "<FERRO_UI_ROOT>/src/ui/base.ferro",
+        "<FERRO_UI_ROOT>/src/ui/icons.ferro",
         "<FERRO_UI_ROOT>/src/ui/theme.ferro",
         "<FERRO_UI_ROOT>/src/ui/themes.ferro",
         "<FERRO_UI_ROOT>/src/ui/nodes.ferro",

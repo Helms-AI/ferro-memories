@@ -83,7 +83,7 @@ priv fn build_memories_shell(mut st: MemoriesAppState, mut shell: AppShellTempla
 
     let tb_items: Vec<UiNode> = Vec.new()
     fm_push_custom(mut tb_items, "ferro_memories_topbar", "topbar", "header", tb_props, "FerroMemories")
-    let tb_status: UiNode = UiNode.Badge(UiBadge { label: "Brain Ready", kind: BadgeKind.Status })
+    let tb_status: UiNode = UiNode.Badge(UiBadge.new("Brain Ready", BadgeKind.Status))
     ui_push_node(mut tb_items, mut tb_status)
     shell.toolbars.push(Toolbar { id: "tb_ferro_memories", items: tb_items })
 
@@ -96,7 +96,7 @@ priv fn build_memories_shell(mut st: MemoriesAppState, mut shell: AppShellTempla
         p.push_u64(st.airlock_pending)
         p.push("}")
         fm_push_custom(mut shell.split.center, "tray_hud", "screen_tray_hud", "center", p, "Tray Brain HUD")
-        let cta: UiNode = UiNode.Button(UiButton { id: "btn_tray_sleep", label: "Run REM Sleep", tone: ButtonTone.Primary, action_id: "run_sleep", disabled: false })
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_tray_sleep", "Run REM Sleep", "run_sleep"))
         ui_push_node(mut shell.split.center, mut cta)
     } else if st.screen == "brain_overview" {
         let p: str = "{\"lens\":\""
@@ -107,21 +107,21 @@ priv fn build_memories_shell(mut st: MemoriesAppState, mut shell: AppShellTempla
         p.push(st.embedder_tier)
         p.push("\"}")
         fm_push_custom(mut shell.split.center, "brain_overview", "screen_brain_overview", "center", p, "Brain Overview")
-        let cta: UiNode = UiNode.Button(UiButton { id: "btn_run_sleep", label: "Run REM Sleep", tone: ButtonTone.Primary, action_id: "run_sleep", disabled: false })
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_run_sleep", "Run REM Sleep", "run_sleep"))
         ui_push_node(mut shell.split.center, mut cta)
     } else if st.screen == "knowledge_graph" {
         let p: str = "{\"spreading_activation\":"
         p.push(if st.spreading_activation_on { "true" } else { "false" })
         p.push("}")
         fm_push_custom(mut shell.split.center, "knowledge_graph", "screen_knowledge_graph", "center", p, "Knowledge Graph")
-        let cta: UiNode = UiNode.Button(UiButton { id: "btn_prime_selected", label: "Prime From Selected", tone: ButtonTone.Primary, action_id: "prime_selected", disabled: false })
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_prime_selected", "Prime From Selected", "prime_selected"))
         ui_push_node(mut shell.split.center, mut cta)
     } else if st.screen == "search_debugger" {
         let p: str = "{\"lens\":\""
         p.push(st.active_lens)
         p.push("\",\"budget_tokens\":600}")
         fm_push_custom(mut shell.split.center, "search_debugger", "screen_search_debugger", "center", p, "Search Debugger")
-        let cta: UiNode = UiNode.Button(UiButton { id: "btn_run_query", label: "Run Hybrid Query", tone: ButtonTone.Primary, action_id: "run_query", disabled: false })
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_run_query", "Run Hybrid Query", "run_query"))
         ui_push_node(mut shell.split.center, mut cta)
     } else if st.screen == "brain_activity_sleep" {
         let p: str = "{\"schedule\":\""
@@ -130,21 +130,21 @@ priv fn build_memories_shell(mut st: MemoriesAppState, mut shell: AppShellTempla
         p.push(st.sleep_llm)
         p.push("\"}")
         fm_push_custom(mut shell.split.center, "brain_activity_sleep", "screen_activity_sleep", "center", p, "Activity & REM Sleep")
-        let cta: UiNode = UiNode.Button(UiButton { id: "btn_sleep_now", label: "Run REM Sleep Now", tone: ButtonTone.Primary, action_id: "run_sleep", disabled: false })
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_sleep_now", "Run REM Sleep Now", "run_sleep"))
         ui_push_node(mut shell.split.center, mut cta)
     } else if st.screen == "synapse_mesh" {
         let p: str = "{\"airlock_pending\":"
         p.push_u64(st.airlock_pending)
         p.push(",\"ring0_protected\":true,\"vector_bytes_omitted\":true}")
         fm_push_custom(mut shell.split.center, "synapse_mesh", "screen_synapse_mesh", "center", p, "Synapse & Airlock")
-        let cta: UiNode = UiNode.Button(UiButton { id: "btn_approve_airlock", label: "Approve Airlock", tone: ButtonTone.Primary, action_id: "approve_airlock", disabled: false })
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_approve_airlock", "Approve Airlock", "approve_airlock"))
         ui_push_node(mut shell.split.center, mut cta)
     } else if st.screen == "vaults_routing" {
         let p: str = "{\"vault\":\""
         p.push(st.active_vault)
         p.push("\",\"security_floor\":\"protected\"}")
         fm_push_custom(mut shell.split.center, "vaults_routing", "screen_vaults_routing", "center", p, "Vaults & Routing")
-        let cta: UiNode = UiNode.Button(UiButton { id: "btn_new_rule", label: "New Routing Rule", tone: ButtonTone.Primary, action_id: "new_rule", disabled: false })
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_new_rule", "New Routing Rule", "new_rule"))
         ui_push_node(mut shell.split.center, mut cta)
     } else if st.screen == "harness_embedder" {
         let p: str = "{\"embedder\":\""
@@ -153,7 +153,7 @@ priv fn build_memories_shell(mut st: MemoriesAppState, mut shell: AppShellTempla
         p.push(st.sleep_llm)
         p.push("\"}")
         fm_push_custom(mut shell.split.center, "harness_embedder", "screen_harness_embedder", "center", p, "Harnesses & Embedder")
-        let cta: UiNode = UiNode.Button(UiButton { id: "btn_install_diff", label: "Install Selected Diff", tone: ButtonTone.Primary, action_id: "install_diff", disabled: false })
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_install_diff", "Install Selected Diff", "install_diff"))
         ui_push_node(mut shell.split.center, mut cta)
     } else {
         let p: str = "{\"theme\":\""
@@ -164,7 +164,7 @@ priv fn build_memories_shell(mut st: MemoriesAppState, mut shell: AppShellTempla
         p.push(if st.rulebook_graduate_on { "true" } else { "false" })
         p.push("}")
         fm_push_custom(mut shell.split.center, "settings_cli_mcp", "screen_settings_cli_mcp", "center", p, "Settings & CLI/MCP")
-        let cta: UiNode = UiNode.Button(UiButton { id: "btn_verify_gates", label: "Verify All Gates", tone: ButtonTone.Primary, action_id: "verify_gates", disabled: false })
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_verify_gates", "Verify All Gates", "verify_gates"))
         ui_push_node(mut shell.split.center, mut cta)
     }
 }
