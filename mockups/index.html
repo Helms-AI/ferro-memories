@@ -1,0 +1,1870 @@
+<!doctype html>
+<html lang="en" data-theme="ferro">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FerroMemories — Interactive UI Mockups (Phase 3)</title>
+<style>
+  @font-face {
+    font-family: "Syne";
+    src: url("file:///Users/ryan/GitHub/helms-ai/ferro-capture/hosts/macos-swiftui/Sources/FerroCapture/Resources/Syne-Bold.ttf") format("truetype");
+    font-weight: 700;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "IBM Plex Mono";
+    src: url("file:///Users/ryan/GitHub/helms-ai/ferro-capture/hosts/macos-swiftui/Sources/FerroCapture/Resources/IBMPlexMono-Regular.ttf") format("truetype");
+    font-weight: 400;
+    font-display: swap;
+  }
+
+  /* Official @ferro/theme@1 Palettes (verbatim from Helms-AI/ferro-ui/src/ui/themes.ferro) */
+  :root,
+  [data-theme="ferro"] {
+    --bg-canvas: #0b0d12;
+    --bg-surface: #131720;
+    --bg-elevated: #1c212e;
+    --border-subtle: #272e3f;
+    --border-strong: #3e4860;
+    --text-primary: #f1f5f9;
+    --text-secondary: #a1adbf;
+    --text-muted: #7c879b;
+    --accent: #dc2626;
+    --accent-fg: #ffffff;
+    --accent-soft: rgba(220, 38, 38, 0.14);
+    --success: #34d399;
+    --success-soft: rgba(52, 211, 153, 0.12);
+    --warning: #fbbf24;
+    --warning-soft: rgba(251, 191, 36, 0.12);
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.12);
+    --info: #60a5fa;
+    --info-soft: rgba(96, 165, 250, 0.12);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --shadow-win: 0 28px 80px rgba(0, 0, 0, 0.62), 0 0 0 1px #272e3f;
+    --desktop-bg: radial-gradient(circle at 22% 18%, #1d2536 0%, #0f131c 52%, #080a0f 100%);
+    --font-display: "Syne", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  [data-theme="ferro-light"] {
+    --bg-canvas: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-elevated: #f1f5f9;
+    --border-subtle: #e2e8f0;
+    --border-strong: #94a3b8;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --accent: #b91c1c;
+    --accent-fg: #ffffff;
+    --accent-soft: rgba(185, 28, 28, 0.10);
+    --success: #15803d;
+    --success-soft: rgba(21, 128, 61, 0.10);
+    --warning: #b45309;
+    --warning-soft: rgba(180, 83, 9, 0.10);
+    --danger: #b91c1c;
+    --danger-soft: rgba(185, 28, 28, 0.10);
+    --info: #1d4ed8;
+    --info-soft: rgba(29, 78, 216, 0.10);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --shadow-win: 0 24px 64px rgba(15, 23, 42, 0.18), 0 0 0 1px #cbd5e1;
+    --desktop-bg: radial-gradient(circle at 22% 18%, #e2e8f0 0%, #cbd5e1 55%, #b8c4d4 100%);
+  }
+
+  [data-theme="obsidian"] {
+    --bg-canvas: #0b0f17;
+    --bg-surface: #121826;
+    --bg-elevated: #1b2436;
+    --border-subtle: #243047;
+    --border-strong: #3b4c6e;
+    --text-primary: #e6edf3;
+    --text-secondary: #9fb0c8;
+    --text-muted: #7c8ea8;
+    --accent: #38bdf8;
+    --accent-fg: #08121f;
+    --accent-soft: rgba(56, 189, 248, 0.14);
+    --success: #34d399;
+    --success-soft: rgba(52, 211, 153, 0.12);
+    --warning: #fbbf24;
+    --warning-soft: rgba(251, 191, 36, 0.12);
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.12);
+    --info: #38bdf8;
+    --info-soft: rgba(56, 189, 248, 0.12);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --shadow-win: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px #243047;
+    --desktop-bg: radial-gradient(circle at 75% 20%, #15253a 0%, #0b0f17 65%);
+  }
+
+  [data-theme="paper"] {
+    --bg-canvas: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-elevated: #f1f5f9;
+    --border-subtle: #e2e8f0;
+    --border-strong: #94a3b8;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --accent: #1d4ed8;
+    --accent-fg: #ffffff;
+    --accent-soft: rgba(29, 78, 216, 0.10);
+    --success: #15803d;
+    --success-soft: rgba(21, 128, 61, 0.10);
+    --warning: #b45309;
+    --warning-soft: rgba(180, 83, 9, 0.10);
+    --danger: #b91c1c;
+    --danger-soft: rgba(185, 28, 28, 0.10);
+    --info: #1d4ed8;
+    --info-soft: rgba(29, 78, 216, 0.10);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --shadow-win: 0 24px 64px rgba(15, 23, 42, 0.16), 0 0 0 1px #cbd5e1;
+    --desktop-bg: radial-gradient(circle at 22% 18%, #e2e8f0 0%, #dbe4f0 60%, #cbd5e1 100%);
+  }
+
+  [data-theme="helms"] {
+    --bg-canvas: #090d16;
+    --bg-surface: #111827;
+    --bg-elevated: #1c2538;
+    --border-subtle: #263248;
+    --border-strong: #3f5273;
+    --text-primary: #f1f5f9;
+    --text-secondary: #a5b4cf;
+    --text-muted: #7b8ba6;
+    --accent: #60a5fa;
+    --accent-fg: #07101f;
+    --accent-soft: rgba(96, 165, 250, 0.15);
+    --success: #22c55e;
+    --success-soft: rgba(34, 197, 94, 0.12);
+    --warning: #f59e0b;
+    --warning-soft: rgba(245, 158, 11, 0.12);
+    --danger: #ef4444;
+    --danger-soft: rgba(239, 68, 68, 0.12);
+    --info: #60a5fa;
+    --info-soft: rgba(96, 165, 250, 0.12);
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --shadow-win: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px #263248;
+    --desktop-bg: radial-gradient(circle at 20% 15%, #162441 0%, #090d16 65%);
+  }
+
+  [data-theme="high-contrast"] {
+    --bg-canvas: #000000;
+    --bg-surface: #0a0a0a;
+    --bg-elevated: #161616;
+    --border-subtle: #767676;
+    --border-strong: #ffffff;
+    --text-primary: #ffffff;
+    --text-secondary: #e5e5e5;
+    --text-muted: #cccccc;
+    --accent: #ffd400;
+    --accent-fg: #000000;
+    --accent-soft: rgba(255, 212, 0, 0.18);
+    --success: #4ade80;
+    --success-soft: rgba(74, 222, 128, 0.18);
+    --warning: #fde047;
+    --warning-soft: rgba(253, 224, 71, 0.18);
+    --danger: #ff6b6b;
+    --danger-soft: rgba(255, 107, 107, 0.18);
+    --info: #7dd3fc;
+    --info-soft: rgba(125, 211, 252, 0.18);
+    --r-sm: 2px;
+    --r-md: 4px;
+    --r-lg: 6px;
+    --shadow-win: 0 0 0 2px #ffffff;
+    --desktop-bg: #000000;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Prototype switcher bar (hidden with ?embed=1) */
+  .prototype-bar {
+    height: 44px;
+    background: #06070a;
+    border-bottom: 1px solid #232836;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    gap: 10px;
+    color: #e2e8f0;
+    font-size: 12px;
+  }
+  body.embed .prototype-bar { display: none; }
+  .proto-tabs { display: flex; align-items: center; gap: 3px; overflow-x: auto; }
+  .proto-tab {
+    background: transparent;
+    border: 1px solid transparent;
+    color: #94a3b8;
+    padding: 5px 9px;
+    border-radius: 4px;
+    cursor: pointer;
+    font: 500 11.5px var(--font-sans);
+    white-space: nowrap;
+  }
+  .proto-tab:hover { color: #f8fafc; background: #131720; }
+  .proto-tab.active { color: #f8fafc; background: #1c212e; border-color: #3e4860; }
+  .proto-themes { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+  .proto-theme-btn {
+    padding: 4px 7px;
+    font: 500 11px var(--font-sans);
+    border-radius: 4px;
+    border: 1px solid #272e3f;
+    background: #131720;
+    color: #cbd5e1;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .proto-theme-btn.active { border-color: #f8fafc; color: #f8fafc; background: #272e3f; }
+
+  .stage {
+    width: 100%;
+    height: calc(100vh - 44px);
+    overflow: hidden;
+    background: var(--desktop-bg);
+    position: relative;
+  }
+  body.embed .stage { height: 100vh; }
+  .screen { display: none; width: 100%; height: 100%; }
+  .screen.active { display: flex; flex-direction: column; }
+
+  /* Frameless Ferro Desktop Window Chrome */
+  .app-shell {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-canvas);
+  }
+  .topbar {
+    height: 50px;
+    flex-shrink: 0;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    gap: 12px;
+  }
+  .tb-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .traffic { display: flex; align-items: center; gap: 7px; margin-right: 4px; }
+  .tl { width: 12px; height: 12px; border-radius: 50%; }
+  .tl-r { background: #ff5f57; }
+  .tl-y { background: #febc2e; }
+  .tl-g { background: #28c840; }
+  .brand-lockup { display: flex; align-items: center; gap: 8px; }
+  .brand-icon { width: 24px; height: 24px; border-radius: 6px; object-fit: cover; border: 1px solid var(--border-strong); }
+  .brand-name { font-family: var(--font-display); font-size: 13.5px; letter-spacing: 0.4px; color: var(--text-primary); }
+  .brand-name span { color: var(--accent); }
+
+  .pillars { display: flex; align-items: center; gap: 3px; }
+  .pillar {
+    padding: 6px 11px;
+    border-radius: var(--r-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font: 500 12.5px var(--font-sans);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .pillar:hover { color: var(--text-primary); background: var(--bg-elevated); }
+  .pillar.active {
+    color: var(--text-primary);
+    background: var(--bg-elevated);
+    border-color: var(--border-strong);
+  }
+  .tb-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+
+  /* Second bar max (Chrome ceiling <= 2 bars) */
+  .subbar {
+    height: 44px;
+    flex-shrink: 0;
+    background: var(--bg-canvas);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 20px;
+    gap: 14px;
+  }
+  .subbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .subbar-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+
+  /* Controls & Badges (Strict Anti-AI-Slop Grammar) */
+  .btn-primary {
+    background: var(--accent);
+    color: var(--accent-fg);
+    border: 1px solid var(--accent);
+    border-radius: var(--r-sm);
+    padding: 6px 13px;
+    font: 600 12.5px var(--font-sans);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-secondary {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    padding: 5px 11px;
+    font: 500 12px var(--font-sans);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-quiet {
+    background: transparent;
+    color: var(--text-secondary);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    padding: 4px 9px;
+    font: 500 11.5px var(--font-sans);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-quiet:hover { color: var(--text-primary); border-color: var(--border-strong); }
+
+  /* Passive status dot & category tag (never styled like buttons) */
+  .status-dot {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: 500 11.5px var(--font-sans);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .dot-ok { background: var(--success); }
+  .dot-warn { background: var(--warning); }
+  .dot-err { background: var(--danger); }
+  .dot-accent { background: var(--accent); }
+  .dot-info { background: var(--info); }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: var(--r-sm);
+    font: 500 11px var(--font-mono);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .tag-accent { background: var(--accent-soft); color: var(--accent); }
+  .tag-ok { background: var(--success-soft); color: var(--success); }
+  .tag-warn { background: var(--warning-soft); color: var(--warning); }
+  .tag-err { background: var(--danger-soft); color: var(--danger); }
+  .tag-info { background: var(--info-soft); color: var(--info); }
+
+  .lens-select {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    padding: 5px 10px;
+    font: 500 12px var(--font-sans);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .mono { font-family: var(--font-mono); }
+  .muted { color: var(--text-muted); }
+  .secondary { color: var(--text-secondary); }
+
+  /* Workspace Grids & Cards */
+  .content {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .split-main { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(320px, 0.85fr); gap: 14px; flex: 1; min-height: 0; }
+  .split-even { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; flex: 1; min-height: 0; }
+
+  .card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+  }
+  .card-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .card-title { font: 600 13.5px var(--font-sans); color: var(--text-primary); margin: 0; }
+  .card-sub { font: 400 12px var(--font-sans); color: var(--text-muted); margin: 0; }
+  .metric-val { font: 700 24px var(--font-display); color: var(--text-primary); letter-spacing: -0.4px; }
+  .metric-meta { font: 400 11.5px var(--font-mono); color: var(--text-secondary); }
+
+  .list-col { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+  .row-item {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .row-title { font: 600 12.5px var(--font-sans); color: var(--text-primary); }
+  .row-meta { font: 400 11.5px var(--font-mono); color: var(--text-muted); }
+  .row-body { font: 400 12px/1.45 var(--font-sans); color: var(--text-secondary); }
+
+  .field-group { display: flex; flex-direction: column; gap: 5px; }
+  .field-label { font: 600 11.5px var(--font-sans); color: var(--text-secondary); }
+  .input-box {
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    padding: 7px 10px;
+    font: 400 12.5px var(--font-sans);
+    width: 100%;
+    outline: none;
+  }
+  .input-box.mono { font-family: var(--font-mono); font-size: 12px; }
+
+  /* Score Breakdown Bars */
+  .bar-track { height: 6px; border-radius: 3px; background: var(--bg-canvas); overflow: hidden; flex: 1; }
+  .bar-fill { height: 100%; border-radius: 3px; background: var(--accent); }
+  .bar-fill.ok { background: var(--success); }
+  .bar-fill.info { background: var(--info); }
+  .bar-fill.warn { background: var(--warning); }
+
+  .score-row { display: grid; grid-template-columns: 96px 1fr 48px; align-items: center; gap: 8px; font: 400 11.5px var(--font-mono); color: var(--text-secondary); }
+
+  /* Toggle Switch (Truthful controls) */
+  .switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 10px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+  }
+  .switch {
+    width: 32px; height: 18px; border-radius: 9px;
+    background: var(--bg-canvas); border: 1px solid var(--border-strong);
+    position: relative; flex-shrink: 0;
+  }
+  .switch.on { background: var(--accent); border-color: var(--accent); }
+  .switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px;
+    border-radius: 50%; background: var(--text-secondary);
+  }
+  .switch.on::after { left: 16px; background: var(--accent-fg); }
+
+  /* Code / Diff Block */
+  .code-block {
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-sm);
+    padding: 10px 12px;
+    font: 400 11.5px/1.55 var(--font-mono);
+    color: var(--text-secondary);
+    overflow: hidden;
+    white-space: pre;
+  }
+  .diff-add { color: var(--success); }
+  .diff-hdr { color: var(--info); }
+  .diff-key { color: var(--text-primary); }
+
+  /* Surface 01 — Desktop + Menu-Bar Tray HUD Scene */
+  .macos-menubar {
+    height: 28px;
+    background: rgba(11, 13, 18, 0.88);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    font: 500 12px var(--font-sans);
+    color: #e2e8f0;
+  }
+  .tray-scene {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 410px;
+    gap: 28px;
+    padding: 28px 36px;
+    align-items: start;
+  }
+  .hud-popover {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-win);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .graph-stage {
+    flex: 1;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--r-md);
+    position: relative;
+    overflow: hidden;
+  }
+  .node-clickable { cursor: pointer; }
+  .node-clickable:hover circle { stroke-width: 2.5; }
+
+  .table-grid { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .table-grid th {
+    text-align: left;
+    padding: 7px 10px;
+    font: 600 11px var(--font-mono);
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .table-grid td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    vertical-align: middle;
+  }
+  .table-grid tr:last-child td { border-bottom: none; }
+</style>
+</head>
+<body>
+
+<div class="prototype-bar">
+  <div class="proto-tabs" id="protoTabs">
+    <button class="proto-tab active" data-screen="tray-brain-hud">01 Tray HUD</button>
+    <button class="proto-tab" data-screen="brain-overview">02 Overview</button>
+    <button class="proto-tab" data-screen="knowledge-graph">03 Graph</button>
+    <button class="proto-tab" data-screen="search-debugger">04 Search Debugger</button>
+    <button class="proto-tab" data-screen="brain-activity-sleep">05 Activity &amp; Sleep</button>
+    <button class="proto-tab" data-screen="synapse-mesh">06 Synapse &amp; Airlock</button>
+    <button class="proto-tab" data-screen="vaults-routing">07 Vaults &amp; Routing</button>
+    <button class="proto-tab" data-screen="harness-embedder">08 Harnesses &amp; AI</button>
+    <button class="proto-tab" data-screen="settings-cli-mcp">09 Settings &amp; MCP</button>
+  </div>
+  <div class="proto-themes" id="protoThemes">
+    <button class="proto-theme-btn active" data-theme="ferro">Ferro</button>
+    <button class="proto-theme-btn" data-theme="ferro-light">Ferro Light</button>
+    <button class="proto-theme-btn" data-theme="obsidian">Obsidian</button>
+    <button class="proto-theme-btn" data-theme="paper">Paper</button>
+    <button class="proto-theme-btn" data-theme="helms">Helms</button>
+    <button class="proto-theme-btn" data-theme="high-contrast">High Contrast</button>
+  </div>
+</div>
+
+<div class="stage">
+
+  <!-- ==================== 01: TRAY BRAIN HUD & HEADLESS MODE ==================== -->
+  <section class="screen active" id="screen-tray-brain-hud">
+    <div class="macos-menubar">
+      <div style="display:flex;gap:16px;align-items:center;">
+        <strong></strong>
+        <span>Workshop</span>
+        <span class="muted">File</span>
+        <span class="muted">Edit</span>
+        <span class="muted">Agents</span>
+      </div>
+      <div style="display:flex;gap:14px;align-items:center;">
+        <span class="mono" style="font-size:11px;color:#34d399;">ferro-memories-core · 1.8 MB</span>
+        <span style="display:inline-flex;align-items:center;gap:6px;background:rgba(220,38,38,0.22);border:1px solid rgba(220,38,38,0.55);padding:2px 8px;border-radius:4px;">
+          <img src="../branding/tray-active.svg" width="14" height="14" alt="Tray active" style="filter:invert(1);" />
+          <span class="mono" style="font-size:11px;">Brain Active</span>
+        </span>
+        <span>Tue 4:27 PM</span>
+      </div>
+    </div>
+    <div class="tray-scene">
+      <div style="display:flex;flex-direction:column;gap:16px;max-width:740px;margin-top:16px;">
+        <div class="card" style="box-shadow:var(--shadow-win);">
+          <div class="card-hd">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <img src="../branding/ferro-memories-icon-512.png" width="38" height="38" style="border-radius:9px;border:1px solid var(--border-strong);" alt="FerroMemories icon" />
+              <div>
+                <h2 class="card-title" style="font-family:var(--font-display);font-size:16px;">Tray-Only &amp; Headless Brain Mode</h2>
+                <p class="card-sub">Keep FerroMemories silent in the menu bar while feeding 150-token priming cues to every detected harness.</p>
+              </div>
+            </div>
+            <span class="status-dot"><span class="dot dot-ok"></span>4 harnesses linked</span>
+          </div>
+          <div class="grid-3">
+            <div class="row-item">
+              <span class="row-meta">WORKING MEMORY</span>
+              <span class="row-title">helms-ai/ferro-memories</span>
+              <span class="row-body">Branch <span class="mono">develop</span> · 6 touched files · active error <span class="mono">G004</span></span>
+            </div>
+            <div class="row-item">
+              <span class="row-meta">PRIMING CUE (1-HOP)</span>
+              <span class="row-title">118 / 150 tokens</span>
+              <span class="row-body">Injected into Claude Code, Codex, and Antigravity on file touch</span>
+            </div>
+            <div class="row-item">
+              <span class="row-meta">HARD SECURITY FLOOR</span>
+              <span class="row-title">On · Protected</span>
+              <span class="row-body">GuardedPipeline active · 0 secret bytes stored · Ring 0 local</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="box-shadow:var(--shadow-win);">
+          <div class="card-hd">
+            <h3 class="card-title">User-Selectable Default Landing View</h3>
+            <span class="card-sub">Choose what opens when clicking the Dock or Menu-Bar icon</span>
+          </div>
+          <div class="grid-4">
+            <div class="row-item" style="border-color:var(--accent);">
+              <span class="row-title">Brain Overview</span>
+              <span class="row-meta">4 strata + priming</span>
+            </div>
+            <div class="row-item">
+              <span class="row-title">Knowledge Graph</span>
+              <span class="row-meta">2D/3D neocortex map</span>
+            </div>
+            <div class="row-item">
+              <span class="row-title">Search Debugger</span>
+              <span class="row-meta">RRF score inspector</span>
+            </div>
+            <div class="row-item">
+              <span class="row-title">Tray-Only Mode</span>
+              <span class="row-meta">No Dock window</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Persistent Menu-Bar Brain HUD Popover -->
+      <aside class="hud-popover">
+        <div class="card-hd">
+          <div class="brand-lockup">
+            <img src="../branding/ferro-memories-icon-512.png" class="brand-icon" alt="Icon" />
+            <div>
+              <div class="brand-name">FERRO<span>MEMORIES</span></div>
+              <div class="mono muted" style="font-size:10.5px;">Brain HUD · 4.2 ms recall</div>
+            </div>
+          </div>
+          <button class="btn-secondary" onclick="showScreen('brain-overview')">Open App</button>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="hud-search">Quick Hybrid Recall</label>
+          <input id="hud-search" class="input-box" value="" placeholder="Search code, errors, or concepts…" />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">Retrieval Context Lens</label>
+          <div class="grid-2" style="gap:6px;">
+            <button class="btn-secondary" style="border-color:var(--accent);text-align:left;">Auto: Repo + Global</button>
+            <button class="btn-quiet" style="text-align:left;">This Repo Only</button>
+            <button class="btn-quiet" style="text-align:left;">All Work Vaults</button>
+            <button class="btn-quiet" style="text-align:left;">Isolated Vault</button>
+          </div>
+        </div>
+
+        <div class="list-col">
+          <div class="row-item">
+            <div class="row-top">
+              <span class="row-title">FixPlaybook · plugger.lock SHA-256 mismatch</span>
+              <span class="tag tag-ok">fresh</span>
+            </div>
+            <span class="row-meta">error_sig: G004 · vault:helms-ai · 98% confidence</span>
+          </div>
+          <div class="row-item">
+            <div class="row-top">
+              <span class="row-title">Daily Sleep Review · Outbound Airlock</span>
+              <span class="tag tag-warn">2 pending</span>
+            </div>
+            <span class="row-meta">Ring 2 · 0 secrets · paths generalized to repo-relative</span>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;padding-top:4px;border-top:1px solid var(--border-subtle);">
+          <span class="status-dot"><span class="dot dot-ok"></span>Apple NL · 0 MB</span>
+          <div style="display:flex;gap:8px;">
+            <button class="btn-quiet" onclick="showScreen('synapse-mesh')">Review Airlock</button>
+            <button class="btn-primary" onclick="showScreen('brain-activity-sleep')">Run REM Sleep</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ==================== 02: BRAIN OVERVIEW ==================== -->
+  <section class="screen" id="screen-brain-overview">
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="tb-left">
+          <div class="traffic"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+          <div class="brand-lockup">
+            <img src="../branding/ferro-memories-icon-512.png" class="brand-icon" alt="Icon" />
+            <div class="brand-name">FERRO<span>MEMORIES</span></div>
+          </div>
+        </div>
+        <nav class="pillars">
+          <button class="pillar active" onclick="showScreen('brain-overview')">Overview</button>
+          <button class="pillar" onclick="showScreen('knowledge-graph')">Graph</button>
+          <button class="pillar" onclick="showScreen('search-debugger')">Search</button>
+          <button class="pillar" onclick="showScreen('brain-activity-sleep')">Activity &amp; Sleep</button>
+          <button class="pillar" onclick="showScreen('synapse-mesh')">Synapse</button>
+          <button class="pillar" onclick="showScreen('vaults-routing')">Vaults</button>
+          <button class="pillar" onclick="showScreen('harness-embedder')">Harnesses</button>
+          <button class="pillar" onclick="showScreen('settings-cli-mcp')">Settings</button>
+        </nav>
+        <div class="tb-right">
+          <span class="status-dot"><span class="dot dot-ok"></span>Brain Ready</span>
+        </div>
+      </header>
+
+      <div class="subbar">
+        <div class="subbar-left">
+          <span class="lens-select">Lens: Auto (Repo + Global) ▾</span>
+          <span class="mono muted" style="font-size:11.5px;">repo: helms-ai/ferro-memories · branch: develop · @ferro/embedder@1: Apple NL</span>
+        </div>
+        <div class="subbar-right">
+          <button class="btn-secondary" onclick="showScreen('search-debugger')">Debug Retrieval</button>
+          <button class="btn-primary" onclick="showScreen('brain-activity-sleep')">Run REM Sleep</button>
+        </div>
+      </div>
+
+      <main class="content">
+        <div class="grid-4">
+          <div class="card">
+            <div class="card-hd"><span class="card-sub">1 · WORKING MEMORY</span><span class="status-dot"><span class="dot dot-ok"></span>Live</span></div>
+            <div class="metric-val">118 tok</div>
+            <div class="metric-meta">1-hop priming cue (cap 150) · 6 touched files</div>
+          </div>
+          <div class="card">
+            <div class="card-hd"><span class="card-sub">2 · HIPPOCAMPUS BUFFER</span><span class="tag">Ring 0</span></div>
+            <div class="metric-val">42 turns</div>
+            <div class="metric-meta">38 ms avg JSONL cursor ingest · local only</div>
+          </div>
+          <div class="card">
+            <div class="card-hd"><span class="card-sub">3 · NEOCORTEX GRAPH</span><span class="tag tag-ok">94% fresh</span></div>
+            <div class="metric-val">1,284</div>
+            <div class="metric-meta">Typed atoms · 3,910 causal &amp; file edges</div>
+          </div>
+          <div class="card">
+            <div class="card-hd"><span class="card-sub">4 · REM CONSOLIDATION</span><span class="status-dot"><span class="dot dot-info"></span>Idle AC</span></div>
+            <div class="metric-val">96.4%</div>
+            <div class="metric-meta">Noise folded · 2 atoms awaiting Airlock review</div>
+          </div>
+        </div>
+
+        <div class="split-main">
+          <div class="card">
+            <div class="card-hd">
+              <div>
+                <h2 class="card-title">Neocortex High-Signal Atoms</h2>
+                <p class="card-sub">Git-anchored freshness &amp; Hebbian recall priority — 1,284 indexed across active lens</p>
+              </div>
+              <span class="mono muted" style="font-size:11.5px;">Showing top 4</span>
+            </div>
+            <div class="list-col">
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Recompute FIPS 180-4 SHA-256 digests in plugger.lock on provider edits</span>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <span class="tag">FixPlaybook</span>
+                    <span class="status-dot"><span class="dot dot-ok"></span>fresh</span>
+                  </div>
+                </div>
+                <span class="row-body">Resolves <span class="mono">G004</span> lockfile verification failure across macOS, Linux, and Windows targets without touching linker allowlists.</span>
+                <div class="row-top">
+                  <span class="row-meta">commit: 8233b1b · recalls: 19 · weight: 0.94 · source: self (pinned)</span>
+                  <button class="btn-quiet">Graduate to .rules/</button>
+                </div>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Export cross-namespace string constants as pub fn in Ferro v0.2.0</span>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <span class="tag">Gotcha</span>
+                    <span class="status-dot"><span class="dot dot-ok"></span>fresh</span>
+                  </div>
+                </div>
+                <span class="row-body">Avoids self-host <span class="mono">add %Buf 0, 0</span> codegen pitfall when sharing version or contract IDs across modules.</span>
+                <div class="row-top">
+                  <span class="row-meta">commit: 8233b1b · recalls: 14 · weight: 0.91 · source: corroborated (3)</span>
+                  <button class="btn-quiet">Inspect</button>
+                </div>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Legacy SQLite vector blob sync replaced by signed Merkle-DAG atoms</span>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <span class="tag">Architecture</span>
+                    <span class="status-dot"><span class="dot dot-warn"></span>drifted(2)</span>
+                  </div>
+                </div>
+                <span class="row-body">2 cited files changed since commit <span class="mono">4a91c02</span>; demoted in RRF ranking until verified or superseded.</span>
+                <div class="row-top">
+                  <span class="row-meta">cited: src/core/synapse.ferro · recalls: 3 · weight: 0.48 · source: codeowners</span>
+                  <button class="btn-quiet">Supersede</button>
+                </div>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Keep MCP server strictly on stdio JSON-RPC 2.0 -> CLI dispatcher boundary</span>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <span class="tag">Decision</span>
+                    <span class="status-dot"><span class="dot dot-ok"></span>fresh</span>
+                  </div>
+                </div>
+                <span class="row-body">Guarantees 1:1 GUI == CLI == MCP parity and centralizes GuardedPipeline policy checks in one process.</span>
+                <div class="row-top">
+                  <span class="row-meta">commit: 1855165 · recalls: 11 · weight: 0.88 · source: self</span>
+                  <button class="btn-quiet">Inspect</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:14px;min-height:0;">
+            <div class="card">
+              <div class="card-hd">
+                <h3 class="card-title">1-Hop Priming Cue Preview</h3>
+                <span class="mono muted" style="font-size:11.5px;">118 / 150 tokens</span>
+              </div>
+              <div class="code-block"><span class="diff-hdr">[ferro-memories priming · repo=helms-ai/ferro-memories]</span>
+1. FixPlaybook (G004, fresh): Recompute SHA-256 in
+   plugger.lock before ferro build --plugger.
+2. Gotcha (Ferro v0.2.0, fresh): Use pub fn -> str
+   instead of pub const for cross-namespace strings.
+3. Rule: Never sync Ring 0 episodes or raw vectors.</div>
+            </div>
+
+            <div class="card" style="flex:1;">
+              <div class="card-hd">
+                <h3 class="card-title">Freshness &amp; Plasticity Health</h3>
+                <span class="status-dot"><span class="dot dot-ok"></span>0 zombie hits</span>
+              </div>
+              <div class="score-row"><span>fresh</span><div class="bar-track"><div class="bar-fill ok" style="width:86%;"></div></div><span>1,104</span></div>
+              <div class="score-row"><span>aged (&gt;30d)</span><div class="bar-track"><div class="bar-fill info" style="width:9%;"></div></div><span>118</span></div>
+              <div class="score-row"><span>drifted(N)</span><div class="bar-track"><div class="bar-fill warn" style="width:4%;"></div></div><span>47</span></div>
+              <div class="score-row"><span>orphaned</span><div class="bar-track"><div class="bar-fill" style="width:1.5%;"></div></div><span>15</span></div>
+              <p class="card-sub" style="margin-top:auto;">Pinned atoms (84) and peers-corroborated atoms (112) resist exponential decay.</p>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <!-- ==================== 03: INTERACTIVE KNOWLEDGE GRAPH EXPLORER ==================== -->
+  <section class="screen" id="screen-knowledge-graph">
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="tb-left">
+          <div class="traffic"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+          <div class="brand-lockup">
+            <img src="../branding/ferro-memories-icon-512.png" class="brand-icon" alt="Icon" />
+            <div class="brand-name">FERRO<span>MEMORIES</span></div>
+          </div>
+        </div>
+        <nav class="pillars">
+          <button class="pillar" onclick="showScreen('brain-overview')">Overview</button>
+          <button class="pillar active" onclick="showScreen('knowledge-graph')">Graph</button>
+          <button class="pillar" onclick="showScreen('search-debugger')">Search</button>
+          <button class="pillar" onclick="showScreen('brain-activity-sleep')">Activity &amp; Sleep</button>
+          <button class="pillar" onclick="showScreen('synapse-mesh')">Synapse</button>
+          <button class="pillar" onclick="showScreen('vaults-routing')">Vaults</button>
+          <button class="pillar" onclick="showScreen('harness-embedder')">Harnesses</button>
+          <button class="pillar" onclick="showScreen('settings-cli-mcp')">Settings</button>
+        </nav>
+        <div class="tb-right">
+          <span class="status-dot"><span class="dot dot-accent"></span>1-Hop Activation On</span>
+        </div>
+      </header>
+
+      <div class="subbar">
+        <div class="subbar-left">
+          <span class="lens-select">Projection: 2D Force (3D Ready) ▾</span>
+          <span class="lens-select">Filter: All Atom Kinds ▾</span>
+          <span class="mono muted" style="font-size:11.5px;">38 visible nodes · 64 edges · click any node to inspect</span>
+        </div>
+        <div class="subbar-right">
+          <button class="btn-secondary" id="toggleSpreadBtn">Spreading Activation: 1-Hop</button>
+          <button class="btn-primary">Prime From Selected</button>
+        </div>
+      </div>
+
+      <main class="content">
+        <div class="split-main">
+          <div class="graph-stage">
+            <svg viewBox="0 0 860 660" width="100%" height="100%" style="display:block;">
+              <defs>
+                <radialGradient id="glowRed" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#dc2626" stop-opacity="0.34"/>
+                  <stop offset="100%" stop-color="#dc2626" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+              <!-- Faint concentric trust rings -->
+              <circle cx="430" cy="330" r="285" fill="none" stroke="var(--border-subtle)" stroke-dasharray="4 6" opacity="0.5"/>
+              <circle cx="430" cy="330" r="185" fill="none" stroke="var(--border-subtle)" stroke-dasharray="4 6" opacity="0.6"/>
+              <circle cx="430" cy="330" r="92" fill="none" stroke="var(--accent)" stroke-dasharray="3 4" opacity="0.45"/>
+
+              <!-- Active 1-Hop Activation Halo -->
+              <circle cx="430" cy="330" r="115" fill="url(#glowRed)"/>
+
+              <!-- Graph Edges -->
+              <g stroke="var(--border-strong)" stroke-width="1.5" opacity="0.72">
+                <line x1="430" y1="330" x2="260" y2="210" stroke="var(--accent)" stroke-width="2.2"/>
+                <line x1="430" y1="330" x2="600" y2="225" stroke="var(--accent)" stroke-width="2.2"/>
+                <line x1="430" y1="330" x2="275" y2="455" stroke="var(--success)" stroke-width="2"/>
+                <line x1="430" y1="330" x2="605" y2="445" stroke="var(--warning)" stroke-width="1.8" stroke-dasharray="5 4"/>
+                <line x1="260" y1="210" x2="145" y2="145"/>
+                <line x1="260" y1="210" x2="150" y2="305"/>
+                <line x1="600" y1="225" x2="725" y2="150"/>
+                <line x1="600" y1="225" x2="735" y2="310"/>
+                <line x1="275" y1="455" x2="165" y2="555"/>
+                <line x1="605" y1="445" x2="720" y2="540"/>
+              </g>
+
+              <!-- Edge Labels with clean canvas halo (zero line/node overlap) -->
+              <g font-family="IBM Plex Mono, monospace" font-size="10.5" fill="var(--text-secondary)" text-anchor="middle">
+                <rect x="307" y="254" width="76" height="18" rx="4" fill="var(--bg-canvas)" stroke="var(--border-subtle)" stroke-width="0.8"/>
+                <text x="345" y="267">applies_to</text>
+                <rect x="482" y="261" width="66" height="18" rx="4" fill="var(--bg-canvas)" stroke="var(--border-subtle)" stroke-width="0.8"/>
+                <text x="515" y="274">resolves</text>
+                <rect x="292" y="391" width="118" height="18" rx="4" fill="var(--bg-canvas)" stroke="var(--border-subtle)" stroke-width="0.8"/>
+                <text x="351" y="404">corroborates (3)</text>
+                <rect x="482" y="391" width="78" height="18" rx="4" fill="var(--bg-canvas)" stroke="var(--border-subtle)" stroke-width="0.8"/>
+                <text x="521" y="404">supersedes</text>
+              </g>
+
+              <!-- Central Active Node -->
+              <g class="node-clickable" onclick="selectGraphNode('fix-g004')">
+                <circle cx="430" cy="330" r="28" fill="var(--bg-elevated)" stroke="var(--accent)" stroke-width="3"/>
+                <circle cx="430" cy="330" r="7" fill="var(--accent)"/>
+                <text x="430" y="376" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="var(--text-primary)">FixPlaybook: G004 SHA-256</text>
+              </g>
+
+              <!-- 1-Hop Activated Neighbors -->
+              <g class="node-clickable" onclick="selectGraphNode('file-lock')">
+                <circle cx="260" cy="210" r="20" fill="var(--bg-elevated)" stroke="var(--info)" stroke-width="2"/>
+                <text x="260" y="246" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="var(--text-primary)">File: plugger.lock</text>
+              </g>
+
+              <g class="node-clickable" onclick="selectGraphNode('err-g004')">
+                <circle cx="600" cy="225" r="20" fill="var(--bg-elevated)" stroke="var(--danger)" stroke-width="2"/>
+                <text x="600" y="261" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="var(--text-primary)">ErrorSig: G004</text>
+              </g>
+
+              <g class="node-clickable" onclick="selectGraphNode('gotcha-const')">
+                <circle cx="275" cy="455" r="20" fill="var(--bg-elevated)" stroke="var(--success)" stroke-width="2"/>
+                <text x="275" y="492" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="var(--text-primary)">Gotcha: pub fn -&gt; str</text>
+              </g>
+
+              <g class="node-clickable" onclick="selectGraphNode('old-atom')">
+                <circle cx="605" cy="445" r="18" fill="var(--bg-elevated)" stroke="var(--warning)" stroke-width="1.8" stroke-dasharray="3 2"/>
+                <text x="605" y="480" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" fill="var(--text-muted)">Superseded: v0.1 lock</text>
+              </g>
+
+              <!-- 2-Hop Context Nodes -->
+              <g opacity="0.85">
+                <circle cx="145" cy="145" r="13" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+                <text x="145" y="173" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="var(--text-muted)">Harness: Claude</text>
+
+                <circle cx="150" cy="305" r="13" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+                <text x="150" y="333" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="var(--text-muted)">Commit: 8233b1b</text>
+
+                <circle cx="725" cy="150" r="13" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+                <text x="725" y="178" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="var(--text-muted)">Peer: @ryan-mac</text>
+
+                <circle cx="735" cy="310" r="13" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+                <text x="735" y="338" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="var(--text-muted)">Harness: Codex</text>
+
+                <circle cx="165" cy="555" r="13" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+                <text x="165" y="582" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="var(--text-muted)">Rule: .rules/core.md</text>
+
+                <circle cx="720" cy="540" r="13" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.5"/>
+                <text x="720" y="568" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="var(--text-muted)">Vault: helms-ai</text>
+              </g>
+            </svg>
+          </div>
+
+          <aside class="card" id="graphInspector">
+            <div class="card-hd">
+              <div>
+                <h3 class="card-title" id="giTitle">FixPlaybook: G004 SHA-256</h3>
+                <p class="mono muted" style="font-size:11px;margin:2px 0 0;" id="giHash">blake3:9d4f7a18c2e041b9</p>
+              </div>
+              <span class="status-dot"><span class="dot dot-ok"></span>fresh</span>
+            </div>
+            <p class="row-body" id="giBody">When editing providers/ or plugger contracts, recompute FIPS 180-4 SHA-256 digests in plugger.lock and verify zero shell metacharacters in link_flags.</p>
+            <div class="list-col">
+              <div class="row-item">
+                <span class="row-meta">SYNAPTIC PLASTICITY</span>
+                <span class="row-title">Weight 0.94 · 19 helpful recalls · Pinned</span>
+              </div>
+              <div class="row-item">
+                <span class="row-meta">GIT ANCHOR &amp; CITATIONS</span>
+                <span class="row-title mono" style="font-size:11.5px;">commit 8233b1b · plugger.lock</span>
+              </div>
+              <div class="row-item">
+                <span class="row-meta">TRUST &amp; RING</span>
+                <span class="row-title">Ring 2 (Team) · self + 2 peer corroborations</span>
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:auto;">
+              <button class="btn-secondary" style="flex:1;">Pin / Unpin</button>
+              <button class="btn-secondary" style="flex:1;">Graduate to .rules/</button>
+            </div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <!-- ==================== 04: HYBRID SEARCH & RETRIEVAL DEBUGGER ==================== -->
+  <section class="screen" id="screen-search-debugger">
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="tb-left">
+          <div class="traffic"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+          <div class="brand-lockup">
+            <img src="../branding/ferro-memories-icon-512.png" class="brand-icon" alt="Icon" />
+            <div class="brand-name">FERRO<span>MEMORIES</span></div>
+          </div>
+        </div>
+        <nav class="pillars">
+          <button class="pillar" onclick="showScreen('brain-overview')">Overview</button>
+          <button class="pillar" onclick="showScreen('knowledge-graph')">Graph</button>
+          <button class="pillar active" onclick="showScreen('search-debugger')">Search</button>
+          <button class="pillar" onclick="showScreen('brain-activity-sleep')">Activity &amp; Sleep</button>
+          <button class="pillar" onclick="showScreen('synapse-mesh')">Synapse</button>
+          <button class="pillar" onclick="showScreen('vaults-routing')">Vaults</button>
+          <button class="pillar" onclick="showScreen('harness-embedder')">Harnesses</button>
+          <button class="pillar" onclick="showScreen('settings-cli-mcp')">Settings</button>
+        </nav>
+        <div class="tb-right">
+          <span class="mono muted" style="font-size:11.5px;">RRF k=60 · 3.8 ms</span>
+        </div>
+      </header>
+
+      <div class="subbar">
+        <div class="subbar-left" style="flex:1;">
+          <input class="input-box mono" style="max-width:460px;" value="G004 plugger.lock digest mismatch" placeholder="Search code, errors, or concepts…" />
+          <span class="lens-select">Lens: Auto (Repo + Global) ▾</span>
+          <span class="mono muted" style="font-size:11.5px;">--budget-tokens 600 (384 used · 0 truncated)</span>
+        </div>
+        <div class="subbar-right">
+          <button class="btn-primary">Run Hybrid Query</button>
+        </div>
+      </div>
+
+      <main class="content">
+        <div class="split-main">
+          <div class="card">
+            <div class="card-hd">
+              <div>
+                <h2 class="card-title">Ranked Compact Cards (Step 1 Progressive Disclosure)</h2>
+                <p class="card-sub">3 whole cards packed within 600-token budget · 14 lower-ranked hits omitted cleanly</p>
+              </div>
+              <span class="status-dot"><span class="dot dot-ok"></span>3.8 ms &lt; 10 ms budget</span>
+            </div>
+            <div class="list-col">
+              <div class="row-item" style="border-color:var(--accent);">
+                <div class="row-top">
+                  <span class="row-title">#1 · FixPlaybook · Recompute FIPS 180-4 SHA-256 digests in plugger.lock</span>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <span class="tag tag-ok">self</span>
+                    <span class="status-dot"><span class="dot dot-ok"></span>fresh</span>
+                  </div>
+                </div>
+                <span class="row-body">Exact token hit on <span class="mono">G004</span> + <span class="mono">plugger.lock</span> + dense semantic match + 1-hop active workspace boost.</span>
+                <div class="row-top">
+                  <span class="row-meta">rrf: 0.962 · 132 tokens · commit 8233b1b</span>
+                  <button class="btn-quiet">Expand (get)</button>
+                </div>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">#2 · Decision · Allowlisted link_flags forbid shell metacharacters</span>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <span class="tag">codeowners</span>
+                    <span class="status-dot"><span class="dot dot-ok"></span>fresh</span>
+                  </div>
+                </div>
+                <span class="row-body">Permit only <span class="mono">-framework</span>, <span class="mono">-l</span>, and <span class="mono">-Wl,...</span> in verified lockfiles.</span>
+                <div class="row-top">
+                  <span class="row-meta">rrf: 0.784 · 118 tokens · corroborated by 2 peers</span>
+                  <button class="btn-quiet">Expand (get)</button>
+                </div>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">#3 · Gotcha · Relative cross-repo paths fail portable lockfile checks</span>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <span class="tag">corroborated(2)</span>
+                    <span class="status-dot"><span class="dot dot-warn"></span>aged</span>
+                  </div>
+                </div>
+                <span class="row-body">Keep template placeholders in <span class="mono">plugger.lock.example</span> and gitignore local resolved paths.</span>
+                <div class="row-top">
+                  <span class="row-meta">rrf: 0.641 · 134 tokens · 41d old</span>
+                  <button class="btn-quiet">Expand (get)</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="card">
+            <div class="card-hd">
+              <div>
+                <h3 class="card-title">Score Breakdown · Hit #1</h3>
+                <p class="card-sub">Transparent RRF fusion across all 5 retrieval signals</p>
+              </div>
+              <span class="mono" style="font-size:13px;color:var(--accent);font-weight:600;">0.962</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:10px;margin-top:4px;">
+              <div class="score-row"><span>BM25F Code</span><div class="bar-track"><div class="bar-fill" style="width:97%;"></div></div><span>0.97</span></div>
+              <div class="score-row"><span>Dense Vector</span><div class="bar-track"><div class="bar-fill info" style="width:88%;"></div></div><span>0.88</span></div>
+              <div class="score-row"><span>1-Hop Graph</span><div class="bar-track"><div class="bar-fill ok" style="width:92%;"></div></div><span>0.92</span></div>
+              <div class="score-row"><span>Freshness</span><div class="bar-track"><div class="bar-fill ok" style="width:100%;"></div></div><span>1.00</span></div>
+              <div class="score-row"><span>Trust Tier</span><div class="bar-track"><div class="bar-fill ok" style="width:100%;"></div></div><span>1.00</span></div>
+            </div>
+            <div class="row-item" style="margin-top:8px;">
+              <span class="row-meta">TOKENIZER EXPANSION (TRAP 3)</span>
+              <span class="row-body mono" style="font-size:11px;">raw: ["G004", "plugger.lock"]<br/>split: ["plugger", "lock", "digest", "mismatch"]</span>
+            </div>
+            <div class="row-item">
+              <span class="row-meta">SUPPRESSED / DEMOTED (TRAP 2)</span>
+              <span class="row-body">1 superseded v0.1 lockfile note tagged <span class="mono">orphaned</span> (-0.65 penalty) ranked #48.</span>
+            </div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <!-- ==================== 05: BRAIN ACTIVITY & SLEEP CONSOLIDATION ==================== -->
+  <section class="screen" id="screen-brain-activity-sleep">
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="tb-left">
+          <div class="traffic"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+          <div class="brand-lockup">
+            <img src="../branding/ferro-memories-icon-512.png" class="brand-icon" alt="Icon" />
+            <div class="brand-name">FERRO<span>MEMORIES</span></div>
+          </div>
+        </div>
+        <nav class="pillars">
+          <button class="pillar" onclick="showScreen('brain-overview')">Overview</button>
+          <button class="pillar" onclick="showScreen('knowledge-graph')">Graph</button>
+          <button class="pillar" onclick="showScreen('search-debugger')">Search</button>
+          <button class="pillar active" onclick="showScreen('brain-activity-sleep')">Activity &amp; Sleep</button>
+          <button class="pillar" onclick="showScreen('synapse-mesh')">Synapse</button>
+          <button class="pillar" onclick="showScreen('vaults-routing')">Vaults</button>
+          <button class="pillar" onclick="showScreen('harness-embedder')">Harnesses</button>
+          <button class="pillar" onclick="showScreen('settings-cli-mcp')">Settings</button>
+        </nav>
+        <div class="tb-right">
+          <span class="status-dot"><span class="dot dot-ok"></span>Byte-Offset Watchers Active</span>
+        </div>
+      </header>
+
+      <div class="subbar">
+        <div class="subbar-left">
+          <span class="lens-select">REM Schedule: Idle on AC (Recommended) ▾</span>
+          <span class="mono muted" style="font-size:11.5px;">Sleep LLM: Apple FoundationModels (On-Device) · Deterministic Extractor: Always On</span>
+        </div>
+        <div class="subbar-right">
+          <button class="btn-secondary">Dry-Run Prune</button>
+          <button class="btn-primary">Run REM Sleep Now</button>
+        </div>
+      </div>
+
+      <main class="content">
+        <div class="grid-3">
+          <div class="card">
+            <span class="card-sub">SIGNAL EXTRACTION RATIO (TRAP 1)</span>
+            <div class="metric-val">412 → 1</div>
+            <div class="metric-meta">4 failed retries + 400 stdout lines folded into 1 FixPlaybook</div>
+          </div>
+          <div class="card">
+            <span class="card-sub">LAST REM CONSOLIDATION</span>
+            <div class="metric-val">142 ms</div>
+            <div class="metric-meta">11 episodes distilled · 9 duplicates merged · 6 decayed pruned</div>
+          </div>
+          <div class="card">
+            <span class="card-sub">DEAD LETTER SINK (DLQ)</span>
+            <div class="metric-val">0 leaked</div>
+            <div class="metric-meta">3 synthetic secrets redacted before Hippocampus write</div>
+          </div>
+        </div>
+
+        <div class="split-even">
+          <div class="card">
+            <div class="card-hd">
+              <div>
+                <h2 class="card-title">Live Hippocampus JSONL Stream</h2>
+                <p class="card-sub">Incremental byte-offset cursors (&lt; 50 ms) — stays strictly in Ring 0</p>
+              </div>
+              <span class="tag">Ring 0</span>
+            </div>
+            <div class="list-col">
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Claude Code · Verified error -&gt; fix pair extracted</span>
+                  <span class="status-dot"><span class="dot dot-ok"></span>24 ms</span>
+                </div>
+                <span class="row-meta">cursor: ~/.claude/projects/.../session.jsonl @ +4,812 B · promoted to Neocortex</span>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Codex · 400-line compiler dump stripped by Signal Extractor</span>
+                  <span class="status-dot"><span class="dot dot-info"></span>31 ms</span>
+                </div>
+                <span class="row-meta">cursor: ~/.codex/sessions/2026-12-29.jsonl @ +18,440 B · folded</span>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Antigravity · Architectural decision captured from plan</span>
+                  <span class="status-dot"><span class="dot dot-ok"></span>19 ms</span>
+                </div>
+                <span class="row-meta">cursor: brain/bc5e689e/transcript.jsonl @ +2,190 B · queued for REM</span>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">OpenCode · .env token detected &amp; redacted in GuardedPipeline</span>
+                  <span class="status-dot"><span class="dot dot-warn"></span>12 ms</span>
+                </div>
+                <span class="row-meta">RedactorChain: 1 AWS key replaced with [REDACTED:AWS_KEY]</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <div>
+                <h2 class="card-title">REM Sleep Policy &amp; Plasticity</h2>
+                <p class="card-sub">Configure local LLM consolidation without sacrificing deterministic extraction</p>
+              </div>
+            </div>
+            <div class="list-col">
+              <div class="switch-row">
+                <div>
+                  <div class="row-title">Real-Time Deterministic Extractor</div>
+                  <div class="row-meta">Zero LLM · captures error-&gt;fix pairs, user corrections, pinned notes</div>
+                </div>
+                <span class="tag tag-ok">On · Always Active</span>
+              </div>
+              <div class="switch-row">
+                <div>
+                  <div class="row-title">Idle / AC Power LLM Consolidation</div>
+                  <div class="row-meta">Merges near-duplicates &amp; distills Architecture atoms using Apple FoundationModels</div>
+                </div>
+                <div class="switch on"></div>
+              </div>
+              <div class="switch-row">
+                <div>
+                  <div class="row-title">Auto-Prune Unrecalled Ring-0 Episodes (&gt; 14 days)</div>
+                  <div class="row-meta">Pinned &amp; corroborated (&gt;= 2) Neocortex atoms are always exempt</div>
+                </div>
+                <div class="switch on"></div>
+              </div>
+              <div class="switch-row">
+                <div>
+                  <div class="row-title">Stage Ring 2 Candidates for Daily Sleep Review</div>
+                  <div class="row-meta">Holds distilled team playbooks in Outbound Airlock until manually approved</div>
+                </div>
+                <div class="switch on"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <!-- ==================== 06: SYNAPSE MESH & OUTBOUND AIRLOCK ==================== -->
+  <section class="screen" id="screen-synapse-mesh">
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="tb-left">
+          <div class="traffic"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+          <div class="brand-lockup">
+            <img src="../branding/ferro-memories-icon-512.png" class="brand-icon" alt="Icon" />
+            <div class="brand-name">FERRO<span>MEMORIES</span></div>
+          </div>
+        </div>
+        <nav class="pillars">
+          <button class="pillar" onclick="showScreen('brain-overview')">Overview</button>
+          <button class="pillar" onclick="showScreen('knowledge-graph')">Graph</button>
+          <button class="pillar" onclick="showScreen('search-debugger')">Search</button>
+          <button class="pillar" onclick="showScreen('brain-activity-sleep')">Activity &amp; Sleep</button>
+          <button class="pillar active" onclick="showScreen('synapse-mesh')">Synapse</button>
+          <button class="pillar" onclick="showScreen('vaults-routing')">Vaults</button>
+          <button class="pillar" onclick="showScreen('harness-embedder')">Harnesses</button>
+          <button class="pillar" onclick="showScreen('settings-cli-mcp')">Settings</button>
+        </nav>
+        <div class="tb-right">
+          <span class="mono muted" style="font-size:11.5px;">Signed Atoms Only · 0 Raw Vectors</span>
+        </div>
+      </header>
+
+      <div class="subbar">
+        <div class="subbar-left">
+          <span class="status-dot"><span class="dot dot-ok"></span>Ed25519 + BLAKE3 + MLS E2EE</span>
+          <span class="mono muted" style="font-size:11.5px;">@ferro/synapse-transport@1 · 3 peers online · Ring 0 hard-locked local</span>
+        </div>
+        <div class="subbar-right">
+          <button class="btn-secondary">Pair Peer (Invite / QR / Git)</button>
+          <button class="btn-primary">Approve 2 Airlock Atoms</button>
+        </div>
+      </div>
+
+      <main class="content">
+        <div class="grid-4">
+          <div class="card">
+            <div class="card-hd"><span class="row-title">Ring 0 · Subconscious</span><span class="tag tag-ok">Protected</span></div>
+            <div class="row-body">Raw transcripts &amp; episodes never leave this node (<span class="mono">E_RING_VIOLATION</span>).</div>
+          </div>
+          <div class="card">
+            <div class="card-hd"><span class="row-title">Ring 1 · Personal Cortex</span><span class="status-dot"><span class="dot dot-ok"></span>2 devices</span></div>
+            <div class="row-body">E2EE sync across MacBook Pro + Mac Studio over Tailscale Noise.</div>
+          </div>
+          <div class="card">
+            <div class="card-hd"><span class="row-title">Ring 2 · Team Synapse</span><span class="status-dot"><span class="dot dot-info"></span>Daily Review</span></div>
+            <div class="row-body">Redacted, path-generalized atoms via Git <span class="mono">refs/ferro/memories</span> &amp; NATS.</div>
+          </div>
+          <div class="card">
+            <div class="card-hd"><span class="row-title">Ring 3 · Ecosystem Packs</span><span class="status-dot"><span class="dot dot-ok"></span>2 subscribed</span></div>
+            <div class="row-body">Maintainer-signed read-only Ferro v0.2.0 &amp; Swift 6 gotcha packs.</div>
+          </div>
+        </div>
+
+        <div class="split-main">
+          <div class="card">
+            <div class="card-hd">
+              <div>
+                <h2 class="card-title">3-Gate Outbound Airlock · Daily Sleep Review</h2>
+                <p class="card-sub">Gate 1 Redactor -> Gate 2 Path Generalizer -> Gate 3 Manual Approval (default)</p>
+              </div>
+              <span class="mono muted" style="font-size:11.5px;">2 staged · 0 blocked</span>
+            </div>
+            <table class="table-grid">
+              <thead>
+                <tr><th>Distilled Atom</th><th>Ring / Channel</th><th>Airlock Gates</th><th>Action</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong style="color:var(--text-primary);">FixPlaybook: G004 SHA-256 lockfile fix</strong><br/><span class="mono muted">src/core/router.ferro · blake3:9d4f7a</span></td>
+                  <td class="mono">Ring 2 · helms-ai</td>
+                  <td><span class="status-dot"><span class="dot dot-ok"></span>Redacted + Relative</span></td>
+                  <td><button class="btn-quiet">Approve</button> <button class="btn-quiet">Drop</button></td>
+                </tr>
+                <tr>
+                  <td><strong style="color:var(--text-primary);">Gotcha: Ferro v0.2.0 pub fn strings</strong><br/><span class="mono muted">src/core/version.ferro · blake3:31ab0c</span></td>
+                  <td class="mono">Ring 2 · helms-ai</td>
+                  <td><span class="status-dot"><span class="dot dot-ok"></span>Redacted + Relative</span></td>
+                  <td><button class="btn-quiet">Approve</button> <button class="btn-quiet">Drop</button></td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="row-item" style="margin-top:auto;">
+              <div class="row-top">
+                <span class="row-title">Corroboration Feed (Trust Hierarchy: self &gt; codeowners &gt; corroborated(&gt;=2) &gt; peer)</span>
+                <span class="tag tag-info">Merkle-DAG</span>
+              </div>
+              <span class="row-meta">@alex-studio corroborated blake3:9d4f7a (+decay protection) · 12m ago via refs/ferro/memories</span>
+            </div>
+          </div>
+
+          <aside class="card">
+            <div class="card-hd">
+              <h3 class="card-title">5 Pluggable Transports</h3>
+              <span class="mono muted" style="font-size:11px;">@ferro/synapse-transport@1</span>
+            </div>
+            <div class="list-col">
+              <div class="switch-row"><div><div class="row-title">1. Git-Native Synapse</div><div class="row-meta">refs/ferro/memories (zero infra)</div></div><span class="status-dot"><span class="dot dot-ok"></span>Active</span></div>
+              <div class="switch-row"><div><div class="row-title">2. NATS / agent-bus Relay</div><div class="row-meta">Blind E2EE real-time push</div></div><span class="status-dot"><span class="dot dot-ok"></span>Connected</span></div>
+              <div class="switch-row"><div><div class="row-title">3. Direct P2P / Tailscale</div><div class="row-meta">Noise IK / mTLS LAN mesh</div></div><span class="status-dot"><span class="dot dot-ok"></span>2 peers</span></div>
+              <div class="switch-row"><div><div class="row-title">4. BYO E2EE Cloud Sync</div><div class="row-meta">S3 / R2 / iCloud / WebDAV</div></div><span class="status-dot"><span class="dot dot-info"></span>Ready</span></div>
+              <div class="switch-row"><div><div class="row-title">5. Federated "Ask the Mesh"</div><div class="row-meta">Live query over Ring 2 peers</div></div><span class="status-dot"><span class="dot dot-ok"></span>Opt-in</span></div>
+            </div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <!-- ==================== 07: VAULTS & ROUTING STUDIO + RULE SIMULATOR ==================== -->
+  <section class="screen" id="screen-vaults-routing">
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="tb-left">
+          <div class="traffic"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+          <div class="brand-lockup">
+            <img src="../branding/ferro-memories-icon-512.png" class="brand-icon" alt="Icon" />
+            <div class="brand-name">FERRO<span>MEMORIES</span></div>
+          </div>
+        </div>
+        <nav class="pillars">
+          <button class="pillar" onclick="showScreen('brain-overview')">Overview</button>
+          <button class="pillar" onclick="showScreen('knowledge-graph')">Graph</button>
+          <button class="pillar" onclick="showScreen('search-debugger')">Search</button>
+          <button class="pillar" onclick="showScreen('brain-activity-sleep')">Activity &amp; Sleep</button>
+          <button class="pillar" onclick="showScreen('synapse-mesh')">Synapse</button>
+          <button class="pillar active" onclick="showScreen('vaults-routing')">Vaults</button>
+          <button class="pillar" onclick="showScreen('harness-embedder')">Harnesses</button>
+          <button class="pillar" onclick="showScreen('settings-cli-mcp')">Settings</button>
+        </nav>
+        <div class="tb-right">
+          <span class="mono muted" style="font-size:11.5px;">MemoryRouter · 4-Layer Precedence</span>
+        </div>
+      </header>
+
+      <div class="subbar">
+        <div class="subbar-left">
+          <span class="status-dot"><span class="dot dot-ok"></span>Layer 1 Security Floor: On · Protected</span>
+          <span class="mono muted" style="font-size:11.5px;">3 vaults · 4 ordered rules · shared CLI/UI route-explain engine</span>
+        </div>
+        <div class="subbar-right">
+          <button class="btn-secondary">Edit .memoriesignore</button>
+          <button class="btn-primary">New Routing Rule</button>
+        </div>
+      </div>
+
+      <main class="content">
+        <div class="split-even">
+          <div class="card">
+            <div class="card-hd">
+              <div>
+                <h2 class="card-title">Dynamic Compartments &amp; Precedence</h2>
+                <p class="card-sub">Strict deterministic order: Security Floor -&gt; .ferro-memories.toml -&gt; User Rules -&gt; Context Lens</p>
+              </div>
+            </div>
+            <div class="list-col">
+              <div class="row-item" style="border-color:var(--success);">
+                <div class="row-top">
+                  <span class="row-title">Layer 1 · Hard Security Floor</span>
+                  <span class="tag tag-ok">On · Protected</span>
+                </div>
+                <span class="row-body">Immovable GuardedPipeline redactor + blocks <span class="mono">.env*</span>, <span class="mono">*.pem</span>, <span class="mono">.git/</span>, and generated Rulebook projections.</span>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Layer 2 · In-Repo .ferro-memories.toml</span>
+                  <span class="tag">helms-ai/ferro-memories</span>
+                </div>
+                <span class="row-meta">default_vault="helms-ai" · max_ring=2 · synapse_channel="helms-ai/ferro-memories"</span>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Rule #1 · git_org == "Helms-AI" -&gt; vault:helms-ai</span>
+                  <span class="tag">Ring 2</span>
+                </div>
+                <span class="row-meta">ttl=90d · airlock=DailyReview · auto_share_verified_fix=false</span>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Rule #2 · path_glob == "**/clients/**" -&gt; vault:isolated-client</span>
+                  <span class="tag tag-warn">Ring 0 · Isolated</span>
+                </div>
+                <span class="row-meta">Isolated vault never leaks into Auto or Personal retrieval lenses</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <div>
+                <h2 class="card-title">Shared Rule Simulator (<span class="mono">route-explain</span>)</h2>
+                <p class="card-sub">Runs the exact pure-Ferro MemoryRouter used by CLI and MCP</p>
+              </div>
+              <button class="btn-secondary" id="simToggleBtn">Test .env Secret</button>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="simPath">Target File Path or Repo Slug</label>
+              <input id="simPath" class="input-box mono" value="/Users/ryan/GitHub/helms-ai/ferro-memories/src/core/router.ferro" placeholder="Enter path to simulate…" />
+            </div>
+            <div class="code-block" id="simTrace"><span class="diff-hdr">$ ferro-memories route-explain src/core/router.ferro --json</span>
+{
+  "schema_version": 1,
+  "matched_layer": "in_repo_policy",
+  "vault_id": "helms-ai",
+  "ring": 2,
+  "airlock_mode": "DailyReview",
+  "blocked": false,
+  "steps": [
+    "L1 HardSecurityFloor: PASS (no secret path / pattern)",
+    "L2 .ferro-memories.toml: matched default_vault=helms-ai, max_ring=2",
+    "L3 UserRule[rule_helms_org]: ring=2, ttl=90d, airlock=DailyReview",
+    "L4 Lens[Auto]: visible in Repo + Global; isolated vaults excluded"
+  ]
+}</div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <!-- ==================== 08: HARNESS & SMART EMBEDDING SETUP ==================== -->
+  <section class="screen" id="screen-harness-embedder">
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="tb-left">
+          <div class="traffic"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+          <div class="brand-lockup">
+            <img src="../branding/ferro-memories-icon-512.png" class="brand-icon" alt="Icon" />
+            <div class="brand-name">FERRO<span>MEMORIES</span></div>
+          </div>
+        </div>
+        <nav class="pillars">
+          <button class="pillar" onclick="showScreen('brain-overview')">Overview</button>
+          <button class="pillar" onclick="showScreen('knowledge-graph')">Graph</button>
+          <button class="pillar" onclick="showScreen('search-debugger')">Search</button>
+          <button class="pillar" onclick="showScreen('brain-activity-sleep')">Activity &amp; Sleep</button>
+          <button class="pillar" onclick="showScreen('synapse-mesh')">Synapse</button>
+          <button class="pillar" onclick="showScreen('vaults-routing')">Vaults</button>
+          <button class="pillar active" onclick="showScreen('harness-embedder')">Harnesses</button>
+          <button class="pillar" onclick="showScreen('settings-cli-mcp')">Settings</button>
+        </nav>
+        <div class="tb-right">
+          <span class="mono muted" style="font-size:11.5px;">@ferro/harness-discovery@1</span>
+        </div>
+      </header>
+
+      <div class="subbar">
+        <div class="subbar-left">
+          <span class="status-dot"><span class="dot dot-ok"></span>5 harnesses detected on Apple Silicon</span>
+          <span class="mono muted" style="font-size:11.5px;">0 secrets read · guided diff-preview install</span>
+        </div>
+        <div class="subbar-right">
+          <button class="btn-secondary">Rescan Machine</button>
+          <button class="btn-primary">Install Selected Diff</button>
+        </div>
+      </div>
+
+      <main class="content">
+        <div class="split-even">
+          <div class="card">
+            <div class="card-hd">
+              <div>
+                <h2 class="card-title">Detected AI Coding Harnesses</h2>
+                <p class="card-sub">Preview exact MCP, Skill, and 150-token Priming Hook diffs before writing</p>
+              </div>
+            </div>
+            <div class="list-col">
+              <div class="row-item" style="border-color:var(--accent);">
+                <div class="row-top">
+                  <span class="row-title">Claude Code · /Users/ryan/.claude</span>
+                  <span class="status-dot"><span class="dot dot-ok"></span>Installed</span>
+                </div>
+                <span class="row-meta">MCP stdio + SKILL.md + 150-tok SessionStart priming hook</span>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Antigravity · /Users/ryan/.gemini</span>
+                  <span class="status-dot"><span class="dot dot-ok"></span>Installed</span>
+                </div>
+                <span class="row-meta">plugin/.antigravity-plugin/plugin.json + stdio MCP</span>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Codex CLI · /Users/ryan/.codex</span>
+                  <span class="status-dot"><span class="dot dot-warn"></span>Ready to Wire</span>
+                </div>
+                <span class="row-meta">Diff preview ready: adds mcp_servers.ferro-memories</span>
+              </div>
+            </div>
+            <div class="code-block" style="margin-top:auto;"><span class="diff-hdr">--- ~/.codex/config.toml (diff preview)</span>
+<span class="diff-add">+ [mcp_servers.ferro-memories]</span>
+<span class="diff-add">+ command = "plugin/runtime/ferro-memories"</span>
+<span class="diff-add">+ args = ["mcp"]</span>
+<span class="diff-add">+ # Priming cue capped at &lt;= 150 tokens</span></div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <div>
+                <h2 class="card-title">Smart Auto-Detect <span class="mono">@ferro/embedder@1</span></h2>
+                <p class="card-sub">All detected local &amp; optional BYO options — choose freely</p>
+              </div>
+            </div>
+            <div class="list-col">
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Tier 0 · Built-in Pure-Ferro BM25F + N-Gram</span>
+                  <span class="tag">0 MB · Always Ready</span>
+                </div>
+                <span class="row-meta">Zero download · exact code symbol &amp; identifier matching</span>
+              </div>
+              <div class="row-item" style="border-color:var(--accent);">
+                <div class="row-top">
+                  <span class="row-title">Tier 1a · Apple NaturalLanguage (NLContextualEmbedding)</span>
+                  <span class="tag tag-ok">Recommended</span>
+                </div>
+                <span class="row-meta">0 MB download · macOS on-device Neural Engine · active</span>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Tier 1a+ · Apple Silicon CoreML / MLX</span>
+                  <span class="status-dot"><span class="dot dot-info"></span>Available</span>
+                </div>
+                <span class="row-meta">bge-small (64 MB) · nomic-embed-text · snowflake-arctic-embed2</span>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Tier 1b · Ollama &amp; Magnitude Local Runtimes</span>
+                  <span class="status-dot"><span class="dot dot-ok"></span>Detected</span>
+                </div>
+                <span class="row-meta">Ollama localhost:11434 (nomic-embed-text, qwen3.8 sleep LLM)</span>
+              </div>
+              <div class="row-item">
+                <div class="row-top">
+                  <span class="row-title">Tier 2 · Opt-In BYO APIs (OpenAI / Voyage / Gemini / Cohere)</span>
+                  <span class="tag">Keychain Only</span>
+                </div>
+                <span class="row-meta">Disabled by default · keys stored exclusively in macOS Keychain</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <!-- ==================== 09: SETTINGS / CLI & MCP ==================== -->
+  <section class="screen" id="screen-settings-cli-mcp">
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="tb-left">
+          <div class="traffic"><span class="tl tl-r"></span><span class="tl tl-y"></span><span class="tl tl-g"></span></div>
+          <div class="brand-lockup">
+            <img src="../branding/ferro-memories-icon-512.png" class="brand-icon" alt="Icon" />
+            <div class="brand-name">FERRO<span>MEMORIES</span></div>
+          </div>
+        </div>
+        <nav class="pillars">
+          <button class="pillar" onclick="showScreen('brain-overview')">Overview</button>
+          <button class="pillar" onclick="showScreen('knowledge-graph')">Graph</button>
+          <button class="pillar" onclick="showScreen('search-debugger')">Search</button>
+          <button class="pillar" onclick="showScreen('brain-activity-sleep')">Activity &amp; Sleep</button>
+          <button class="pillar" onclick="showScreen('synapse-mesh')">Synapse</button>
+          <button class="pillar" onclick="showScreen('vaults-routing')">Vaults</button>
+          <button class="pillar" onclick="showScreen('harness-embedder')">Harnesses</button>
+          <button class="pillar active" onclick="showScreen('settings-cli-mcp')">Settings</button>
+        </nav>
+        <div class="tb-right">
+          <span class="mono muted" style="font-size:11.5px;">ferro-memories v0.1.0</span>
+        </div>
+      </header>
+
+      <div class="subbar">
+        <div class="subbar-left">
+          <span class="status-dot"><span class="dot dot-ok"></span>Plugin Lockstep: 0.1.0 (5/5 manifests)</span>
+          <span class="mono muted" style="font-size:11.5px;">1:1 GUI == CLI == stdio MCP (20 verbs)</span>
+        </div>
+        <div class="subbar-right">
+          <button class="btn-secondary">Copy help --llms</button>
+          <button class="btn-primary">Verify All Gates</button>
+        </div>
+      </div>
+
+      <main class="content">
+        <div class="split-even">
+          <div class="card">
+            <div class="card-hd">
+              <div>
+                <h2 class="card-title">Appearance (@ferro/theme@1) &amp; Pin-able Pillars</h2>
+                <p class="card-sub">Hot-swap all 6 official Ferro themes and customize default landing behavior</p>
+              </div>
+            </div>
+            <div class="grid-3">
+              <button class="btn-secondary" style="border-color:var(--accent);" onclick="setTheme('ferro')">Ferro (Dark)</button>
+              <button class="btn-secondary" onclick="setTheme('ferro-light')">Ferro Light</button>
+              <button class="btn-secondary" onclick="setTheme('obsidian')">Obsidian</button>
+              <button class="btn-secondary" onclick="setTheme('paper')">Paper</button>
+              <button class="btn-secondary" onclick="setTheme('helms')">Helms</button>
+              <button class="btn-secondary" onclick="setTheme('high-contrast')">High Contrast</button>
+            </div>
+            <div class="list-col" style="margin-top:4px;">
+              <div class="switch-row">
+                <div><div class="row-title">Default Landing View</div><div class="row-meta">Brain Overview · Knowledge Graph · Search · Tray-Only</div></div>
+                <span class="lens-select">Brain Overview ▾</span>
+              </div>
+              <div class="switch-row">
+                <div><div class="row-title">Rulebook Graduation Synergy (<span class="mono">memories graduate</span>)</div><div class="row-meta">Promote recurring Gotcha/Preference atoms into canonical .rules/</div></div>
+                <div class="switch on"></div>
+              </div>
+              <div class="switch-row">
+                <div><div class="row-title">Hard Security Floor &amp; Ring-0 Sovereignty</div><div class="row-meta">GuardedPipeline secret redaction &amp; E_RING_VIOLATION cannot be disabled</div></div>
+                <span class="tag tag-ok">On · Protected</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <div>
+                <h2 class="card-title">1:1 CLI == stdio MCP &amp; Audit Log</h2>
+                <p class="card-sub">Universal plugin <span class="mono">ferro-memories@helms-ai</span></p>
+              </div>
+              <span class="tag">schema_version: 1</span>
+            </div>
+            <div class="code-block"><span class="diff-hdr">$ ./plugin/runtime/ferro-memories help --llms</span>
+ferro-memories v0.1.0 (1:1 CLI == stdio MCP)
+Core: status | sync | watch | briefing (&lt;=150 tok)
+Recall: search (--budget-tokens 600) | get | why | fix
+Write: remember | supersede | pin | forget | graduate
+Route/Mesh: route-explain | sleep | synapse | tui | mcp</div>
+            <table class="table-grid">
+              <thead><tr><th>Time</th><th>Harness</th><th>Tool</th><th>Result</th></tr></thead>
+              <tbody>
+                <tr><td class="mono">16:24:11</td><td>Claude Code</td><td class="mono">memories_briefing</td><td><span class="status-dot"><span class="dot dot-ok"></span>118 tok</span></td></tr>
+                <tr><td class="mono">16:22:08</td><td>Antigravity</td><td class="mono">memories_search</td><td><span class="status-dot"><span class="dot dot-ok"></span>3.8 ms</span></td></tr>
+                <tr><td class="mono">16:19:52</td><td>Codex</td><td class="mono">memories_synapse</td><td><span class="status-dot"><span class="dot dot-err"></span>E_RING_VIOLATION</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+  </section>
+
+</div>
+
+<script>
+  const SCREENS = [
+    "tray-brain-hud",
+    "brain-overview",
+    "knowledge-graph",
+    "search-debugger",
+    "brain-activity-sleep",
+    "synapse-mesh",
+    "vaults-routing",
+    "harness-embedder",
+    "settings-cli-mcp"
+  ];
+
+  function showScreen(slug) {
+    if (!SCREENS.includes(slug)) slug = "brain-overview";
+    document.querySelectorAll(".screen").forEach(el => el.classList.remove("active"));
+    const target = document.getElementById("screen-" + slug);
+    if (target) target.classList.add("active");
+    document.querySelectorAll(".proto-tab").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.screen === slug);
+    });
+  }
+
+  function setTheme(themeId) {
+    document.documentElement.setAttribute("data-theme", themeId);
+    document.querySelectorAll(".proto-theme-btn").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.theme === themeId);
+    });
+  }
+
+  document.querySelectorAll(".proto-tab").forEach(btn => {
+    btn.addEventListener("click", () => showScreen(btn.dataset.screen));
+  });
+  document.querySelectorAll(".proto-theme-btn").forEach(btn => {
+    btn.addEventListener("click", () => setTheme(btn.dataset.theme));
+  });
+
+  document.addEventListener("keydown", e => {
+    if (e.target.tagName === "INPUT") return;
+    const idx = parseInt(e.key, 10);
+    if (idx >= 1 && idx <= 9) showScreen(SCREENS[idx - 1]);
+  });
+
+  const GRAPH_NODES = {
+    "fix-g004": {
+      title: "FixPlaybook: G004 SHA-256",
+      hash: "blake3:9d4f7a18c2e041b9",
+      body: "When editing providers/ or plugger contracts, recompute FIPS 180-4 SHA-256 digests in plugger.lock and verify zero shell metacharacters in link_flags."
+    },
+    "file-lock": {
+      title: "File: plugger.lock",
+      hash: "entity:file:plugger.lock",
+      body: "Compile-time zero-vtable DI manifest binding @ferro/theme@1 and pure-Ferro core sources across macOS, Linux, and Windows targets."
+    },
+    "err-g004": {
+      title: "ErrorSig: G004",
+      hash: "entity:errorsig:G004",
+      body: "Governance check failure triggered when lockfile SHA-256 digest drifts or an unallowlisted linker flag is detected."
+    },
+    "gotcha-const": {
+      title: "Gotcha: pub fn -> str",
+      hash: "blake3:31ab0c774ef12904",
+      body: "In self-hosted Ferro v0.2.0, export cross-namespace string constants as pub fn name() -> str to avoid add %Buf 0, 0 codegen pitfalls."
+    },
+    "old-atom": {
+      title: "Superseded: v0.1 lock",
+      hash: "blake3:1100fa89c1420a77",
+      body: "Marked orphaned and demoted via causal supersedes edge pointing to blake3:9d4f7a18c2e041b9."
+    }
+  };
+
+  window.selectGraphNode = function(id) {
+    const n = GRAPH_NODES[id];
+    if (!n) return;
+    document.getElementById("giTitle").textContent = n.title;
+    document.getElementById("giHash").textContent = n.hash;
+    document.getElementById("giBody").textContent = n.body;
+  };
+
+  let simEnvMode = false;
+  const simBtn = document.getElementById("simToggleBtn");
+  if (simBtn) {
+    simBtn.addEventListener("click", () => {
+      simEnvMode = !simEnvMode;
+      const inp = document.getElementById("simPath");
+      const out = document.getElementById("simTrace");
+      if (simEnvMode) {
+        simBtn.textContent = "Test src/core/router.ferro";
+        inp.value = "/Users/ryan/GitHub/helms-ai/ferro-memories/.env.production";
+        out.innerHTML = `<span class="diff-hdr">$ ferro-memories route-explain .env.production --json</span>\n{\n  "schema_version": 1,\n  "matched_layer": "hard_security_floor",\n  "vault_id": "none",\n  "ring": 0,\n  "airlock_mode": "Blocked",\n  "blocked": true,\n  "blocked_reason": "E_SECRET_PATH_EXCLUDED",\n  "steps": [\n    "L1 HardSecurityFloor: BLOCKED (.env* path is permanently excluded)"\n  ]\n}`;
+      } else {
+        simBtn.textContent = "Test .env Secret";
+        inp.value = "/Users/ryan/GitHub/helms-ai/ferro-memories/src/core/router.ferro";
+        out.innerHTML = `<span class="diff-hdr">$ ferro-memories route-explain src/core/router.ferro --json</span>\n{\n  "schema_version": 1,\n  "matched_layer": "in_repo_policy",\n  "vault_id": "helms-ai",\n  "ring": 2,\n  "airlock_mode": "DailyReview",\n  "blocked": false,\n  "steps": [\n    "L1 HardSecurityFloor: PASS (no secret path / pattern)",\n    "L2 .ferro-memories.toml: matched default_vault=helms-ai, max_ring=2",\n    "L3 UserRule[rule_helms_org]: ring=2, ttl=90d, airlock=DailyReview",\n    "L4 Lens[Auto]: visible in Repo + Global; isolated vaults excluded"\n  ]\n}`;
+      }
+    });
+  }
+
+  // URL parameter bootstrapping (?screen=<slug>&theme=<id>&embed=1)
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("embed") === "1") document.body.classList.add("embed");
+  if (params.get("theme")) setTheme(params.get("theme"));
+  if (params.get("screen")) showScreen(params.get("screen"));
+</script>
+</body>
+</html>
