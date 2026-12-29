@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+OS="$(uname -s)"
+ARCH="$(uname -m)"
+
+if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ] && [ -x "$SCRIPT_DIR/ferro-memories-macos-arm64" ]; then
+  exec "$SCRIPT_DIR/ferro-memories-macos-arm64" "$@"
+fi
+if [ "$OS" = "Linux" ] && [ "$ARCH" = "aarch64" ] && [ -x "$SCRIPT_DIR/ferro-memories-linux-aarch64" ]; then
+  exec "$SCRIPT_DIR/ferro-memories-linux-aarch64" "$@"
+fi
+DEV_BIN="$SCRIPT_DIR/../../hosts/macos-swiftui/.build/release/ferro-memories"
+if [ -x "$DEV_BIN" ]; then
+  exec "$DEV_BIN" "$@"
+fi
+echo '{"ok":false,"schema_version":1,"error":{"code":"RUNTIME_MISSING","message":"No compatible ferro-memories runtime binary found.","hint":"Build with swift build -c release --package-path hosts/macos-swiftui","docs_command":"ferro-memories help --llms"}}' >&2
+exit 1

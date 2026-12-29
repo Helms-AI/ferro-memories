@@ -1,0 +1,19 @@
+{
+  "build": "sh ../scripts/bundle-macos.sh",
+  "test": "./runtime/ferro-memories --version",
+  "output": [
+    ".claude-plugin",
+    ".codex-plugin",
+    ".antigravity-plugin",
+    ".cursor-plugin",
+    "plugin.json",
+    ".mcp.json",
+    "mcp.json",
+    "mcp_config.json",
+    "mcp.windows.json",
+    "runtime/ferro-memories",
+    "runtime/ferro-memories-macos-arm64",
+    "skills",
+    "README.md"
+  ]
+}

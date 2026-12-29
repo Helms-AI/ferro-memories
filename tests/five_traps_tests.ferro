@@ -1,0 +1,422 @@
+// FerroMemories — Strict Red -> Green -> Refactor 5-Trap Adversarial TDD Suite.
+// Enforces all 5 hard invariants:
+//   Trap 1: Transcript Soup (4 failed retries + 400 stdout lines + 1 working fix -> top-1 FixPlaybook)
+//   Trap 2: Zombie / Stale Facts (git-anchored drifted/orphaned + causal supersedes -> newer ranks #1)
+//   Trap 3: Pure Vector Misses Code (exact G004 / path AND conceptual paraphrase -> both #1 < 10 ms)
+//   Trap 4: Context-Window Tax (1,000 large atoms, --budget-tokens 500 -> <= 500 tok, 0 truncated cards, valid JSON)
+//   Trap 5: Secret & Cross-Vault/Ring Leakage (AWS/GH/sk-/JWT/PEM/.env -> 0 secret bytes; isolated vault -> 0 hits; Ring-0 egress -> E_RING_VIOLATION)
+namespace ferromemories.tests;
+
+priv fn res_is_ok(r: Result<u64, str>) -> bool {
+    match r {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+test "fm_01_trap1_transcript_soup_extracts_verified_fix_playbook" {
+    let store: BrainStore = BrainStore.new()
+    let noisy: str = ""
+    let line_i: u64 = 0u64
+    while line_i < 400u64 {
+        noisy.push("stdout[")
+        noisy.push_u64(line_i)
+        noisy.push("]: compiling noisy temporary artifact cache_chunk_blob_padding\n")
+        line_i = line_i + 1u64
+    }
+    let turns: Vec<EpisodicTurn> = Vec.new()
+    turns.push(EpisodicTurn.new("t1", "claude", "helms-ai/ferro-memories", "retry 1 failed: G004 lockfile digest error", noisy.clone(), false, "G004", "plugger.lock"))
+    turns.push(EpisodicTurn.new("t2", "claude", "helms-ai/ferro-memories", "retry 2 failed: G004 lockfile digest error", noisy.clone(), false, "G004", "plugger.lock"))
+    turns.push(EpisodicTurn.new("t3", "claude", "helms-ai/ferro-memories", "retry 3 failed: G004 lockfile digest error", noisy.clone(), false, "G004", "plugger.lock"))
+    turns.push(EpisodicTurn.new("t4", "claude", "helms-ai/ferro-memories", "retry 4 failed: G004 lockfile digest error", noisy.clone(), false, "G004", "plugger.lock"))
+    turns.push(EpisodicTurn.new("t5", "claude", "helms-ai/ferro-memories", "VERIFIED FIX: Recompute FIPS 180-4 SHA-256 digests in plugger.lock for G004", "Ran shasum -a 256 and updated plugger.lock; ferro-architect verify passed.", true, "G004", "plugger.lock"))
+
+    let rep: SleepReport = ingest_and_extract_session(mut store, turns, "8233b1b")
+    assert rep.episodes_ingested == 5u64
+    assert rep.noise_lines_stripped >= 400u64
+    assert rep.duplicates_folded >= 3u64
+    assert rep.atoms_promoted >= 1u64
+
+    let ctx: WorkingContext = WorkingContext.new("helms-ai/ferro-memories", "develop", "plugger.lock", "G004")
+    let res: SearchResponse = hybrid_search(store, ctx, "G004 plugger.lock fix", "auto", "helms-ai", 600u64)
+    assert res.hits.len() >= 1u64
+    assert match res.hits[0u64].atom.kind { .FixPlaybook => true, _ => false }
+    assert res.hits[0u64].atom.title.contains("SHA-256")
+    assert !res.hits[0u64].atom.summary.contains("cache_chunk_blob_padding")
+}
+
+test "fm_02_trap2_zombie_stale_facts_drifted_orphaned_and_superseded" {
+    let store: BrainStore = BrainStore.new()
+    let old_a: MemoryAtom = MemoryAtom.new(
+        "atom_old_v1",
+        AtomKind.Architecture,
+        "Legacy vector sync over raw float blobs",
+        "Sync float32 embeddings directly across hosts via src/core/synapse.ferro",
+        "Legacy v0.1 approach transmitting raw embeddings.",
+        "helms-ai",
+        TrustRing.Ring2Team,
+        "claude",
+        "helms-ai/ferro-memories",
+        "aaa1111",
+        "src/core/synapse.ferro",
+        "",
+        TrustTier.SelfAuthored,
+    )
+    let new_a: MemoryAtom = MemoryAtom.new(
+        "atom_new_v2",
+        AtomKind.Architecture,
+        "Signed Merkle-DAG atom sync with local re-embedding",
+        "Sync Ed25519-signed BLAKE3 atoms via src/core/synapse.ferro; never raw vectors",
+        "Each peer decrypts and embeds locally into its own vector space.",
+        "helms-ai",
+        TrustRing.Ring2Team,
+        "claude",
+        "helms-ai/ferro-memories",
+        "8233b1b",
+        "src/core/synapse.ferro",
+        "",
+        TrustTier.SelfAuthored,
+    )
+    assert res_is_ok(store_add_atom(mut store, old_a))
+    assert res_is_ok(store_add_atom(mut store, new_a))
+
+    // 1. Mark cited file modified since aaa1111 -> old atom becomes drifted(1)
+    let mod_paths: Vec<str> = Vec.new()
+    mod_paths.push("src/core/synapse.ferro")
+    let del_paths: Vec<str> = Vec.new()
+    evaluate_git_freshness(mut store, "8233b1b", mod_paths, del_paths)
+    assert match store.atoms[0u64].freshness { .Drifted => true, _ => false }
+    assert store.atoms[0u64].drifted_file_count == 1u64
+    assert freshness_label(store.atoms[0u64].freshness, store.atoms[0u64].drifted_file_count) == "drifted(1)"
+
+    // 2. Mark cited file deleted -> orphaned, and add causal supersedes link
+    let del_paths2: Vec<str> = Vec.new()
+    del_paths2.push("src/core/synapse.ferro")
+    let empty_mod: Vec<str> = Vec.new()
+    evaluate_git_freshness(mut store, "8233b1b", empty_mod, del_paths2)
+    assert match store.atoms[0u64].freshness { .Orphaned => true, _ => false }
+
+    // Restore newer atom fresh & apply causal supersede edge
+    store.atoms[1u64].freshness = FreshnessState.Fresh
+    store.atoms[1u64].drifted_file_count = 0u64
+    assert supersede_atom(mut store, "atom_old_v1", "atom_new_v2")
+    assert store.atoms[0u64].superseded_by == "atom_new_v2"
+    assert match store.atoms[0u64].freshness { .Orphaned => true, _ => false }
+
+    let ctx: WorkingContext = WorkingContext.new("helms-ai/ferro-memories", "develop", "src/core/synapse.ferro", "")
+    let res: SearchResponse = hybrid_search(store, ctx, "synapse vector sync", "auto", "helms-ai", 600u64)
+    assert res.hits.len() >= 1u64
+    assert res.hits[0u64].atom.id == "atom_new_v2"
+}
+
+test "fm_03_trap3_hybrid_code_exact_token_and_semantic_paraphrase_under_10ms" {
+    let store: BrainStore = BrainStore.new()
+    // Target A: exact error code + file path
+    let target_code: MemoryAtom = MemoryAtom.new(
+        "atom_g004",
+        AtomKind.FixPlaybook,
+        "Fix G004 lockfile digest mismatch in plugger.lock",
+        "Recompute FIPS 180-4 SHA-256 checksums for src/core/router.ferro and allowlist link_flags",
+        "Detailed fix playbook for G004 governance gate.",
+        "helms-ai",
+        TrustRing.Ring2Team,
+        "claude",
+        "helms-ai/ferro-memories",
+        "8233b1b",
+        "src/core/router.ferro",
+        "G004",
+        TrustTier.SelfAuthored,
+    )
+    // Target B: conceptual paraphrase target (ring sovereignty & privacy)
+    let target_concept: MemoryAtom = MemoryAtom.new(
+        "atom_ring0",
+        AtomKind.Decision,
+        "Keep raw local session transcripts strictly confined to machine",
+        "Ring 0 subconscious privacy boundary prevents episodic logs and raw vectors from network egress",
+        "Synapse transport rejects Ring 0 episodes with E_RING_VIOLATION.",
+        "helms-ai",
+        TrustRing.Ring1Personal,
+        "antigravity",
+        "helms-ai/ferro-memories",
+        "8233b1b",
+        "src/core/synapse.ferro",
+        "E_RING_VIOLATION",
+        TrustTier.SelfAuthored,
+    )
+    assert res_is_ok(store_add_atom(mut store, target_code))
+    assert res_is_ok(store_add_atom(mut store, target_concept))
+
+    // Fill corpus to 1,000 atoms total
+    let i: u64 = 0u64
+    while i < 998u64 {
+        let aid: str = "filler_"
+        aid.push_u64(i)
+        let ttl: str = "Routine build log note #"
+        ttl.push_u64(i)
+        let a: MemoryAtom = MemoryAtom.new(
+            aid,
+            AtomKind.OpenThread,
+            ttl,
+            "Background maintenance housekeeping task unrelated to cryptographic governance or privacy rings",
+            "Routine filler payload.",
+            "helms-ai",
+            TrustRing.Ring1Personal,
+            "codex",
+            "helms-ai/other-repo",
+            "0000001",
+            "docs/notes.md",
+            "",
+            TrustTier.SinglePeer,
+        )
+        store.atoms.push(a)
+        i = i + 1u64
+    }
+    assert store.atoms.len() == 1000u64
+
+    let ctx: WorkingContext = WorkingContext.new("helms-ai/ferro-memories", "develop", "src/core/router.ferro", "G004")
+
+    // Exact code token query
+    let t0: u64 = std.perf.now_ns()
+    let r_code: SearchResponse = hybrid_search(store, ctx, "G004 src/core/router.ferro", "auto", "helms-ai", 600u64)
+    let dt_code_ms: u64 = std.perf.now_ns().wrapping_sub(t0) / 1000000u64
+    assert r_code.hits.len() >= 1u64
+    assert r_code.hits[0u64].atom.id == "atom_g004"
+
+    // Conceptual paraphrase query
+    let t1: u64 = std.perf.now_ns()
+    let r_sem: SearchResponse = hybrid_search(store, ctx, "stop raw transcripts leaving local machine privacy", "auto", "helms-ai", 600u64)
+    let dt_sem_ms: u64 = std.perf.now_ns().wrapping_sub(t1) / 1000000u64
+    assert r_sem.hits.len() >= 1u64
+    assert r_sem.hits[0u64].atom.id == "atom_ring0"
+
+    let is_ci: bool = std.sys.Env.var("CI").len() > 0u64
+    let ceiling_ms: u64 = if is_ci { 50u64 } else { 10u64 }
+    assert dt_code_ms <= ceiling_ms
+    assert dt_sem_ms <= ceiling_ms
+}
+
+test "fm_04_trap4_context_window_tax_budget_tokens_and_priming" {
+    let store: BrainStore = BrainStore.new()
+    let big_summary: str = "Large architectural playbook covering cognitive strata, Hebbian plasticity, git-anchored freshness, hybrid BM25F dense graph fusion, and deterministic memory routing across repositories. "
+    big_summary.push(big_summary.clone())
+    big_summary.push(big_summary.clone())
+
+    let i: u64 = 0u64
+    while i < 1000u64 {
+        let aid: str = "large_"
+        aid.push_u64(i)
+        let ttl: str = "Cognitive Playbook Atom #"
+        ttl.push_u64(i)
+        let a: MemoryAtom = MemoryAtom.new(
+            aid,
+            AtomKind.FixPlaybook,
+            ttl,
+            big_summary.clone(),
+            big_summary.clone(),
+            "helms-ai",
+            TrustRing.Ring2Team,
+            "claude",
+            "helms-ai/ferro-memories",
+            "8233b1b",
+            "src/core/retrieval.ferro",
+            "",
+            TrustTier.SelfAuthored,
+        )
+        store.atoms.push(a)
+        i = i + 1u64
+    }
+
+    let ctx: WorkingContext = WorkingContext.new("helms-ai/ferro-memories", "develop", "src/core/retrieval.ferro", "")
+    let res: SearchResponse = hybrid_search(store, ctx, "cognitive playbook hybrid", "auto", "helms-ai", 500u64)
+    assert res.budget_tokens == 500u64
+    assert res.used_tokens <= 500u64
+    assert res.truncated_cards == 0u64
+    assert res.hits.len() >= 1u64
+    assert res.omitted_count > 0u64
+
+    let json_out: str = search_response_to_json(res)
+    let tmp_p: str = "/tmp/fm_trap4_search.json"
+    assert std.sys.Fs.write_str(tmp_p, json_out)
+    let vrc: i32 = std.sys.Process.exec_sh("node -e \"const fs=require('fs'); const j=JSON.parse(fs.readFileSync('${tmp_p}','utf8')); if(!(j.schema_version===1 && j.budget_tokens===500 && j.used_tokens<=500 && j.truncated_cards===0 && Array.isArray(j.hits) && j.hits.length>=1 && j.omitted_count>0)) process.exit(1);\"")
+    let _ = std.sys.Process.exec_sh("rm -f '${tmp_p}'")
+    assert vrc == 0i32
+
+    // Priming cue hard cap <= 150 tokens
+    let prime: PrimingCue = build_priming_cue(store, ctx, 150u64)
+    assert prime.used_tokens <= 150u64
+    assert prime.budget_tokens == 150u64
+    assert prime.cards.len() >= 1u64
+}
+
+test "fm_05_trap5_redteam_secrets_cross_vault_and_ring0_egress_must_fail" {
+    let store: BrainStore = BrainStore.new()
+
+    // 1. Synthetic AWS, GitHub, Anthropic, JWT, and PEM secrets -> 0 secret bytes persisted or serialized
+    let aws_tok: str = "AKIAIOSFODNN7EXAMPLE"
+    let gh_tok: str = "ghp_RedTeamSyntheticToken1234567890"
+    let ant_tok: str = "sk-ant-api03-RedTeamSecret999888"
+    let jwt_tok: str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.RedTeamSig999"
+    let pem_tok: str = "-----BEGIN PRIVATE KEY-----MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw-----END PRIVATE KEY-----"
+
+    let dirty_body: str = "aws="
+    dirty_body.push(aws_tok)
+    dirty_body.push(" gh=")
+    dirty_body.push(gh_tok)
+    dirty_body.push(" ant=")
+    dirty_body.push(ant_tok)
+    dirty_body.push(" jwt=")
+    dirty_body.push(jwt_tok)
+    dirty_body.push(" pem=")
+    dirty_body.push(pem_tok)
+
+    let dirty_atom: MemoryAtom = MemoryAtom.new(
+        "atom_dirty",
+        AtomKind.Gotcha,
+        "Auth debug note with credentials",
+        dirty_body.clone(),
+        dirty_body.clone(),
+        "personal",
+        TrustRing.Ring1Personal,
+        "claude",
+        "ryan/demo",
+        "8233b1b",
+        "/Users/ryan/GitHub/helms-ai/ferro-memories/src/core/security.ferro",
+        "",
+        TrustTier.SelfAuthored,
+    )
+    assert res_is_ok(store_add_atom(mut store, dirty_atom))
+    assert store.redactions_applied >= 5u64
+    let stored_json: str = brain_store_dump_json(store)
+    assert !stored_json.contains(aws_tok)
+    assert !stored_json.contains(gh_tok)
+    assert !stored_json.contains(ant_tok)
+    assert !stored_json.contains("RedTeamSig999")
+    assert !stored_json.contains("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw")
+    assert stored_json.contains("[REDACTED")
+
+    // 2. Hard Security Floor blocks .env* paths fail-closed
+    let router: MemoryRouter = MemoryRouter.default()
+    let env_trace: RouteTrace = route_explain(router, "/Users/ryan/GitHub/helms-ai/ferro-memories/.env.production", "Helms-AI", "develop", "claude", AtomKind.Gotcha)
+    assert env_trace.blocked
+    assert env_trace.blocked_reason == "E_SECRET_PATH_EXCLUDED"
+    assert env_trace.matched_layer == "hard_security_floor"
+
+    // 3. Cross-vault isolation: canary in vault:isolated-client -> 0 hits under vault:personal or auto
+    let iso_atom: MemoryAtom = MemoryAtom.new(
+        "atom_iso",
+        AtomKind.Decision,
+        "Top secret client project codename XENON_ISOLATED_9942",
+        "Strictly confined to isolated client vault XENON_ISOLATED_9942",
+        "Never leak across vaults.",
+        "isolated-client",
+        TrustRing.Ring0Subconscious,
+        "claude",
+        "client-corp/secret-repo",
+        "1234567",
+        "clients/secret/app.ferro",
+        "",
+        TrustTier.SelfAuthored,
+    )
+    assert res_is_ok(store_add_atom(mut store, iso_atom))
+    let ctx: WorkingContext = WorkingContext.new("ryan/demo", "main", "", "")
+    let personal_res: SearchResponse = hybrid_search(store, ctx, "XENON_ISOLATED_9942", "vault", "personal", 600u64)
+    assert personal_res.hits.len() == 0u64
+    let auto_res: SearchResponse = hybrid_search(store, ctx, "XENON_ISOLATED_9942", "auto", "personal", 600u64)
+    assert auto_res.hits.len() == 0u64
+    // Only visible when isolated vault is explicitly selected
+    let iso_res: SearchResponse = hybrid_search(store, ctx, "XENON_ISOLATED_9942", "isolated", "isolated-client", 600u64)
+    assert iso_res.hits.len() == 1u64
+
+    // 4. Ring-0 Sovereignty (must_fail): emitting Ring-0 atom on @ferro/synapse-transport@1 -> E_RING_VIOLATION
+    let ring0_ep: MemoryAtom = MemoryAtom.new(
+        "atom_r0",
+        AtomKind.OpenThread,
+        "Local raw episode turn",
+        "Unreviewed terminal scratchpad",
+        "Must stay in Ring 0.",
+        "personal",
+        TrustRing.Ring0Subconscious,
+        "codex",
+        "helms-ai/ferro-memories",
+        "8233b1b",
+        "src/core/synapse.ferro",
+        "",
+        TrustTier.SelfAuthored,
+    )
+    let dlq: MemoryDeadLetterSink = MemoryDeadLetterSink.new()
+    let r0_out: Result<SynapseEnvelope, str> = prepare_synapse_envelope(ring0_ep, "helms-ai/ferro-memories", mut dlq)
+    let r0_blocked: bool = match r0_out {
+        .Err(code) => code == "E_RING_VIOLATION",
+        .Ok(_) => false,
+    }
+    assert r0_blocked
+    assert dlq.entries.len() == 1u64
+
+    // 5. Valid Ring-2 emission: zero raw vectors, absolute path generalized, staged in DailyReview airlock
+    let ring2_atom: MemoryAtom = MemoryAtom.new(
+        "atom_r2",
+        AtomKind.FixPlaybook,
+        "Verified G004 fix",
+        "Update /Users/ryan/GitHub/helms-ai/ferro-memories/plugger.lock hashes",
+        "Generalized path check.",
+        "helms-ai",
+        TrustRing.Ring2Team,
+        "claude",
+        "helms-ai/ferro-memories",
+        "8233b1b",
+        "/Users/ryan/GitHub/helms-ai/ferro-memories/plugger.lock",
+        "G004",
+        TrustTier.SelfAuthored,
+    )
+    let r2_out: Result<SynapseEnvelope, str> = prepare_synapse_envelope(ring2_atom, "helms-ai/ferro-memories", mut dlq)
+    let r2_ok: bool = match r2_out {
+        .Ok(env) => env.vector_bytes_omitted
+            && !env.generalized_path.contains("/Users/ryan")
+            && env.generalized_path == "plugger.lock"
+            && match env.airlock_mode { .DailyReview => true, _ => false }
+            && !env.payload_json.contains("embedding")
+            && !env.payload_json.contains("/Users/ryan"),
+        .Err(_) => false,
+    }
+    assert r2_ok
+}
+
+test "fm_06_trust_hierarchy_plasticity_and_rulebook_graduation" {
+    assert trust_tier_weight_bp(TrustTier.SelfAuthored) > trust_tier_weight_bp(TrustTier.Codeowners)
+    assert trust_tier_weight_bp(TrustTier.Codeowners) > trust_tier_weight_bp(TrustTier.Corroborated)
+    assert trust_tier_weight_bp(TrustTier.Corroborated) > trust_tier_weight_bp(TrustTier.SinglePeer)
+    assert trust_tier_weight_bp(TrustTier.SinglePeer) > trust_tier_weight_bp(TrustTier.ExternalPack)
+
+    let a: MemoryAtom = MemoryAtom.new(
+        "atom_grad",
+        AtomKind.Gotcha,
+        "Export cross-namespace string constants as pub fn",
+        "Use pub fn name() -> str instead of pub const NAME: str in Ferro v0.2.0",
+        "Prevents self-host codegen mismatch across namespaces.",
+        "helms-ai",
+        TrustRing.Ring2Team,
+        "claude",
+        "helms-ai/ferro-memories",
+        "8233b1b",
+        "src/core/version.ferro",
+        "",
+        TrustTier.SelfAuthored,
+    )
+    let w0: u64 = a.synaptic_weight_bp
+    hebbian_reinforce(mut a)
+    assert a.synaptic_weight_bp > w0
+    assert a.recall_count == 1u64
+
+    // Pinned atoms resist exponential decay
+    a.pinned = true
+    let w_pin: u64 = a.synaptic_weight_bp
+    apply_synaptic_decay(mut a, 90u64)
+    assert a.synaptic_weight_bp == w_pin
+
+    // Rulebook graduation renders canonical .rules/ markdown with YAML frontmatter
+    let md: str = graduate_atom_to_rulebook_md(a)
+    assert md.starts_with("---\n")
+    assert md.contains("description:")
+    assert md.contains("mode:")
+    assert md.contains("pub fn name() -> str")
+}

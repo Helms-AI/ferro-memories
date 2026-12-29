@@ -1,0 +1,162 @@
+// FerroMemories — Collective Brain Synapse Protocol (@ferro/synapse-transport@1).
+// Cryptographic Ring 0-3 Merkle-DAG + 3-Gate Outbound Airlock + Zero Raw Vectors on Wire.
+namespace ferromemories;
+
+pub enum SynapseTransportKind {
+    GitRef,
+    NatsAgentBus,
+    DirectP2P,
+    ByoCloud,
+    FederatedAsk,
+}
+
+pub struct SynapseEnvelope {
+    pub schema_version: u32,
+    pub contract_id: str,
+    pub atom_hash: str,
+    pub ring: TrustRing,
+    pub channel: str,
+    pub valid_as_of_commit: str,
+    pub generalized_path: str,
+    pub airlock_mode: AirlockMode,
+    pub approved: bool,
+    pub vector_bytes_omitted: bool,
+    pub payload_json: str,
+}
+
+// Zero-Vtable Pluggable Transport Trait covering all 5 Synapse Transports
+pub trait SynapseTransport {
+    fn transport_id(self) -> str
+    fn kind(self) -> SynapseTransportKind
+    fn publish(mut self, env: SynapseEnvelope) -> Result<str, str>
+}
+
+pub struct GitRefSynapseTransport {
+    pub ref_name: str,
+    pub published_count: u64,
+}
+
+pub fn GitRefSynapseTransport.default() -> GitRefSynapseTransport {
+    GitRefSynapseTransport {
+        ref_name: "refs/ferro/memories",
+        published_count: 0u64,
+    }
+}
+
+impl SynapseTransport for GitRefSynapseTransport {
+    fn transport_id(self) -> str { "git-ref" }
+    fn kind(self) -> SynapseTransportKind { SynapseTransportKind.GitRef }
+    fn publish(mut self, env: SynapseEnvelope) -> Result<str, str> {
+        if ring_to_u8(env.ring) == 0u8 {
+            return Result<str, str>.Err("E_RING_VIOLATION")
+        }
+        if !env.vector_bytes_omitted {
+            return Result<str, str>.Err("E_VECTOR_EGRESS_FORBIDDEN")
+        }
+        self.published_count = self.published_count + 1u64
+        Result<str, str>.Ok(env.atom_hash)
+    }
+}
+
+// 3-Gate Outbound Airlock:
+//   Ring Check -> E_RING_VIOLATION on Ring 0
+//   Gate 1: Fail-Closed RedactorChain -> E_SECRET_BLOCKED if residual secret
+//   Gate 2: Path & Username Generalizer -> strips /Users/<user>/ & workspace root
+//   Gate 3: Daily Sleep Review Airlock default (approved=false until human approval)
+//   Wire Invariant: NEVER serialize raw embedding vectors (`vector_bytes_omitted: true`)
+pub fn prepare_synapse_envelope(
+    atom: MemoryAtom,
+    channel: str,
+    mut dlq: MemoryDeadLetterSink,
+) -> Result<SynapseEnvelope, str> {
+    // Hard Ring-0 Sovereignty Gate
+    if ring_to_u8(atom.ring) == 0u8 {
+        dlq.entries.push(DeadLetterRecord {
+            reason: "E_RING_VIOLATION",
+            atom_id: atom.id.clone(),
+            detail: "Ring 0 subconscious atom cannot leave local node",
+        })
+        return Result<SynapseEnvelope, str>.Err("E_RING_VIOLATION")
+    }
+
+    // Isolated vaults can never enter Synapse egress
+    if is_isolated_vault_id(atom.vault_id) {
+        dlq.entries.push(DeadLetterRecord {
+            reason: "E_ISOLATED_VAULT_EGRESS",
+            atom_id: atom.id.clone(),
+            detail: "Isolated vault blocked from Synapse",
+        })
+        return Result<SynapseEnvelope, str>.Err("E_ISOLATED_VAULT_EGRESS")
+    }
+
+    // Gate 1: Fail-Closed Secret Redaction
+    let rt: RedactionOutcome = redact_secrets_full(atom.title)
+    let rs: RedactionOutcome = redact_secrets_full(atom.summary)
+    let rb: RedactionOutcome = redact_secrets_full(atom.body)
+    if has_secret_pattern(rt.text) || has_secret_pattern(rs.text) || has_secret_pattern(rb.text) {
+        dlq.entries.push(DeadLetterRecord {
+            reason: "E_SECRET_BLOCKED",
+            atom_id: atom.id.clone(),
+            detail: "Residual secret pattern blocked in Gate 1",
+        })
+        return Result<SynapseEnvelope, str>.Err("E_SECRET_BLOCKED")
+    }
+
+    // Gate 2: Path & Username Generalizer
+    let gen_path: str = generalize_local_path(atom.cited_path, atom.repo_slug)
+    let gen_title: str = generalize_text_paths(rt.text, atom.repo_slug)
+    let gen_summary: str = generalize_text_paths(rs.text, atom.repo_slug)
+
+    // Build cleartext-before-E2EE canonical atom JSON (strictly omitting any raw vector/embedding field)
+    let pay: str = "{\"id\":\""
+    fm_push_json_esc(mut pay, atom.id)
+    pay.push("\",\"kind\":\"")
+    pay.push(atom_kind_str(atom.kind))
+    pay.push("\",\"title\":\"")
+    fm_push_json_esc(mut pay, gen_title)
+    pay.push("\",\"summary\":\"")
+    fm_push_json_esc(mut pay, gen_summary)
+    pay.push("\",\"cited_path\":\"")
+    fm_push_json_esc(mut pay, gen_path)
+    pay.push("\",\"valid_as_of_commit\":\"")
+    fm_push_json_esc(mut pay, atom.valid_as_of_commit)
+    pay.push("\",\"vector_bytes_omitted\":true}")
+
+    let env: SynapseEnvelope = SynapseEnvelope {
+        schema_version: 1u32,
+        contract_id: ferro_synapse_contract_id(),
+        atom_hash: atom.content_hash,
+        ring: atom.ring,
+        channel: channel,
+        valid_as_of_commit: atom.valid_as_of_commit,
+        generalized_path: gen_path,
+        airlock_mode: AirlockMode.DailyReview,
+        approved: false,
+        vector_bytes_omitted: true,
+        payload_json: pay,
+    }
+    Result<SynapseEnvelope, str>.Ok(env)
+}
+
+pub fn synapse_envelope_to_json(env: SynapseEnvelope) -> str {
+    let out: str = "{\"schema_version\":1,\"contract_id\":\""
+    fm_push_json_esc(mut out, env.contract_id)
+    out.push("\",\"atom_hash\":\"")
+    fm_push_json_esc(mut out, env.atom_hash)
+    out.push("\",\"ring\":")
+    out.push_u64(ring_to_u8(env.ring).to_u64())
+    out.push(",\"channel\":\"")
+    fm_push_json_esc(mut out, env.channel)
+    out.push("\",\"generalized_path\":\"")
+    fm_push_json_esc(mut out, env.generalized_path)
+    out.push("\",\"airlock_mode\":\"")
+    out.push(airlock_mode_str(env.airlock_mode))
+    out.push("\",\"approved\":")
+    out.push(if env.approved { "true" } else { "false" })
+    out.push(",\"vector_bytes_omitted\":")
+    out.push(if env.vector_bytes_omitted { "true" } else { "false" })
+    out.push(",\"payload\":")
+    out.push(env.payload_json)
+    out.push("}\n")
+    out
+}

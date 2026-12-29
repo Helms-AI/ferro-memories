@@ -1,0 +1,260 @@
+// FerroMemories — Unified 4-Layer EIP Content-Based MemoryRouter & Shared RouteTrace Simulator.
+// Layer 1: Immovable Hard Security Floor (.env*, *.pem, *.key, .git/, Rulebook projections)
+// Layer 2: In-Repo Policy (.ferro-memories.toml)
+// Layer 3: Ordered User Routing Rules
+// Layer 4: Retrieval-Time Context Lenses (isolated vaults never leak into Auto/Personal)
+namespace ferromemories;
+
+pub struct RepoPolicy {
+    pub repo_match: str,
+    pub default_vault: str,
+    pub max_ring: TrustRing,
+    pub synapse_channel: str,
+}
+
+pub struct RouteRule {
+    pub id: str,
+    pub git_org: str,
+    pub path_contains: str,
+    pub branch: str,
+    pub harness: str,
+    pub vault_id: str,
+    pub ring: TrustRing,
+    pub retention_ttl_days: u64,
+    pub airlock_mode: AirlockMode,
+    pub isolated: bool,
+}
+
+pub struct RouteTrace {
+    pub schema_version: u32,
+    pub path: str,
+    pub matched_layer: str,
+    pub matched_rule_id: str,
+    pub vault_id: str,
+    pub ring: TrustRing,
+    pub retention_ttl_days: u64,
+    pub airlock_mode: AirlockMode,
+    pub blocked: bool,
+    pub blocked_reason: str,
+    pub steps: Vec<str>,
+}
+
+pub struct MemoryRouter {
+    pub repo_policies: Vec<RepoPolicy>,
+    pub user_rules: Vec<RouteRule>,
+}
+
+pub fn is_hard_excluded_path(path: str) -> bool {
+    if path.contains("/.env") || path.starts_with(".env") || path.contains(".env.") { return true }
+    if path.contains(".pem") || path.contains(".key") || path.contains("id_rsa") || path.contains("id_ed25519") { return true }
+    if path.contains("/.git/") || path.starts_with(".git/") { return true }
+    if path.contains("credentials.json") || path.contains(".npmrc") { return true }
+    if path == "AGENTS.md" || path == "CLAUDE.md" || path.contains("/.claude/rules/") || path.contains("/.agents/rules/") { return true }
+    false
+}
+
+pub fn is_isolated_vault_id(vault_id: str) -> bool {
+    vault_id.starts_with("isolated") || vault_id.contains("isolated")
+}
+
+pub fn MemoryRouter.default() -> MemoryRouter {
+    let policies: Vec<RepoPolicy> = Vec.new()
+    policies.push(RepoPolicy {
+        repo_match: "ferro-memories",
+        default_vault: "helms-ai",
+        max_ring: TrustRing.Ring2Team,
+        synapse_channel: "helms-ai/ferro-memories",
+    })
+    let rules: Vec<RouteRule> = Vec.new()
+    rules.push(RouteRule {
+        id: "rule_clients_isolated",
+        git_org: "",
+        path_contains: "clients/",
+        branch: "",
+        harness: "",
+        vault_id: "isolated-client",
+        ring: TrustRing.Ring0Subconscious,
+        retention_ttl_days: 30u64,
+        airlock_mode: AirlockMode.LocalOnly,
+        isolated: true,
+    })
+    rules.push(RouteRule {
+        id: "rule_helms_org",
+        git_org: "Helms-AI",
+        path_contains: "",
+        branch: "",
+        harness: "",
+        vault_id: "helms-ai",
+        ring: TrustRing.Ring2Team,
+        retention_ttl_days: 90u64,
+        airlock_mode: AirlockMode.DailyReview,
+        isolated: false,
+    })
+    MemoryRouter {
+        repo_policies: policies,
+        user_rules: rules,
+    }
+}
+
+priv fn clamp_ring(requested: TrustRing, max_ring: TrustRing) -> TrustRing {
+    if ring_to_u8(requested) <= ring_to_u8(max_ring) { requested } else { max_ring }
+}
+
+pub fn route_explain(
+    router: MemoryRouter,
+    path: str,
+    git_org: str,
+    branch: str,
+    harness: str,
+    kind: AtomKind,
+) -> RouteTrace {
+    let steps: Vec<str> = Vec.new()
+
+    // Layer 1: Hard Security Floor (immovable)
+    if is_hard_excluded_path(path) {
+        steps.push("L1 HardSecurityFloor: BLOCKED (excluded secret/credentials/.git/projection path)")
+        return RouteTrace {
+            schema_version: 1u32,
+            path: path,
+            matched_layer: "hard_security_floor",
+            matched_rule_id: "floor_secret_path",
+            vault_id: "none",
+            ring: TrustRing.Ring0Subconscious,
+            retention_ttl_days: 0u64,
+            airlock_mode: AirlockMode.Blocked,
+            blocked: true,
+            blocked_reason: "E_SECRET_PATH_EXCLUDED",
+            steps: steps,
+        }
+    }
+    steps.push("L1 HardSecurityFloor: PASS (no excluded secret path or credential pattern)")
+
+    // Layer 2: In-Repo Policy (.ferro-memories.toml)
+    let matched_layer: str = "default"
+    let matched_rule_id: str = "default_local"
+    let vault_id: str = "personal"
+    let ring: TrustRing = TrustRing.Ring1Personal
+    let max_ring: TrustRing = TrustRing.Ring2Team
+    let ttl: u64 = 90u64
+    let airlock: AirlockMode = AirlockMode.DailyReview
+
+    let pi: u64 = 0u64
+    while pi < router.repo_policies.len() {
+        let pol: RepoPolicy = router.repo_policies[pi]
+        if path.contains(pol.repo_match) {
+            matched_layer = "in_repo_policy"
+            matched_rule_id = ".ferro-memories.toml"
+            vault_id = pol.default_vault
+            max_ring = pol.max_ring
+            ring = pol.max_ring
+            let s2: str = "L2 .ferro-memories.toml: matched default_vault="
+            s2.push(vault_id)
+            steps.push(s2)
+            break
+        }
+        pi = pi + 1u64
+    }
+
+    // Layer 3: Ordered User Routing Rules (first-match wins, clamped by max_ring)
+    let ri: u64 = 0u64
+    while ri < router.user_rules.len() {
+        let r: RouteRule = router.user_rules[ri]
+        let org_ok: bool = r.git_org.len() == 0u64 || r.git_org == git_org
+        let path_ok: bool = r.path_contains.len() == 0u64 || path.contains(r.path_contains)
+        let br_ok: bool = r.branch.len() == 0u64 || r.branch == branch
+        let har_ok: bool = r.harness.len() == 0u64 || r.harness == harness
+        if org_ok && path_ok && br_ok && har_ok {
+            matched_layer = "user_rule"
+            matched_rule_id = r.id
+            vault_id = r.vault_id
+            ring = clamp_ring(r.ring, max_ring)
+            ttl = r.retention_ttl_days
+            airlock = r.airlock_mode
+            let s3: str = "L3 UserRule["
+            s3.push(r.id)
+            s3.push("]: vault=")
+            s3.push(vault_id)
+            s3.push(" airlock=")
+            s3.push(airlock_mode_str(airlock))
+            steps.push(s3)
+            break
+        }
+        ri = ri + 1u64
+    }
+
+    let kind_note: str = "L4 LensCheck: atom_kind="
+    kind_note.push(atom_kind_str(kind))
+    if is_isolated_vault_id(vault_id) {
+        kind_note.push(" isolated=true (excluded from Auto & cross-vault lenses)")
+    } else {
+        kind_note.push(" isolated=false (eligible for Auto: Repo + Global lens)")
+    }
+    steps.push(kind_note)
+
+    RouteTrace {
+        schema_version: 1u32,
+        path: path,
+        matched_layer: matched_layer,
+        matched_rule_id: matched_rule_id,
+        vault_id: vault_id,
+        ring: ring,
+        retention_ttl_days: ttl,
+        airlock_mode: airlock,
+        blocked: false,
+        blocked_reason: "",
+        steps: steps,
+    }
+}
+
+// Layer 4: Strict Vault/Lens Visibility Predicate (Trap 5 Isolation Invariant)
+pub fn atom_visible_in_lens(atom: MemoryAtom, lens: str, active_vault: str, active_repo: str) -> bool {
+    let iso: bool = is_isolated_vault_id(atom.vault_id)
+    if lens == "isolated" {
+        return atom.vault_id == active_vault
+    }
+    // Isolated vaults NEVER appear in any non-isolated lens!
+    if iso { return false }
+    if lens == "repo" {
+        return atom.repo_slug == active_repo
+    }
+    if lens == "vault" {
+        return atom.vault_id == active_vault
+    }
+    if lens == "all_work" {
+        return atom.vault_id != "personal"
+    }
+    // Default "auto": active repo + active vault + global/shared non-isolated vaults
+    true
+}
+
+pub fn route_trace_to_json(t: RouteTrace) -> str {
+    let out: str = "{\"schema_version\":1,\"path\":\""
+    fm_push_json_esc(mut out, t.path)
+    out.push("\",\"matched_layer\":\"")
+    fm_push_json_esc(mut out, t.matched_layer)
+    out.push("\",\"matched_rule_id\":\"")
+    fm_push_json_esc(mut out, t.matched_rule_id)
+    out.push("\",\"vault_id\":\"")
+    fm_push_json_esc(mut out, t.vault_id)
+    out.push("\",\"ring\":")
+    out.push_u64(ring_to_u8(t.ring).to_u64())
+    out.push(",\"retention_ttl_days\":")
+    out.push_u64(t.retention_ttl_days)
+    out.push(",\"airlock_mode\":\"")
+    out.push(airlock_mode_str(t.airlock_mode))
+    out.push("\",\"blocked\":")
+    out.push(if t.blocked { "true" } else { "false" })
+    out.push(",\"blocked_reason\":\"")
+    fm_push_json_esc(mut out, t.blocked_reason)
+    out.push("\",\"steps\":[")
+    let i: u64 = 0u64
+    while i < t.steps.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("\"")
+        fm_push_json_esc(mut out, t.steps[i])
+        out.push("\"")
+        i = i + 1u64
+    }
+    out.push("]}\n")
+    out
+}

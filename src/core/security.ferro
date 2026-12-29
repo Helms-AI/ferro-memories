@@ -1,0 +1,294 @@
+// FerroMemories — Fail-Closed GuardedPipeline, RedactorChain, DeadLetterSink & IdempotentReceiver.
+// Zero-vtable GoF Chain of Responsibility + EIP Pipes & Filters (Trap 5 Hard Security Floor).
+namespace ferromemories;
+
+pub trait MemoryRedactorFilter {
+    fn redact_text(self, input: str) -> RedactionOutcome
+}
+
+pub trait MemoryDeadLetterChannel {
+    fn push_dlq(mut self, reason: str, atom_id: str, detail: str)
+}
+
+pub struct RedactionOutcome {
+    pub text: str,
+    pub count: u64,
+}
+
+pub struct DeadLetterRecord {
+    pub reason: str,
+    pub atom_id: str,
+    pub detail: str,
+}
+
+pub struct MemoryDeadLetterSink {
+    pub entries: Vec<DeadLetterRecord>,
+}
+
+pub fn MemoryDeadLetterSink.new() -> MemoryDeadLetterSink {
+    MemoryDeadLetterSink { entries: Vec.new() }
+}
+
+impl MemoryDeadLetterChannel for MemoryDeadLetterSink {
+    fn push_dlq(mut self, reason: str, atom_id: str, detail: str) {
+        self.entries.push(DeadLetterRecord {
+            reason: reason,
+            atom_id: atom_id,
+            detail: detail,
+        })
+    }
+}
+
+pub struct ContentIdempotentReceiver {
+    pub seen_hashes: Vec<u64>,
+}
+
+pub fn ContentIdempotentReceiver.new() -> ContentIdempotentReceiver {
+    ContentIdempotentReceiver { seen_hashes: Vec.new() }
+}
+
+pub fn idempotent_accept(mut rx: ContentIdempotentReceiver, key_hash: u64) -> bool {
+    let i: u64 = 0u64
+    while i < rx.seen_hashes.len() {
+        if rx.seen_hashes[i] == key_hash { return false }
+        i = i + 1u64
+    }
+    rx.seen_hashes.push(key_hash)
+    true
+}
+
+// ---- Secret & PII Pattern RedactorChain (Zero Secret Bytes Invariant) ----
+
+pub struct MemoryRedactorChain {
+    pub enabled: bool,
+}
+
+pub fn MemoryRedactorChain.strict() -> MemoryRedactorChain {
+    MemoryRedactorChain { enabled: true }
+}
+
+priv fn is_tok_byte(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
+        || b == 95u8 || b == 45u8 || b == 46u8 || b == 47u8 || b == 43u8 || b == 61u8
+}
+
+priv fn fm_match_at(s: str, pos: u64, pat: str) -> bool {
+    let pn: u64 = pat.len()
+    if pos + pn > s.len() { return false }
+    let k: u64 = 0u64
+    while k < pn {
+        if s.byte(pos + k) != pat.byte(k) { return false }
+        k = k + 1u64
+    }
+    true
+}
+
+priv fn skip_tok(s: str, start: u64) -> u64 {
+    let i: u64 = start
+    let n: u64 = s.len()
+    while i < n && is_tok_byte(s.byte(i)) { i = i + 1u64 }
+    i
+}
+
+priv fn skip_pem_block(s: str, start: u64) -> u64 {
+    let n: u64 = s.len()
+    let i: u64 = start
+    while i < n {
+        if fm_match_at(s, i, "-----END ") {
+            let j: u64 = i + 9u64
+            while j < n && !fm_match_at(s, j, "-----") { j = j + 1u64 }
+            if j + 5u64 <= n { return j + 5u64 }
+            return n
+        }
+        i = i + 1u64
+    }
+    n
+}
+
+pub fn has_secret_pattern(s: str) -> bool {
+    if s.contains("AKIA") || s.contains("ASIA") { return true }
+    if s.contains("ghp_") || s.contains("gho_") || s.contains("github_pat_") { return true }
+    if s.contains("sk-ant-") || s.contains("sk-") { return true }
+    if s.contains("eyJ") { return true }
+    if s.contains("-----BEGIN ") { return true }
+    if s.contains("Bearer ") { return true }
+    false
+}
+
+pub fn redact_secrets_full(s: str) -> RedactionOutcome {
+    if !has_secret_pattern(s) {
+        return RedactionOutcome { text: s, count: 0u64 }
+    }
+    let out: str = ""
+    let count: u64 = 0u64
+    let n: u64 = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        if fm_match_at(s, i, "-----BEGIN ") {
+            out.push("[REDACTED:PEM_KEY]")
+            count = count + 1u64
+            i = skip_pem_block(s, i + 11u64)
+        } else if fm_match_at(s, i, "AKIA") || fm_match_at(s, i, "ASIA") {
+            out.push("[REDACTED:AWS_KEY]")
+            count = count + 1u64
+            i = skip_tok(s, i + 4u64)
+        } else if fm_match_at(s, i, "github_pat_") {
+            out.push("[REDACTED:GH_TOKEN]")
+            count = count + 1u64
+            i = skip_tok(s, i + 11u64)
+        } else if fm_match_at(s, i, "ghp_") || fm_match_at(s, i, "gho_") {
+            out.push("[REDACTED:GH_TOKEN]")
+            count = count + 1u64
+            i = skip_tok(s, i + 4u64)
+        } else if fm_match_at(s, i, "sk-ant-") {
+            out.push("[REDACTED:API_KEY]")
+            count = count + 1u64
+            i = skip_tok(s, i + 7u64)
+        } else if fm_match_at(s, i, "sk-") {
+            out.push("[REDACTED:API_KEY]")
+            count = count + 1u64
+            i = skip_tok(s, i + 3u64)
+        } else if fm_match_at(s, i, "eyJ") {
+            out.push("[REDACTED:JWT]")
+            count = count + 1u64
+            i = skip_tok(s, i + 3u64)
+        } else if fm_match_at(s, i, "Bearer ") {
+            out.push("Bearer [REDACTED:TOKEN]")
+            count = count + 1u64
+            i = skip_tok(s, i + 7u64)
+        } else {
+            out.push_byte(s.byte(i))
+            i = i + 1u64
+        }
+    }
+    RedactionOutcome { text: out, count: count }
+}
+
+impl MemoryRedactorFilter for MemoryRedactorChain {
+    fn redact_text(self, input: str) -> RedactionOutcome {
+        // Hard Security Floor cannot be disabled
+        redact_secrets_full(input)
+    }
+}
+
+// ---- Path & Username Generalizer (Synapse Airlock Gate 2) ----
+
+priv fn slice_str(s: str, lo: u64, hi: u64) -> str {
+    let n: u64 = s.len()
+    let end: u64 = if hi > n { n } else { hi }
+    if lo >= end { return "" }
+    let out: str = ""
+    let i: u64 = lo
+    while i < end {
+        out.push_byte(s.byte(i))
+        i = i + 1u64
+    }
+    out
+}
+
+pub fn generalize_local_path(raw: str, repo_slug: str) -> str {
+    let p: str = raw
+    // Strip repo prefix if embedded in absolute workspace path
+    if repo_slug.len() > 0u64 {
+        let needle: str = "/"
+        needle.push(repo_slug)
+        needle.push("/")
+        let pos: u64 = p.find(needle)
+        if pos < p.len() {
+            return slice_str(p, pos + needle.len(), p.len())
+        }
+        // Also try leaf repo name after '/'
+        let slash: u64 = repo_slug.find("/")
+        if slash < repo_slug.len() {
+            let leaf: str = slice_str(repo_slug, slash + 1u64, repo_slug.len())
+            let lneedle: str = "/"
+            lneedle.push(leaf)
+            lneedle.push("/")
+            let lpos: u64 = p.find(lneedle)
+            if lpos < p.len() {
+                return slice_str(p, lpos + lneedle.len(), p.len())
+            }
+        }
+    }
+    // Strip /Users/<user>/ or /home/<user>/
+    if p.starts_with("/Users/") || p.starts_with("/home/") {
+        let start: u64 = if p.starts_with("/Users/") { 7u64 } else { 6u64 }
+        let i: u64 = start
+        while i < p.len() && p.byte(i) != 47u8 { i = i + 1u64 }
+        if i + 1u64 < p.len() {
+            return slice_str(p, i + 1u64, p.len())
+        }
+    }
+    p
+}
+
+pub fn generalize_text_paths(text: str, repo_slug: str) -> str {
+    if !text.contains("/Users/") && !text.contains("/home/") {
+        return text
+    }
+    let out: str = ""
+    let n: u64 = text.len()
+    let i: u64 = 0u64
+    while i < n {
+        if fm_match_at(text, i, "/Users/") || fm_match_at(text, i, "/home/") {
+            let j: u64 = i
+            while j < n && text.byte(j) > 32u8 && text.byte(j) != 34u8 && text.byte(j) != 39u8 {
+                j = j + 1u64
+            }
+            let seg: str = slice_str(text, i, j)
+            out.push(generalize_local_path(seg, repo_slug))
+            i = j
+        } else {
+            out.push_byte(text.byte(i))
+            i = i + 1u64
+        }
+    }
+    out
+}
+
+// ---- GuardedPipeline Store Ingestion (Fail-Closed Redaction) ----
+
+pub fn store_add_atom(mut store: BrainStore, atom: MemoryAtom) -> Result<u64, str> {
+    // Reject hard-excluded secret files at ingestion floor
+    if is_hard_excluded_path(atom.cited_path) {
+        store.dead_letters_count = store.dead_letters_count + 1u64
+        return Result<u64, str>.Err("E_SECRET_PATH_EXCLUDED")
+    }
+    let rc: MemoryRedactorChain = MemoryRedactorChain.strict()
+    let rt: RedactionOutcome = rc.redact_text(atom.title)
+    let rs: RedactionOutcome = rc.redact_text(atom.summary)
+    let rb: RedactionOutcome = rc.redact_text(atom.body)
+    let re: RedactionOutcome = rc.redact_text(atom.error_sig)
+    let total_red: u64 = rt.count + rs.count + rb.count + re.count
+    store.redactions_applied = store.redactions_applied + total_red
+
+    let clean_tok: u64 = 14u64 + estimate_tokens(rt.text.clone()) + estimate_tokens(rs.text.clone()) + estimate_tokens(atom.cited_path.clone())
+    let clean: MemoryAtom = MemoryAtom {
+        id: atom.id,
+        content_hash: fm_content_hash(atom_kind_str(atom.kind), rt.text.clone(), rs.text.clone()),
+        kind: atom.kind,
+        title: rt.text,
+        summary: rs.text,
+        body: rb.text,
+        vault_id: atom.vault_id,
+        ring: atom.ring,
+        harness_id: atom.harness_id,
+        repo_slug: atom.repo_slug,
+        valid_as_of_commit: atom.valid_as_of_commit,
+        cited_path: atom.cited_path,
+        error_sig: re.text,
+        confidence_bp: atom.confidence_bp,
+        synaptic_weight_bp: atom.synaptic_weight_bp,
+        recall_count: atom.recall_count,
+        pinned: atom.pinned,
+        corroboration_count: atom.corroboration_count,
+        trust_tier: atom.trust_tier,
+        superseded_by: atom.superseded_by,
+        freshness: atom.freshness,
+        drifted_file_count: atom.drifted_file_count,
+        token_estimate: clean_tok,
+    }
+    let idx: u64 = store.atoms.len()
+    store.atoms.push(clean)
+    Result<u64, str>.Ok(idx)
+}

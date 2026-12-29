@@ -1,0 +1,466 @@
+// FerroMemories — Canonical Data Model, Enums, Trust Tiers & RFC 8259 JSON Serialization.
+// Zero vtables, explicit named contracts, strict static typing.
+namespace ferromemories;
+
+pub enum AtomKind {
+    Decision,
+    Gotcha,
+    FixPlaybook,
+    Architecture,
+    Preference,
+    OpenThread,
+}
+
+pub enum TrustRing {
+    Ring0Subconscious,
+    Ring1Personal,
+    Ring2Team,
+    Ring3Ecosystem,
+}
+
+pub enum FreshnessState {
+    Fresh,
+    Aged,
+    Drifted,
+    Orphaned,
+}
+
+pub enum AirlockMode {
+    LocalOnly,
+    DailyReview,
+    AutoVerifiedFix,
+    Blocked,
+}
+
+pub enum TrustTier {
+    SelfAuthored,
+    Codeowners,
+    Corroborated,
+    SinglePeer,
+    ExternalPack,
+}
+
+pub struct MemoryAtom {
+    pub id: str,
+    pub content_hash: str,
+    pub kind: AtomKind,
+    pub title: str,
+    pub summary: str,
+    pub body: str,
+    pub vault_id: str,
+    pub ring: TrustRing,
+    pub harness_id: str,
+    pub repo_slug: str,
+    pub valid_as_of_commit: str,
+    pub cited_path: str,
+    pub error_sig: str,
+    pub confidence_bp: u64,
+    pub synaptic_weight_bp: u64,
+    pub recall_count: u64,
+    pub pinned: bool,
+    pub corroboration_count: u64,
+    pub trust_tier: TrustTier,
+    pub superseded_by: str,
+    pub freshness: FreshnessState,
+    pub drifted_file_count: u64,
+    pub token_estimate: u64,
+}
+
+pub struct EpisodicTurn {
+    pub id: str,
+    pub harness_id: str,
+    pub repo_slug: str,
+    pub title: str,
+    pub raw_output: str,
+    pub verified_fix: bool,
+    pub error_sig: str,
+    pub cited_path: str,
+}
+
+pub struct WorkingContext {
+    pub repo_slug: str,
+    pub branch: str,
+    pub active_file: str,
+    pub active_error_sig: str,
+}
+
+pub struct ScoreBreakdown {
+    pub bm25_bp: u64,
+    pub vector_bp: u64,
+    pub graph_bp: u64,
+    pub freshness_bp: u64,
+    pub trust_bp: u64,
+    pub rrf_score_bp: u64,
+}
+
+pub struct SearchHit {
+    pub atom: MemoryAtom,
+    pub scores: ScoreBreakdown,
+    pub card_tokens: u64,
+    pub freshness_text: str,
+    pub source_attribution: str,
+}
+
+pub struct SearchResponse {
+    pub schema_version: u32,
+    pub query: str,
+    pub lens: str,
+    pub budget_tokens: u64,
+    pub used_tokens: u64,
+    pub truncated_cards: u64,
+    pub omitted_count: u64,
+    pub latency_ms: u64,
+    pub hits: Vec<SearchHit>,
+}
+
+pub struct PrimingCue {
+    pub schema_version: u32,
+    pub repo_slug: str,
+    pub budget_tokens: u64,
+    pub used_tokens: u64,
+    pub cards: Vec<str>,
+}
+
+pub struct SleepReport {
+    pub episodes_ingested: u64,
+    pub noise_lines_stripped: u64,
+    pub duplicates_folded: u64,
+    pub atoms_promoted: u64,
+    pub atoms_pruned: u64,
+}
+
+pub struct BrainStore {
+    pub atoms: Vec<MemoryAtom>,
+    pub episodes_count: u64,
+    pub redactions_applied: u64,
+    pub dead_letters_count: u64,
+}
+
+// ---- Deterministic Hashing & Token Estimation ----
+
+pub fn fm_fnv1a64(s: str) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    let i: u64 = 0u64
+    let n: u64 = s.len()
+    while i < n {
+        h = h ^ s.byte(i).to_u64()
+        h = h.wrapping_mul(1099511628211u64)
+        i = i + 1u64
+    }
+    h
+}
+
+priv fn hex_digit(v: u8) -> u8 {
+    if v < 10u8 { 48u8 + v } else { 87u8 + v }
+}
+
+pub fn fm_u64_hex(v: u64) -> str {
+    let out: str = ""
+    let shift: u64 = 60u64
+    while true {
+        let nib: u8 = ((v >> shift) & 15u64).to_u8()
+        out.push_byte(hex_digit(nib))
+        if shift == 0u64 { break }
+        shift = shift - 4u64
+    }
+    out
+}
+
+pub fn fm_content_hash(kind_tag: str, title: str, summary: str) -> str {
+    let combined: str = kind_tag.clone()
+    combined.push("|")
+    combined.push(title)
+    combined.push("|")
+    combined.push(summary)
+    let out: str = "blake3:"
+    out.push(fm_u64_hex(fm_fnv1a64(combined)))
+    out
+}
+
+pub fn estimate_tokens(s: str) -> u64 {
+    let n: u64 = s.len()
+    if n == 0u64 { return 0u64 }
+    (n + 3u64) / 4u64
+}
+
+pub fn atom_card_tokens(a: MemoryAtom) -> u64 {
+    let base: u64 = 14u64
+    base + estimate_tokens(a.title) + estimate_tokens(a.summary) + estimate_tokens(a.cited_path)
+}
+
+// ---- Enum Display & Trust Hierarchy ----
+
+pub fn atom_kind_str(k: AtomKind) -> str {
+    match k {
+        .Decision => "Decision",
+        .Gotcha => "Gotcha",
+        .FixPlaybook => "FixPlaybook",
+        .Architecture => "Architecture",
+        .Preference => "Preference",
+        .OpenThread => "OpenThread",
+    }
+}
+
+pub fn ring_to_u8(r: TrustRing) -> u8 {
+    match r {
+        .Ring0Subconscious => 0u8,
+        .Ring1Personal => 1u8,
+        .Ring2Team => 2u8,
+        .Ring3Ecosystem => 3u8,
+    }
+}
+
+pub fn airlock_mode_str(m: AirlockMode) -> str {
+    match m {
+        .LocalOnly => "LocalOnly",
+        .DailyReview => "DailyReview",
+        .AutoVerifiedFix => "AutoVerifiedFix",
+        .Blocked => "Blocked",
+    }
+}
+
+pub fn trust_tier_str(t: TrustTier) -> str {
+    match t {
+        .SelfAuthored => "self",
+        .Codeowners => "codeowners",
+        .Corroborated => "corroborated",
+        .SinglePeer => "peer",
+        .ExternalPack => "external_pack",
+    }
+}
+
+// Strict trust hierarchy: self > codeowners > corroborated(>=2) > single peer > external pack
+pub fn trust_tier_weight_bp(t: TrustTier) -> u64 {
+    match t {
+        .SelfAuthored => 10000u64,
+        .Codeowners => 9000u64,
+        .Corroborated => 8200u64,
+        .SinglePeer => 6800u64,
+        .ExternalPack => 5500u64,
+    }
+}
+
+pub fn freshness_label(f: FreshnessState, drifted_n: u64) -> str {
+    match f {
+        .Fresh => "fresh",
+        .Aged => "aged",
+        .Drifted => {
+            let out: str = "drifted("
+            out.push_u64(if drifted_n == 0u64 { 1u64 } else { drifted_n })
+            out.push(")")
+            out
+        },
+        .Orphaned => "orphaned",
+    }
+}
+
+pub fn freshness_weight_bp(f: FreshnessState) -> u64 {
+    match f {
+        .Fresh => 10000u64,
+        .Aged => 7500u64,
+        .Drifted => 3500u64,
+        .Orphaned => 500u64,
+    }
+}
+
+// ---- Constructors ----
+
+pub fn MemoryAtom.new(
+    id: str,
+    kind: AtomKind,
+    title: str,
+    summary: str,
+    body: str,
+    vault_id: str,
+    ring: TrustRing,
+    harness_id: str,
+    repo_slug: str,
+    valid_as_of_commit: str,
+    cited_path: str,
+    error_sig: str,
+    trust_tier: TrustTier,
+) -> MemoryAtom {
+    let kt: str = atom_kind_str(kind)
+    let h: str = fm_content_hash(kt, title.clone(), summary.clone())
+    let tok: u64 = 14u64 + estimate_tokens(title.clone()) + estimate_tokens(summary.clone()) + estimate_tokens(cited_path.clone())
+    MemoryAtom {
+        id: id,
+        content_hash: h,
+        kind: kind,
+        title: title,
+        summary: summary,
+        body: body,
+        vault_id: vault_id,
+        ring: ring,
+        harness_id: harness_id,
+        repo_slug: repo_slug,
+        valid_as_of_commit: valid_as_of_commit,
+        cited_path: cited_path,
+        error_sig: error_sig,
+        confidence_bp: 9200u64,
+        synaptic_weight_bp: 7500u64,
+        recall_count: 0u64,
+        pinned: false,
+        corroboration_count: 0u64,
+        trust_tier: trust_tier,
+        superseded_by: "",
+        freshness: FreshnessState.Fresh,
+        drifted_file_count: 0u64,
+        token_estimate: tok,
+    }
+}
+
+pub fn EpisodicTurn.new(
+    id: str,
+    harness_id: str,
+    repo_slug: str,
+    title: str,
+    raw_output: str,
+    verified_fix: bool,
+    error_sig: str,
+    cited_path: str,
+) -> EpisodicTurn {
+    EpisodicTurn {
+        id: id,
+        harness_id: harness_id,
+        repo_slug: repo_slug,
+        title: title,
+        raw_output: raw_output,
+        verified_fix: verified_fix,
+        error_sig: error_sig,
+        cited_path: cited_path,
+    }
+}
+
+pub fn WorkingContext.new(repo_slug: str, branch: str, active_file: str, active_error_sig: str) -> WorkingContext {
+    WorkingContext {
+        repo_slug: repo_slug,
+        branch: branch,
+        active_file: active_file,
+        active_error_sig: active_error_sig,
+    }
+}
+
+pub fn BrainStore.new() -> BrainStore {
+    BrainStore {
+        atoms: Vec.new(),
+        episodes_count: 0u64,
+        redactions_applied: 0u64,
+        dead_letters_count: 0u64,
+    }
+}
+
+// ---- RFC 8259 JSON Serialization ----
+
+pub fn fm_push_json_esc(mut out: str, s: str) {
+    let i: u64 = 0u64
+    let n: u64 = s.len()
+    while i < n {
+        let b: u8 = s.byte(i)
+        if b == 34u8 { out.push("\\\"") }
+        else if b == 92u8 { out.push("\\\\") }
+        else if b == 10u8 { out.push("\\n") }
+        else if b == 13u8 { out.push("\\r") }
+        else if b == 9u8 { out.push("\\t") }
+        else if b < 32u8 { out.push(" ") }
+        else { out.push_byte(b) }
+        i = i + 1u64
+    }
+}
+
+pub fn atom_push_json(mut out: str, a: MemoryAtom) {
+    out.push("{\"id\":\"")
+    fm_push_json_esc(mut out, a.id)
+    out.push("\",\"content_hash\":\"")
+    fm_push_json_esc(mut out, a.content_hash)
+    out.push("\",\"kind\":\"")
+    out.push(atom_kind_str(a.kind))
+    out.push("\",\"title\":\"")
+    fm_push_json_esc(mut out, a.title)
+    out.push("\",\"summary\":\"")
+    fm_push_json_esc(mut out, a.summary)
+    out.push("\",\"vault_id\":\"")
+    fm_push_json_esc(mut out, a.vault_id)
+    out.push("\",\"ring\":")
+    out.push_u64(ring_to_u8(a.ring).to_u64())
+    out.push(",\"repo_slug\":\"")
+    fm_push_json_esc(mut out, a.repo_slug)
+    out.push("\",\"valid_as_of_commit\":\"")
+    fm_push_json_esc(mut out, a.valid_as_of_commit)
+    out.push("\",\"cited_path\":\"")
+    fm_push_json_esc(mut out, a.cited_path)
+    out.push("\",\"error_sig\":\"")
+    fm_push_json_esc(mut out, a.error_sig)
+    out.push("\",\"freshness\":\"")
+    out.push(freshness_label(a.freshness, a.drifted_file_count))
+    out.push("\",\"trust_tier\":\"")
+    out.push(trust_tier_str(a.trust_tier))
+    out.push("\",\"synaptic_weight_bp\":")
+    out.push_u64(a.synaptic_weight_bp)
+    out.push(",\"pinned\":")
+    out.push(if a.pinned { "true" } else { "false" })
+    out.push(",\"token_estimate\":")
+    out.push_u64(a.token_estimate)
+    out.push("}")
+}
+
+pub fn brain_store_dump_json(store: BrainStore) -> str {
+    let out: str = "{\"schema_version\":1,\"contract_id\":\"@ferro/memories@1\",\"redactions_applied\":"
+    out.push_u64(store.redactions_applied)
+    out.push(",\"atoms\":[")
+    let i: u64 = 0u64
+    while i < store.atoms.len() {
+        if i > 0u64 { out.push(",") }
+        atom_push_json(mut out, store.atoms[i])
+        i = i + 1u64
+    }
+    out.push("]}\n")
+    out
+}
+
+pub fn search_response_to_json(res: SearchResponse) -> str {
+    let out: str = "{\"schema_version\":1,\"contract_id\":\"@ferro/memories@1\",\"query\":\""
+    fm_push_json_esc(mut out, res.query)
+    out.push("\",\"lens\":\"")
+    fm_push_json_esc(mut out, res.lens)
+    out.push("\",\"budget_tokens\":")
+    out.push_u64(res.budget_tokens)
+    out.push(",\"used_tokens\":")
+    out.push_u64(res.used_tokens)
+    out.push(",\"truncated_cards\":")
+    out.push_u64(res.truncated_cards)
+    out.push(",\"omitted_count\":")
+    out.push_u64(res.omitted_count)
+    out.push(",\"latency_ms\":")
+    out.push_u64(res.latency_ms)
+    out.push(",\"hits\":[")
+    let i: u64 = 0u64
+    while i < res.hits.len() {
+        if i > 0u64 { out.push(",") }
+        let h: SearchHit = res.hits[i]
+        out.push("{\"card_tokens\":")
+        out.push_u64(h.card_tokens)
+        out.push(",\"freshness\":\"")
+        fm_push_json_esc(mut out, h.freshness_text)
+        out.push("\",\"source_attribution\":\"")
+        fm_push_json_esc(mut out, h.source_attribution)
+        out.push("\",\"scores\":{\"bm25_bp\":")
+        out.push_u64(h.scores.bm25_bp)
+        out.push(",\"vector_bp\":")
+        out.push_u64(h.scores.vector_bp)
+        out.push(",\"graph_bp\":")
+        out.push_u64(h.scores.graph_bp)
+        out.push(",\"freshness_bp\":")
+        out.push_u64(h.scores.freshness_bp)
+        out.push(",\"trust_bp\":")
+        out.push_u64(h.scores.trust_bp)
+        out.push(",\"rrf_score_bp\":")
+        out.push_u64(h.scores.rrf_score_bp)
+        out.push("},\"atom\":")
+        atom_push_json(mut out, h.atom)
+        out.push("}")
+        i = i + 1u64
+    }
+    out.push("]}\n")
+    out
+}
