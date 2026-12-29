@@ -17,7 +17,7 @@ struct FerroMemoriesApp: App {
             FerroMemoriesRootShell(model: model)
                 .environment(\.uiTheme, model.theme)
                 .preferredColorScheme(model.theme.isDark ? .dark : .light)
-                .frame(minWidth: 1120, minHeight: 700)
+                .frame(minWidth: 1180, minHeight: 720)
                 .onAppear {
                     if trayHud == nil {
                         let hud = TrayBrainHudController(model: model) {
@@ -38,106 +38,106 @@ struct FerroMemoriesApp: App {
                 }
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1320, height: 820)
+        .defaultSize(width: 1380, height: 840)
     }
 }
 
 struct FerroMemoriesRootShell: View {
     @Environment(\.uiTheme) private var theme
-    let model: FerroMemoriesAppModel
+    @Bindable var model: FerroMemoriesAppModel
 
     var body: some View {
+        let lensBinding = Binding<ContextLens>(
+            get: { model.activeLens },
+            set: { model.selectLens($0) }
+        )
+
         VStack(spacing: 0) {
-            // Bar 1: Frameless Ferro Topbar
-            HStack(spacing: 12) {
-                Spacer().frame(width: 68)
-                HStack(spacing: 8) {
-                    if let url = Bundle.module.url(forResource: "ferro-memories-icon-512", withExtension: "png"),
-                       let img = NSImage(contentsOf: url) {
-                        Image(nsImage: img)
-                            .resizable()
-                            .frame(width: 24, height: 24)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
+            // Bar 1: Unified Frameless 50pt Ferro Topbar (traffic lights vertically centered at cy = 25pt)
+            ZStack {
+                HStack(spacing: 12) {
+                    // Brand Lockup cleared past traffic lights
+                    HStack(spacing: 8) {
+                        if let img = ferroMemoriesIconImage() {
+                            Image(nsImage: img)
+                                .resizable()
+                                .frame(width: 22, height: 22)
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+                        (
+                            Text("FERRO")
+                                .font(theme.displayFont(13))
+                                .foregroundStyle(theme.textPrimary)
+                            + Text("MEMORIES")
+                                .font(theme.displayFont(13))
+                                .foregroundStyle(theme.accent)
+                        )
+                        .tracking(1.0)
                     }
-                    HStack(spacing: 0) {
-                        Text("FERRO").font(theme.displayFont(13.5)).foregroundStyle(theme.textPrimary)
-                        Text("MEMORIES").font(theme.displayFont(13.5)).foregroundStyle(theme.accent)
+                    .padding(.leading, 80)
+
+                    Spacer(minLength: 12)
+
+                    // Trailing Utility Cluster: Custom FerroDropdown Lens + Brain Ready + Settings Icon
+                    HStack(spacing: 8) {
+                        FerroDropdown(
+                            selection: lensBinding,
+                            options: [ContextLens.auto, .repoOnly, .allWork, .isolated],
+                            label: { $0.displayName },
+                            prefix: "Lens",
+                            minWidth: 168,
+                            height: 28
+                        )
+
+                        FerroStatusDot(label: "Brain Ready", color: theme.success)
+                            .padding(.horizontal, 4)
+
+                        Button { model.selectPillar(.settings) } label: {
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 13))
+                                .foregroundStyle(model.activePillar == .settings ? theme.textPrimary : theme.textSecondary)
+                                .frame(width: 28, height: 28)
+                                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(model.activePillar == .settings ? theme.elevated : theme.surface))
+                                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(model.activePillar == .settings ? theme.borderStrong : theme.borderSubtle, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Settings")
                     }
+                    .padding(.trailing, 14)
                 }
 
-                Spacer()
-
-                HStack(spacing: 3) {
-                    ForEach(AppPillar.allCases.filter { model.pinnedPillars.contains($0) }) { pillar in
-                        Button {
-                            model.selectPillar(pillar)
-                        } label: {
+                // Centered Segmented Pillar Bar (independent of leading/trailing cluster width)
+                HStack(spacing: 2) {
+                    ForEach(AppPillar.allCases.filter { $0.isCoreWorkspacePillar && model.pinnedPillars.contains($0) }) { pillar in
+                        let active = model.activePillar == pillar
+                        let corner = max(2, theme.radiusSm - 1)
+                        Button { model.selectPillar(pillar) } label: {
                             Text(pillar.label)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(model.activePillar == pillar ? theme.textPrimary : theme.textSecondary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(model.activePillar == pillar ? theme.elevated : Color.clear)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: theme.radiusSm)
-                                        .strokeBorder(model.activePillar == pillar ? theme.borderStrong : Color.clear, lineWidth: 1)
-                                )
-                                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
+                                .padding(.horizontal, 11)
+                                .frame(height: 26)
+                                .background(RoundedRectangle(cornerRadius: corner).fill(active ? theme.elevated : .clear))
+                                .overlay(alignment: .bottom) {
+                                    if active {
+                                        Rectangle().fill(theme.accent).frame(height: 2)
+                                    }
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: corner))
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
-
-                Spacer()
-
-                FerroStatusDot(label: "Brain Ready", color: theme.success)
+                .padding(3)
+                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
+                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
             }
-            .padding(.horizontal, 16)
             .frame(height: 50)
             .background(theme.surface)
             .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
 
-            // Bar 2: Context Lens & Primary Action Bar (Chrome ceiling <= 2 bars)
-            HStack(spacing: 10) {
-                Menu {
-                    ForEach(ContextLens.allCases) { lens in
-                        Button(lens.displayName) { model.selectLens(lens) }
-                    }
-                } label: {
-                    Text("Lens: \(model.activeLens.displayName) ▾")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(theme.textPrimary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(theme.elevated)
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                }
-                .menuStyle(.borderlessButton)
-
-                Text("repo: \(model.workingContext.repoSlug) · branch: \(model.workingContext.branch) · embedder: \(model.activeEmbedderId)")
-                    .font(theme.monoFont(11.5))
-                    .foregroundStyle(theme.textMuted)
-                    .lineLimit(1)
-
-                Spacer()
-
-                if !model.statusBanner.isEmpty {
-                    Text(model.statusBanner)
-                        .font(theme.monoFont(11))
-                        .foregroundStyle(theme.success)
-                        .lineLimit(1)
-                }
-
-                FerroSecondaryButton("Debug Retrieval") { model.selectPillar(.search) }
-                FerroPrimaryButton(title: "Run REM Sleep") { model.triggerRemSleep() }
-            }
-            .padding(.horizontal, 18)
-            .frame(height: 44)
-            .background(theme.canvas)
-            .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
-
-            // Active Surface
+            // Active Surface Body (each screen owns at most ONE 44pt contextual bar + ONE primary CTA)
             Group {
                 switch model.activePillar {
                 case .overview: BrainOverviewView(model: model)
@@ -150,8 +150,10 @@ struct FerroMemoriesRootShell: View {
                 case .settings: SettingsCliMcpView(model: model)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(theme.canvas)
         }
+        .background(TitlebarChromeConfigurator(barHeight: 50))
+        .ignoresSafeArea(.container, edges: .top)
     }
 }

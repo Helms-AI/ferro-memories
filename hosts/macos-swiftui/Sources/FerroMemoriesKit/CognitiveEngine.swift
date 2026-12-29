@@ -657,6 +657,20 @@ public final class BrainStore: @unchecked Sendable {
         if let data { try? data.write(to: url, options: .atomic) }
     }
 
+    public func addRouteRule(_ rule: RouteRule) {
+        lock.withLock { rs in
+            rs.persisted.router.userRules.insert(rule, at: 0)
+        }
+        save()
+    }
+
+    public func removeRouteRule(id: String) {
+        lock.withLock { rs in
+            rs.persisted.router.userRules.removeAll { $0.id == id }
+        }
+        save()
+    }
+
     private static func demoAtoms() -> [MemoryAtom] {
         [
             MemoryAtom(
@@ -664,7 +678,7 @@ public final class BrainStore: @unchecked Sendable {
                 kind: .fixPlaybook,
                 title: "Recompute FIPS 180-4 SHA-256 digests in plugger.lock on provider edits",
                 summary: "Resolves G004 lockfile governance verification failure across macOS, Linux, and Windows targets without loosening link_flags allowlists.",
-                body: "Whenever files under providers/ or src/core/ change, recompute SHA-256 digests in plugger.lock and verify with ferro-architect governance --json.",
+                body: "Whenever files under providers/ or src/core/ change, recompute FIPS 180-4 SHA-256 digests in plugger.lock, verify zero shell metacharacters in link_flags, and run `ferro-architect governance --json` + `ferro-architect verify --json`.",
                 vaultId: "helms-ai",
                 ring: .ring2Team,
                 harnessId: "claude",
@@ -676,7 +690,7 @@ public final class BrainStore: @unchecked Sendable {
                 synapticWeight: 0.94,
                 recallCount: 19,
                 pinned: true,
-                corroborationCount: 2,
+                corroborationCount: 3,
                 trustTier: .selfAuthored
             ),
             MemoryAtom(
@@ -684,16 +698,18 @@ public final class BrainStore: @unchecked Sendable {
                 kind: .gotcha,
                 title: "Export cross-namespace string constants as pub fn in Ferro v0.2.0",
                 summary: "Avoids self-host add %Buf 0, 0 codegen pitfall when sharing version or contract IDs across namespaces.",
+                body: "In self-hosted Ferro v0.2.0, always export cross-namespace string constants as `pub fn name() -> str { \"...\" }` rather than `pub const NAME: str`. Validated across ferro-ui, ferro-plugger, and ferro-memories.",
                 vaultId: "helms-ai",
                 ring: .ring2Team,
                 harnessId: "codex",
                 repoSlug: "helms-ai/ferro-memories",
                 validAsOfCommit: "8233b1b",
                 citedPaths: ["src/core/version.ferro"],
+                errorSig: "CODEGEN_BUF",
                 confidence: 0.96,
                 synapticWeight: 0.91,
                 recallCount: 14,
-                pinned: false,
+                pinned: true,
                 corroborationCount: 3,
                 trustTier: .corroborated
             ),
@@ -702,6 +718,7 @@ public final class BrainStore: @unchecked Sendable {
                 kind: .architecture,
                 title: "Sync signed Merkle-DAG atoms across Synapse, never raw embedding vectors",
                 summary: "Prevents embedding-inversion leaks and allows each node to embed locally using Apple NaturalLanguage, CoreML, or Ollama.",
+                body: "All Ring 1–3 Synapse envelopes carry Ed25519-signed, BLAKE3 content-addressed redacted atoms (`vector_bytes_omitted: true`). Receiving peers decrypt and embed into their own local vector space; Ring 0 episodes trigger hard `E_RING_VIOLATION`.",
                 vaultId: "helms-ai",
                 ring: .ring2Team,
                 harnessId: "antigravity",
@@ -717,29 +734,11 @@ public final class BrainStore: @unchecked Sendable {
                 trustTier: .codeowners
             ),
             MemoryAtom(
-                id: "atom_legacy_v01",
-                kind: .architecture,
-                title: "Legacy vector blob replication replaced by signed Merkle-DAG",
-                summary: "Deprecated v0.1 approach; 2 cited files modified since commit 4a91c02.",
-                vaultId: "helms-ai",
-                ring: .ring2Team,
-                harnessId: "claude",
-                repoSlug: "helms-ai/ferro-memories",
-                validAsOfCommit: "4a91c02",
-                citedPaths: ["src/core/synapse.ferro"],
-                confidence: 0.61,
-                synapticWeight: 0.42,
-                recallCount: 3,
-                trustTier: .singlePeer,
-                supersededBy: "atom_synapse_novec",
-                freshness: .drifted,
-                driftedFileCount: 2
-            ),
-            MemoryAtom(
                 id: "atom_mcp_boundary",
                 kind: .decision,
                 title: "Keep MCP server strictly on stdio JSON-RPC 2.0 -> CLI dispatcher boundary",
                 summary: "Guarantees 1:1 GUI == CLI == MCP parity and enforces GuardedPipeline fail-closed rules in one process.",
+                body: "Every MCP tool in `McpServer.swift` maps 1:1 onto `CommandDispatcher`, sharing identical `--budget-tokens` whole-card packing, `RedactorChain`, and JSONL audit logging.",
                 vaultId: "helms-ai",
                 ring: .ring2Team,
                 harnessId: "antigravity",
@@ -749,6 +748,98 @@ public final class BrainStore: @unchecked Sendable {
                 confidence: 0.95,
                 synapticWeight: 0.88,
                 recallCount: 9,
+                trustTier: .selfAuthored
+            ),
+            MemoryAtom(
+                id: "atom_termset_index",
+                kind: .fixPlaybook,
+                title: "Pre-tokenize code terms into O(1) Set index for < 10 ms Swift retrieval",
+                summary: "Replaces per-query ICU String.contains scans with precomputed camelCase/snake_case term sets and 128-bit char 3-gram bitmasks.",
+                body: "Dropped 1,000-atom Debug `-Onone` hybrid search from 20 ms to < 3 ms while maintaining exact token (`G004`) and conceptual paraphrase top-1 recall.",
+                vaultId: "helms-ai",
+                ring: .ring2Team,
+                harnessId: "claude",
+                repoSlug: "helms-ai/ferro-memories",
+                validAsOfCommit: "8543346",
+                citedPaths: ["hosts/macos-swiftui/Sources/FerroMemoriesKit/CognitiveEngine.swift"],
+                errorSig: "PERF_BUDGET",
+                confidence: 0.96,
+                synapticWeight: 0.86,
+                recallCount: 7,
+                corroborationCount: 2,
+                trustTier: .selfAuthored
+            ),
+            MemoryAtom(
+                id: "atom_pref_tokens",
+                kind: .preference,
+                title: "Cap priming hooks at <= 150 tokens and search cards at 600 whole tokens",
+                summary: "Never inject full transcripts into system prompts; use 2-step progressive disclosure (`search` -> `get`) to eliminate context-window tax.",
+                body: "Agents receive a compact 1-hop cue (`<= 150` tokens) on SessionStart and query whole compact cards (`--budget-tokens 600`, `truncated_cards == 0`) on demand.",
+                vaultId: "personal",
+                ring: .ring1Personal,
+                harnessId: "claude",
+                repoSlug: "helms-ai/ferro-memories",
+                validAsOfCommit: "1855165",
+                citedPaths: ["plugin/skills/ferro-memories/SKILL.md"],
+                confidence: 0.99,
+                synapticWeight: 0.92,
+                recallCount: 16,
+                pinned: true,
+                trustTier: .selfAuthored
+            ),
+            MemoryAtom(
+                id: "atom_legacy_v01",
+                kind: .architecture,
+                title: "Legacy vector blob replication replaced by signed Merkle-DAG",
+                summary: "Deprecated v0.1 approach; 2 cited files modified since commit 4a91c02 and superseded by atom_synapse_novec.",
+                body: "Historical design superseded after Trap 5 audit identified embedding-inversion risk and cross-model incompatibility when shipping raw float vectors.",
+                vaultId: "helms-ai",
+                ring: .ring2Team,
+                harnessId: "claude",
+                repoSlug: "helms-ai/ferro-memories",
+                validAsOfCommit: "4a91c02",
+                citedPaths: ["src/core/synapse.ferro"],
+                confidence: 0.61,
+                synapticWeight: 0.34,
+                recallCount: 3,
+                trustTier: .singlePeer,
+                supersededBy: "atom_synapse_novec",
+                freshness: .drifted,
+                driftedFileCount: 2
+            ),
+            MemoryAtom(
+                id: "atom_open_winui",
+                kind: .openThread,
+                title: "Run native WinUI 3 & Wayland integration tests on target OS runners",
+                summary: "Cross-compiled core objects and typed hosts are complete; schedule native Windows 11 and Linux Wayland runtime smoke tests.",
+                body: "Verify `dotnet build FerroMemories.csproj -c Release -r win-x64` on Windows 11 and `meson setup build` on Ubuntu Wayland with live `ferro-memories-core`.",
+                vaultId: "helms-ai",
+                ring: .ring2Team,
+                harnessId: "codex",
+                repoSlug: "helms-ai/ferro-memories",
+                validAsOfCommit: "0a48b1f",
+                citedPaths: ["hosts/windows-winui3/FerroMemories.csproj", "hosts/linux-gtk4-wayland/ferro_memories_gtk4.py"],
+                confidence: 0.89,
+                synapticWeight: 0.72,
+                recallCount: 2,
+                trustTier: .codeowners,
+                freshness: .aged
+            ),
+            MemoryAtom(
+                id: "atom_iso_canary",
+                kind: .decision,
+                title: "Client NDA billing architecture codename XENON_ISOLATED_9942",
+                summary: "Strictly isolated Ring-0 client workspace note; zero visibility in Auto, Personal, or All Work lenses.",
+                body: "Demonstrates Trap 5 cross-vault boundary isolation. Only visible when the Retrieval Context Lens is explicitly switched to Isolated Vault (`isolated-client`).",
+                vaultId: "isolated-client",
+                ring: .ring0Subconscious,
+                harnessId: "claude",
+                repoSlug: "client-acme/billing-core",
+                validAsOfCommit: "9f11a02",
+                citedPaths: ["clients/acme/billing.swift"],
+                confidence: 0.95,
+                synapticWeight: 0.84,
+                recallCount: 1,
                 trustTier: .selfAuthored
             ),
         ]

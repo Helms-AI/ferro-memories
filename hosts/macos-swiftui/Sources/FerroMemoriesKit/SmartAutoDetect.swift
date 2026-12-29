@@ -128,6 +128,23 @@ public enum SmartAutoDetect {
         ]
     }
 
+    private static func vendorForHarness(_ id: String, fallback: String) -> String {
+        if !fallback.isEmpty && fallback != "Detected" { return fallback }
+        switch id.lowercased() {
+        case "antigravity", "gemini", "gemini-cli": return "Google"
+        case "claude", "claude-code": return "Anthropic"
+        case "codex", "openai-codex": return "OpenAI"
+        case "cursor": return "Anysphere"
+        case "opencode": return "SST"
+        case "copilot", "github-copilot": return "GitHub"
+        case "kiro": return "AWS"
+        case "windsurf": return "Codeium"
+        case "aider": return "Aider"
+        case "pi": return "Pi"
+        default: return "Local Harness"
+        }
+    }
+
     /// Reads ~/.config/harness-detection/registry.json (read-only, zero secrets read) with clean live fallback.
     public static func detectHarnesses() -> [DetectedHarnessItem] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -144,7 +161,8 @@ public enum SmartAutoDetect {
                 let detected = (rec["detected"] as? Bool) ?? false
                 guard detected else { continue }
                 let name = (rec["displayName"] as? String) ?? id.capitalized
-                let vendor = (rec["vendor"] as? String) ?? "Detected"
+                let rawVendor = (rec["vendor"] as? String) ?? ""
+                let vendor = vendorForHarness(id, fallback: rawVendor)
                 let dir = (rec["configDir"] as? String) ?? "\(home)/.\(id)"
                 items.append(DetectedHarnessItem(
                     id: id,
@@ -181,24 +199,46 @@ public enum SmartAutoDetect {
         return items
     }
 
-    public static func diffPreviewFor(harnessId: String, configDir: String) -> String {
+    public static func diffPreviewFor(
+        harnessId: String,
+        configDir: String,
+        includeMcp: Bool = true,
+        includeSkill: Bool = true,
+        includePrimingHook: Bool = true
+    ) -> String {
+        var lines: [String] = []
         if harnessId == "codex" {
-            return """
-            --- \(configDir)/config.toml (diff preview)
-            + [mcp_servers.ferro-memories]
-            + command = "./plugin/runtime/ferro-memories"
-            + args = ["mcp"]
-            + # Priming cue capped at <= 150 tokens
-            """
+            lines.append("--- \(configDir)/config.toml (diff preview)")
+            if includeMcp {
+                lines.append("+ [mcp_servers.ferro-memories]")
+                lines.append("+ command = \"./plugin/runtime/ferro-memories\"")
+                lines.append("+ args = [\"mcp\"]")
+            }
+            if includeSkill {
+                lines.append("+ skills = [\"./plugin/skills/ferro-memories/SKILL.md\"]")
+            }
+            if includePrimingHook {
+                lines.append("+ [hooks.session_start]")
+                lines.append("+ cmd = \"ferro-memories briefing --budget-tokens 150 --json\"")
+            }
+            return lines.joined(separator: "\n")
         }
-        return """
-        --- \(configDir)/mcp.json (diff preview)
-        + "ferro-memories": {
-        +   "command": "./plugin/runtime/ferro-memories",
-        +   "args": ["mcp"]
-        + }
-        + // Skill: skills/ferro-memories/SKILL.md
-        + // Optional Priming Hook: ferro-memories briefing --budget-tokens 150
-        """
+        lines.append("--- \(configDir)/mcp.json (diff preview)")
+        if includeMcp {
+            lines.append("+ \"ferro-memories\": {")
+            lines.append("+   \"command\": \"./plugin/runtime/ferro-memories\",")
+            lines.append("+   \"args\": [\"mcp\"]")
+            lines.append("+ }")
+        }
+        if includeSkill {
+            lines.append("+ // Install Skill: skills/ferro-memories/SKILL.md")
+        }
+        if includePrimingHook {
+            lines.append("+ // SessionStart Hook: ferro-memories briefing --budget-tokens 150")
+        }
+        if !includeMcp && !includeSkill && !includePrimingHook {
+            lines.append("  (No components selected — enable MCP, Skill, or Priming Hook above)")
+        }
+        return lines.joined(separator: "\n")
     }
 }
