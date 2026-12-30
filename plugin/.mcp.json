@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "ferro-memories": {
+      "type": "stdio",
+      "command": "/usr/bin/env",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/runtime/ferro-memories",
+        "mcp"
+      ]
+    }
+  }
+}

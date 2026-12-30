@@ -1,0 +1,182 @@
+// FerroMemories — Signal Extractor (Trap 1), Git-Anchored Freshness (Trap 2),
+// Hebbian Synaptic Plasticity, REM Sleep Consolidation & Rulebook Graduation.
+namespace ferromemories;
+
+priv fn count_noise_lines(raw: str) -> u64 {
+    let n: u64 = raw.len()
+    let i: u64 = 0u64
+    let lines: u64 = 0u64
+    while i < n {
+        if raw.byte(i) == 10u8 { lines = lines + 1u64 }
+        i = i + 1u64
+    }
+    if n > 0u64 && lines == 0u64 { 1u64 } else { lines }
+}
+
+// Trap 1: Deterministic Zero-LLM Signal Extractor (strips stdout dumps, folds failed retries, promotes verified fixes)
+pub fn ingest_and_extract_session(mut store: BrainStore, turns: Vec<EpisodicTurn>, head_commit: str) -> SleepReport {
+    let rx: ContentIdempotentReceiver = ContentIdempotentReceiver.new()
+    let ingested: u64 = 0u64
+    let stripped: u64 = 0u64
+    let folded: u64 = 0u64
+    let promoted: u64 = 0u64
+
+    let i: u64 = 0u64
+    while i < turns.len() {
+        let t: EpisodicTurn = turns[i]
+        ingested = ingested + 1u64
+        store.episodes_count = store.episodes_count + 1u64
+
+        if !t.verified_fix {
+            // Strip noisy stdout dumps & fold duplicate retry signatures
+            let nl: u64 = count_noise_lines(t.raw_output)
+            stripped = stripped + nl
+            let sig_key: str = t.repo_slug.clone()
+            sig_key.push("|")
+            sig_key.push(t.error_sig)
+            sig_key.push("|")
+            sig_key.push(t.cited_path)
+            let h: u64 = fm_fnv1a64(sig_key)
+            if !idempotent_accept(mut rx, h) {
+                folded = folded + 1u64
+            }
+        } else {
+            // Verified fix -> promote cleanly into Neocortex as a high-signal FixPlaybook
+            let aid: str = "fix_"
+            aid.push(t.id)
+            let summary: str = t.raw_output
+            if summary.len() > 220u64 {
+                let compact: str = ""
+                let k: u64 = 0u64
+                while k < 220u64 { compact.push_byte(summary.byte(k)); k = k + 1u64 }
+                summary = compact
+            }
+            let atom: MemoryAtom = MemoryAtom.new(
+                aid,
+                AtomKind.FixPlaybook,
+                t.title,
+                summary,
+                t.raw_output,
+                "helms-ai",
+                TrustRing.Ring2Team,
+                t.harness_id,
+                t.repo_slug,
+                head_commit.clone(),
+                t.cited_path,
+                t.error_sig,
+                TrustTier.SelfAuthored,
+            )
+            let _ = store_add_atom(mut store, atom)
+            promoted = promoted + 1u64
+        }
+        i = i + 1u64
+    }
+
+    SleepReport {
+        episodes_ingested: ingested,
+        noise_lines_stripped: stripped,
+        duplicates_folded: folded,
+        atoms_promoted: promoted,
+        atoms_pruned: 0u64,
+    }
+}
+
+// Trap 2: Live Git-Anchored Freshness Evaluator (`fresh` / `aged` / `drifted(N)` / `orphaned`)
+priv fn vec_contains_str(list: Vec<str>, needle: str) -> bool {
+    let i: u64 = 0u64
+    while i < list.len() {
+        if list[i] == needle { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+pub fn evaluate_git_freshness(
+    mut store: BrainStore,
+    head_commit: str,
+    modified_paths: Vec<str>,
+    deleted_paths: Vec<str>,
+) {
+    let i: u64 = 0u64
+    while i < store.atoms.len() {
+        let a: MemoryAtom = store.atoms[i]
+        if a.superseded_by.len() > 0u64 {
+            store.atoms[i].freshness = FreshnessState.Orphaned
+        } else if a.cited_path.len() > 0u64 && a.valid_as_of_commit != head_commit {
+            if vec_contains_str(deleted_paths, a.cited_path) {
+                store.atoms[i].freshness = FreshnessState.Orphaned
+                store.atoms[i].drifted_file_count = 1u64
+            } else if vec_contains_str(modified_paths, a.cited_path) {
+                store.atoms[i].freshness = FreshnessState.Drifted
+                store.atoms[i].drifted_file_count = store.atoms[i].drifted_file_count + 1u64
+            }
+        }
+        i = i + 1u64
+    }
+}
+
+// Causal Merkle-DAG Supersede Edge (marks old atom superseded & orphaned)
+pub fn supersede_atom(mut store: BrainStore, old_id: str, new_id: str) -> bool {
+    let i: u64 = 0u64
+    while i < store.atoms.len() {
+        if store.atoms[i].id == old_id {
+            store.atoms[i].superseded_by = new_id
+            store.atoms[i].freshness = FreshnessState.Orphaned
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+// Hebbian Synaptic Plasticity: helpful recall reinforces weight; pinned & corroborated(>=2) resist decay
+pub fn hebbian_reinforce(mut atom: MemoryAtom) {
+    atom.recall_count = atom.recall_count + 1u64
+    let gap: u64 = if atom.synaptic_weight_bp < 10000u64 { 10000u64 - atom.synaptic_weight_bp } else { 0u64 }
+    let delta: u64 = (gap * 12u64) / 100u64
+    let next_w: u64 = atom.synaptic_weight_bp + (if delta == 0u64 && gap > 0u64 { 1u64 } else { delta })
+    atom.synaptic_weight_bp = if next_w > 10000u64 { 10000u64 } else { next_w }
+}
+
+pub fn apply_synaptic_decay(mut atom: MemoryAtom, elapsed_days: u64) {
+    if atom.pinned || atom.corroboration_count >= 2u64 {
+        return ()
+    }
+    let halvings: u64 = elapsed_days / 30u64
+    let step: u64 = 0u64
+    while step < halvings {
+        atom.synaptic_weight_bp = (atom.synaptic_weight_bp * 75u64) / 100u64
+        step = step + 1u64
+    }
+}
+
+// Rulebook Synergy (`memories graduate`): promote recurring Gotcha/Preference into canonical `.rules/<slug>.md`
+pub fn graduate_atom_to_rulebook_md(atom: MemoryAtom) -> str {
+    let out: str = "---\n"
+    out.push("description: \"Graduated from FerroMemories ")
+    out.push(atom_kind_str(atom.kind))
+    out.push(" (")
+    out.push(atom.id)
+    out.push("): ")
+    out.push(atom.title)
+    out.push("\"\n")
+    if atom.cited_path.len() > 0u64 {
+        out.push("mode: glob\npaths:\n  - \"")
+        out.push(atom.cited_path)
+        out.push("\"\n")
+    } else {
+        out.push("mode: always\n")
+    }
+    out.push("priority: 60\n---\n\n# ")
+    out.push(atom.title)
+    out.push("\n\n- ")
+    out.push(atom.summary)
+    out.push("\n- **Source Atom:** `")
+    out.push(atom.id)
+    out.push("` (`")
+    out.push(atom.content_hash)
+    out.push("`, commit `")
+    out.push(atom.valid_as_of_commit)
+    out.push("`)\n")
+    out
+}

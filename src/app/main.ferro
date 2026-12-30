@@ -1,0 +1,532 @@
+// FerroMemories — Pure-Ferro 9-View MVU + Cognitive Core (`ferro-memories-core`).
+// Compiled via external read-only `ferro` compiler (`Helms-AI/ferro v0.2.0`) with `--plugger plugger.lock`.
+// Zero WebView, zero Electron, zero vtables: emits UiAuditVisitor-verified @ferro/renderer@1 swiftui-ir,
+// @ferro/sys-controls@1 envelopes, and cognitive RPC (`sync_state`, `route_explain`, `redact`, `synapse_validate`) over stdio NDJSON.
+namespace ferromemories;
+
+pub struct MemoriesAppState {
+    pub screen: str,
+    pub theme_id: str,
+    pub default_landing: str,
+    pub active_lens: str,
+    pub active_vault: str,
+    pub embedder_tier: str,
+    pub sleep_schedule: str,
+    pub sleep_llm: str,
+    pub spreading_activation_on: bool,
+    pub rulebook_graduate_on: bool,
+    pub tray_only_mode: bool,
+    pub airlock_pending: u64,
+    pub atoms_count: u64,
+    pub episodes_count: u64,
+    pub redactions_applied: u64,
+}
+
+pub fn MemoriesAppState.initial() -> MemoriesAppState {
+    MemoriesAppState {
+        screen: "brain_overview",
+        theme_id: "ferro",
+        default_landing: "brain_overview",
+        active_lens: "auto",
+        active_vault: "personal",
+        embedder_tier: "tier0-bm25-ngram",
+        sleep_schedule: "idle_ac",
+        sleep_llm: "deterministic-only",
+        spreading_activation_on: true,
+        rulebook_graduate_on: true,
+        tray_only_mode: false,
+        airlock_pending: 0u64,
+        atoms_count: 0u64,
+        episodes_count: 0u64,
+        redactions_applied: 0u64,
+    }
+}
+
+priv fn title_for_memories_screen(screen: str) -> str {
+    if screen == "tray_hud" { return "FerroMemories · Tray Brain HUD" }
+    if screen == "brain_overview" { return "FerroMemories · Brain Overview" }
+    if screen == "knowledge_graph" { return "FerroMemories · Knowledge Graph" }
+    if screen == "search_debugger" { return "FerroMemories · Search Debugger" }
+    if screen == "brain_activity_sleep" { return "FerroMemories · Activity & REM Sleep" }
+    if screen == "synapse_mesh" { return "FerroMemories · Synapse & Airlock" }
+    if screen == "vaults_routing" { return "FerroMemories · Vaults & Routing" }
+    if screen == "harness_embedder" { return "FerroMemories · Harnesses & Embedder" }
+    "FerroMemories · Settings & CLI/MCP"
+}
+
+@noinline
+priv fn fm_push_custom(mut dst: Vec<UiNode>, kind: str, id: str, slot: str, props: str, txt: str) {
+    let n: UiNode = UiNode.Custom {
+        kind: kind,
+        id: id,
+        slot: slot,
+        props_json: props,
+        fallback_html: "",
+        fallback_text: txt,
+    }
+    ui_push_node(mut dst, mut n)
+}
+
+@noinline
+priv fn build_memories_shell(mut st: MemoriesAppState, mut shell: AppShellTemplate) {
+    shell.title = title_for_memories_screen(st.screen)
+    shell.theme_id = st.theme_id
+    shell.split.sidebar_width = 0u32
+    shell.split.min_center_width = 860u32
+
+    let tb_props: str = "{\"screen\":\""
+    fm_push_json_esc(mut tb_props, st.screen)
+    tb_props.push("\",\"theme\":\"")
+    fm_push_json_esc(mut tb_props, st.theme_id)
+    tb_props.push("\",\"lens\":\"")
+    fm_push_json_esc(mut tb_props, st.active_lens)
+    tb_props.push("\",\"embedder\":\"")
+    fm_push_json_esc(mut tb_props, st.embedder_tier)
+    tb_props.push("\",\"atoms_count\":")
+    tb_props.push_u64(st.atoms_count)
+    tb_props.push(",\"airlock_pending\":")
+    tb_props.push_u64(st.airlock_pending)
+    tb_props.push(",\"episodes_count\":")
+    tb_props.push_u64(st.episodes_count)
+    tb_props.push(",\"redactions_applied\":")
+    tb_props.push_u64(st.redactions_applied)
+    tb_props.push(",\"version\":\"")
+    tb_props.push(ferro_memories_version())
+    tb_props.push("\"}")
+
+    let tb_items: Vec<UiNode> = Vec.new()
+    fm_push_custom(mut tb_items, "ferro_memories_topbar", "topbar", "header", tb_props, "FerroMemories")
+    let badge_text: str = if st.atoms_count == 0u64 { "Brain Empty" } else { "Brain Ready" }
+    let tb_status: UiNode = UiNode.Badge(UiBadge.new(badge_text, BadgeKind.Status))
+    ui_push_node(mut tb_items, mut tb_status)
+    shell.toolbars.push(Toolbar { id: "tb_ferro_memories", items: tb_items })
+
+    if st.screen == "tray_hud" {
+        let p: str = "{\"lens\":\""
+        fm_push_json_esc(mut p, st.active_lens)
+        p.push("\",\"tray_only\":")
+        p.push(if st.tray_only_mode { "true" } else { "false" })
+        p.push(",\"airlock_pending\":")
+        p.push_u64(st.airlock_pending)
+        p.push(",\"atoms_count\":")
+        p.push_u64(st.atoms_count)
+        p.push("}")
+        fm_push_custom(mut shell.split.center, "tray_hud", "screen_tray_hud", "center", p, "Tray Brain HUD")
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_tray_sleep", "Run REM Sleep", "run_sleep"))
+        ui_push_node(mut shell.split.center, mut cta)
+    } else if st.screen == "brain_overview" {
+        let p: str = "{\"lens\":\""
+        fm_push_json_esc(mut p, st.active_lens)
+        p.push("\",\"atoms\":")
+        p.push_u64(st.atoms_count)
+        p.push(",\"episodes\":")
+        p.push_u64(st.episodes_count)
+        p.push(",\"redactions\":")
+        p.push_u64(st.redactions_applied)
+        p.push(",\"embedder\":\"")
+        fm_push_json_esc(mut p, st.embedder_tier)
+        p.push("\"}")
+        fm_push_custom(mut shell.split.center, "brain_overview", "screen_brain_overview", "center", p, "Brain Overview")
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_run_sleep", "Run REM Sleep", "run_sleep"))
+        ui_push_node(mut shell.split.center, mut cta)
+    } else if st.screen == "knowledge_graph" {
+        let p: str = "{\"spreading_activation\":"
+        p.push(if st.spreading_activation_on { "true" } else { "false" })
+        p.push(",\"atoms_count\":")
+        p.push_u64(st.atoms_count)
+        p.push("}")
+        fm_push_custom(mut shell.split.center, "knowledge_graph", "screen_knowledge_graph", "center", p, "Knowledge Graph")
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_prime_selected", "Prime From Selected", "prime_selected"))
+        ui_push_node(mut shell.split.center, mut cta)
+    } else if st.screen == "search_debugger" {
+        let p: str = "{\"lens\":\""
+        fm_push_json_esc(mut p, st.active_lens)
+        p.push("\",\"budget_tokens\":600,\"atoms_count\":")
+        p.push_u64(st.atoms_count)
+        p.push("}")
+        fm_push_custom(mut shell.split.center, "search_debugger", "screen_search_debugger", "center", p, "Search Debugger")
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_run_query", "Run Hybrid Query", "run_query"))
+        ui_push_node(mut shell.split.center, mut cta)
+    } else if st.screen == "brain_activity_sleep" {
+        let p: str = "{\"schedule\":\""
+        fm_push_json_esc(mut p, st.sleep_schedule)
+        p.push("\",\"sleep_llm\":\"")
+        fm_push_json_esc(mut p, st.sleep_llm)
+        p.push("\",\"episodes_count\":")
+        p.push_u64(st.episodes_count)
+        p.push("}")
+        fm_push_custom(mut shell.split.center, "brain_activity_sleep", "screen_activity_sleep", "center", p, "Activity & REM Sleep")
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_sleep_now", "Run REM Sleep Now", "run_sleep"))
+        ui_push_node(mut shell.split.center, mut cta)
+    } else if st.screen == "synapse_mesh" {
+        let p: str = "{\"airlock_pending\":"
+        p.push_u64(st.airlock_pending)
+        p.push(",\"ring0_protected\":true,\"vector_bytes_omitted\":true}")
+        fm_push_custom(mut shell.split.center, "synapse_mesh", "screen_synapse_mesh", "center", p, "Synapse & Airlock")
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_approve_airlock", "Approve Airlock", "approve_airlock"))
+        ui_push_node(mut shell.split.center, mut cta)
+    } else if st.screen == "vaults_routing" {
+        let p: str = "{\"vault\":\""
+        fm_push_json_esc(mut p, st.active_vault)
+        p.push("\",\"security_floor\":\"protected\",\"redactions_applied\":")
+        p.push_u64(st.redactions_applied)
+        p.push("}")
+        fm_push_custom(mut shell.split.center, "vaults_routing", "screen_vaults_routing", "center", p, "Vaults & Routing")
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_new_rule", "New Routing Rule", "new_rule"))
+        ui_push_node(mut shell.split.center, mut cta)
+    } else if st.screen == "harness_embedder" {
+        let p: str = "{\"embedder\":\""
+        fm_push_json_esc(mut p, st.embedder_tier)
+        p.push("\",\"sleep_llm\":\"")
+        fm_push_json_esc(mut p, st.sleep_llm)
+        p.push("\"}")
+        fm_push_custom(mut shell.split.center, "harness_embedder", "screen_harness_embedder", "center", p, "Harnesses & Embedder")
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_install_diff", "Install Selected Diff", "install_diff"))
+        ui_push_node(mut shell.split.center, mut cta)
+    } else {
+        let p: str = "{\"theme\":\""
+        fm_push_json_esc(mut p, st.theme_id)
+        p.push("\",\"default_landing\":\"")
+        fm_push_json_esc(mut p, st.default_landing)
+        p.push("\",\"rulebook_graduate\":")
+        p.push(if st.rulebook_graduate_on { "true" } else { "false" })
+        p.push("}")
+        fm_push_custom(mut shell.split.center, "settings_cli_mcp", "screen_settings_cli_mcp", "center", p, "Settings & CLI/MCP")
+        let cta: UiNode = UiNode.Button(UiButton.primary("btn_verify_gates", "Verify All Gates", "verify_gates"))
+        ui_push_node(mut shell.split.center, mut cta)
+    }
+}
+
+@noinline
+priv fn fm_extract_json_str(json: str, field: str) -> str {
+    let key: str = "\""
+    key.push(field)
+    key.push("\":")
+    let pos: u64 = json.find(key)
+    if pos >= json.len() { return "" }
+    let p: u64 = pos + key.len()
+    let n: u64 = json.len()
+    while p < n && (json.byte(p) == 32u8 || json.byte(p) == 9u8) { p = p + 1u64 }
+    if p >= n || json.byte(p) != 34u8 { return "" }
+    p = p + 1u64
+    let out: str = ""
+    while p < n {
+        let b: u8 = json.byte(p)
+        if b == 92u8 && p + 1u64 < n {
+            let nx: u8 = json.byte(p + 1u64)
+            if nx == 110u8 { out.push_byte(10u8) }
+            else if nx == 114u8 { out.push_byte(13u8) }
+            else if nx == 116u8 { out.push_byte(9u8) }
+            else { out.push_byte(nx) }
+            p = p + 2u64
+        } else if b == 34u8 {
+            return out
+        } else {
+            out.push_byte(b)
+            p = p + 1u64
+        }
+    }
+    out
+}
+
+@noinline
+priv fn fm_extract_json_u64(json: str, field: str, default_val: u64) -> u64 {
+    let key: str = "\""
+    key.push(field)
+    key.push("\":")
+    let pos: u64 = json.find(key)
+    if pos >= json.len() { return default_val }
+    let p: u64 = pos + key.len()
+    let n: u64 = json.len()
+    while p < n && (json.byte(p) == 32u8 || json.byte(p) == 9u8) { p = p + 1u64 }
+    if p >= n { return default_val }
+    let acc: u64 = 0u64
+    let digits: u64 = 0u64
+    while p < n {
+        let b: u8 = json.byte(p)
+        if b >= 48u8 && b <= 57u8 {
+            acc = acc * 10u64 + (b - 48u8).to_u64()
+            digits = digits + 1u64
+            p = p + 1u64
+        } else {
+            break
+        }
+    }
+    if digits == 0u64 { default_val } else { acc }
+}
+
+priv fn fm_u64_to_ring(v: u64) -> TrustRing {
+    if v == 0u64 { return TrustRing.Ring0Subconscious }
+    if v == 1u64 { return TrustRing.Ring1Personal }
+    if v == 2u64 { return TrustRing.Ring2Team }
+    TrustRing.Ring3Ecosystem
+}
+
+@noinline
+priv fn fm_build_sys_controls_envelope(st: MemoriesAppState, os_name: str) -> str {
+    let sa: SafeAreaTokens = if os_name == "windows" {
+        SafeAreaTokens.windows()
+    } else if os_name == "linux" {
+        SafeAreaTokens.linux()
+    } else {
+        SafeAreaTokens.macos()
+    }
+    let chrome: WindowChrome = WindowChrome {
+        title: title_for_memories_screen(st.screen),
+        min_width: 860u32,
+        min_height: 600u32,
+        titlebar: TitlebarStyle.Frameless,
+        vibrancy: true,
+        icon_token: "ferro-memories",
+    }
+    let tray_items: Vec<SystemTrayItem> = Vec.new()
+    tray_items.push(SystemTrayItem { id: "open_app", label: "Open FerroMemories", enabled: true })
+    tray_items.push(SystemTrayItem { id: "run_sleep", label: "Run REM Sleep Consolidation", enabled: true })
+    tray_items.push(SystemTrayItem { id: "open_synapse", label: "Open Synapse Airlock", enabled: true })
+    tray_items.push(SystemTrayItem { id: "quit", label: "Quit FerroMemories", enabled: true })
+    let tray: SystemTray = SystemTray {
+        visible: true,
+        tooltip: "FerroMemories Brain HUD",
+        icon_token: "tray-idle",
+        items: tray_items,
+    }
+    let payload: str = "{\"os\":\""
+    fm_push_json_esc(mut payload, if os_name.len() > 0u64 { os_name } else { "macos" })
+    payload.push("\",\"chrome\":")
+    payload.push(sys_chrome_to_json(chrome))
+    payload.push(",\"safe_area\":")
+    payload.push(sys_safe_area_to_json(sa))
+    payload.push(",\"tray\":")
+    payload.push(sys_tray_to_json(tray))
+    payload.push("}")
+    let env: SysEnvelope = SysEnvelope.new("fm-sys-1", "ferro-memories-core", "sys_controls", payload)
+    let out: str = sys_envelope_to_json(env)
+    out.push("\n")
+    out
+}
+
+@noinline
+priv fn emit_memories_ir(mut st: MemoriesAppState) {
+    let tokens: ThemeTokens = audit_dummy_tokens()
+    resolve_theme_into(st.theme_id, mut tokens)
+    let shell: AppShellTemplate = AppShellTemplate {
+        title: "",
+        theme_id: "",
+        toolbars: Vec.new(),
+        split: SplitPane { sidebar_width: 0u32, min_center_width: 860u32, sidebar: Vec.new(), center: Vec.new() },
+        inspector: InspectorPanel { title: "", visible: false, sections: Vec.new() },
+        modal: ModalDialog { id: "", title: "", open: false, body: Vec.new(), actions: Vec.new() },
+        status_bar: Vec.new(),
+    }
+    build_memories_shell(mut st, mut shell)
+    let rep: UiAuditReport = audit_app_shell_mut(mut shell)
+    let ir_raw: str = render_shell_by_name("swiftui-ir", mut shell, mut tokens)
+    let ir_trim: str = ir_raw.trim()
+    let env: str = "{\"kind\":\"render_ir\",\"schema_version\":1,\"version\":\""
+    env.push(ferro_memories_version())
+    env.push("\",\"screen\":\"")
+    fm_push_json_esc(mut env, st.screen)
+    env.push("\",\"theme\":\"")
+    fm_push_json_esc(mut env, st.theme_id)
+    env.push("\",\"lens\":\"")
+    fm_push_json_esc(mut env, st.active_lens)
+    env.push("\",\"atoms_count\":")
+    env.push_u64(st.atoms_count)
+    env.push(",\"airlock_pending\":")
+    env.push_u64(st.airlock_pending)
+    env.push(",\"episodes_count\":")
+    env.push_u64(st.episodes_count)
+    env.push(",\"redactions_applied\":")
+    env.push_u64(st.redactions_applied)
+    env.push(",\"audit_ok\":")
+    env.push(if rep.ok { "true" } else { "false" })
+    env.push(",\"ir\":")
+    env.push(ir_trim)
+    env.push("}\n")
+    std.sys.Stdio.write_out(env)
+}
+
+@noinline
+priv fn handle_memories_cmd(mut st: MemoriesAppState, line: str) -> bool {
+    let op: str = fm_extract_json_str(line, "op")
+    if op == "close" || op == "quit" { return false }
+    if op == "sync_state" {
+        st.atoms_count = fm_extract_json_u64(line, "atoms_count", st.atoms_count)
+        st.airlock_pending = fm_extract_json_u64(line, "airlock_pending", st.airlock_pending)
+        st.episodes_count = fm_extract_json_u64(line, "episodes_count", st.episodes_count)
+        st.redactions_applied = fm_extract_json_u64(line, "redactions_applied", st.redactions_applied)
+        let vlt: str = fm_extract_json_str(line, "active_vault")
+        if vlt.len() > 0u64 { st.active_vault = vlt }
+        let lns: str = fm_extract_json_str(line, "active_lens")
+        if lns.len() > 0u64 { st.active_lens = lns }
+        let emb: str = fm_extract_json_str(line, "embedder_tier")
+        if emb.len() > 0u64 { st.embedder_tier = emb }
+        emit_memories_ir(mut st)
+        return true
+    }
+    if op == "route_explain" {
+        let path: str = fm_extract_json_str(line, "path")
+        let org: str = fm_extract_json_str(line, "git_org")
+        let br: str = fm_extract_json_str(line, "branch")
+        let har: str = fm_extract_json_str(line, "harness")
+        let branch_eff: str = if br.len() > 0u64 { br } else { "develop" }
+        let harness_eff: str = if har.len() > 0u64 { har } else { "claude" }
+        let router: MemoryRouter = MemoryRouter.default()
+        let tr: RouteTrace = route_explain(router, path, org, branch_eff, harness_eff, AtomKind.FixPlaybook)
+        std.sys.Stdio.write_out(route_trace_to_json(tr))
+        return true
+    }
+    if op == "redact" {
+        let raw_txt: str = fm_extract_json_str(line, "text")
+        let rc: MemoryRedactorChain = MemoryRedactorChain.strict()
+        let res: RedactionOutcome = rc.redact_text(raw_txt)
+        st.redactions_applied = st.redactions_applied + res.count
+        let out: str = "{\"schema_version\":1,\"kind\":\"redact\",\"count\":"
+        out.push_u64(res.count)
+        out.push(",\"has_residual_secret\":")
+        out.push(if has_secret_pattern(res.text) { "true" } else { "false" })
+        out.push(",\"text\":\"")
+        fm_push_json_esc(mut out, res.text)
+        out.push("\"}\n")
+        std.sys.Stdio.write_out(out)
+        return true
+    }
+    if op == "synapse_validate" {
+        let aid: str = fm_extract_json_str(line, "id")
+        let title: str = fm_extract_json_str(line, "title")
+        let summary: str = fm_extract_json_str(line, "summary")
+        let body: str = fm_extract_json_str(line, "body")
+        let vault_id: str = fm_extract_json_str(line, "vault_id")
+        let cited_path: str = fm_extract_json_str(line, "cited_path")
+        let repo_slug: str = fm_extract_json_str(line, "repo_slug")
+        let channel: str = fm_extract_json_str(line, "channel")
+        let commit: str = fm_extract_json_str(line, "commit")
+        let ring_num: u64 = fm_extract_json_u64(line, "ring", 1u64)
+        let atom: MemoryAtom = MemoryAtom.new(
+            if aid.len() > 0u64 { aid } else { "atom_synapse" },
+            AtomKind.FixPlaybook,
+            title,
+            summary,
+            body,
+            if vault_id.len() > 0u64 { vault_id } else { "personal" },
+            fm_u64_to_ring(ring_num),
+            "core",
+            repo_slug,
+            commit,
+            cited_path,
+            "",
+            TrustTier.SelfAuthored,
+        )
+        let dlq: MemoryDeadLetterSink = MemoryDeadLetterSink.new()
+        let ch_eff: str = if channel.len() > 0u64 { channel } else { "default" }
+        match prepare_synapse_envelope(atom, ch_eff, mut dlq) {
+            .Ok(env) => {
+                std.sys.Stdio.write_out(synapse_envelope_to_json(env))
+            },
+            .Err(code) => {
+                let err_out: str = "{\"schema_version\":1,\"kind\":\"synapse_validate\",\"ok\":false,\"error\":\""
+                fm_push_json_esc(mut err_out, code)
+                err_out.push("\",\"ring\":")
+                err_out.push_u64(ring_num)
+                err_out.push(",\"dlq_count\":")
+                err_out.push_u64(dlq.entries.len())
+                err_out.push(",\"vector_bytes_omitted\":true}\n")
+                std.sys.Stdio.write_out(err_out)
+            },
+        }
+        return true
+    }
+    if op == "sys_controls" {
+        let os_name: str = fm_extract_json_str(line, "os")
+        std.sys.Stdio.write_out(fm_build_sys_controls_envelope(st, os_name))
+        return true
+    }
+    if op == "nav" {
+        let sc: str = fm_extract_json_str(line, "screen")
+        if sc.len() > 0u64 { st.screen = sc }
+    } else if op == "theme" {
+        let th: str = fm_extract_json_str(line, "theme_id")
+        if th.len() > 0u64 { st.theme_id = th }
+    } else if op == "lens" {
+        let ln: str = fm_extract_json_str(line, "lens")
+        if ln.len() > 0u64 { st.active_lens = ln }
+    } else if op == "select" {
+        let sid: str = fm_extract_json_str(line, "id")
+        let sval: str = fm_extract_json_str(line, "value")
+        if sid == "theme" && sval.len() > 0u64 { st.theme_id = sval }
+        else if sid == "embedder" && sval.len() > 0u64 { st.embedder_tier = sval }
+        else if sid == "sleep_schedule" && sval.len() > 0u64 { st.sleep_schedule = sval }
+        else if sid == "sleep_llm" && sval.len() > 0u64 { st.sleep_llm = sval }
+        else if sid == "default_landing" && sval.len() > 0u64 { st.default_landing = sval }
+    } else if op == "toggle" {
+        let tid: str = fm_extract_json_str(line, "id")
+        if tid == "spreading_activation" { st.spreading_activation_on = !st.spreading_activation_on }
+        else if tid == "rulebook_graduate" { st.rulebook_graduate_on = !st.rulebook_graduate_on }
+        else if tid == "tray_only_mode" { st.tray_only_mode = !st.tray_only_mode }
+    } else if op == "action" {
+        let aid: str = fm_extract_json_str(line, "id")
+        if aid == "approve_airlock" { st.airlock_pending = 0u64 }
+        else if aid == "run_sleep" { st.atoms_count = st.atoms_count + 1u64 }
+    }
+    emit_memories_ir(mut st)
+    true
+}
+
+@noinline
+priv fn fm_arg_at(i: u64) -> str { std.sys.Env.raw_arg(i) }
+
+pub fn main() -> u8 {
+    let st: MemoriesAppState = MemoriesAppState.initial()
+    let stdio_mode: bool = false
+    let route_path: str = ""
+    let argc: u64 = std.sys.Env.raw_argc()
+    let i: u64 = 1u64
+    while i < argc {
+        let a: str = fm_arg_at(i)
+        if a == "--version" {
+            let v: str = "ferro-memories-core "
+            v.push(ferro_memories_version())
+            v.push("\n")
+            std.sys.Stdio.write_out(v)
+            return 0u8
+        } else if a == "--stdio" {
+            stdio_mode = true
+            i = i + 1u64
+        } else if a == "--screen" && i + 1u64 < argc {
+            st.screen = fm_arg_at(i + 1u64)
+            i = i + 2u64
+        } else if a == "--theme" && i + 1u64 < argc {
+            st.theme_id = fm_arg_at(i + 1u64)
+            i = i + 2u64
+        } else if a == "--route-explain" && i + 1u64 < argc {
+            route_path = fm_arg_at(i + 1u64)
+            i = i + 2u64
+        } else {
+            i = i + 1u64
+        }
+    }
+
+    if route_path.len() > 0u64 {
+        let router: MemoryRouter = MemoryRouter.default()
+        let tr: RouteTrace = route_explain(router, route_path, "Helms-AI", "develop", "claude", AtomKind.FixPlaybook)
+        std.sys.Stdio.write_out(route_trace_to_json(tr))
+        return 0u8
+    }
+
+    emit_memories_ir(mut st)
+
+    if stdio_mode {
+        while true {
+            let line_opt: Option<str> = std.sys.Stdio.read_line()
+            match line_opt {
+                .Some(line) => {
+                    if line.trim().len() > 0u64 {
+                        if !handle_memories_cmd(mut st, line) { break }
+                    }
+                },
+                .None => { break },
+            }
+        }
+    }
+    0u8
+}

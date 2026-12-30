@@ -1,0 +1,20 @@
+{
+  "build": "sh ../scripts/bundle-macos.sh",
+  "test": "sh ../scripts/verify-crossplatform-ci.sh",
+  "output": [
+    ".claude-plugin",
+    ".codex-plugin",
+    ".antigravity-plugin",
+    ".cursor-plugin",
+    "assets",
+    "plugin.json",
+    ".mcp.json",
+    "mcp.json",
+    "mcp_config.json",
+    "mcp.windows.json",
+    "runtime/ferro-memories",
+    "runtime/ferro-memories-macos-arm64",
+    "skills",
+    "README.md"
+  ]
+}

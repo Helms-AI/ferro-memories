@@ -1,0 +1,27 @@
+name: ferro
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  ferro:
+    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-ci-plugin.yml@v1.0.3
+    with:
+      ferro-version: "0.2.0"
+      plugin-path: plugin
+      marketplace: Helms-AI/ferro-marketplace
+      pure-ferro-dirs: "src tests"
+      version-file: src/core/version.ferro
+      install-ferro: true
+      run-ferro-tests: true
+      vendor-on-main: true
+      prebuild: 'rm -rf /tmp/ferro-ui && git clone --depth 1 --branch develop https://github.com/Helms-AI/ferro-ui.git /tmp/ferro-ui && sed "s|<FERRO_UI_ROOT>|/tmp/ferro-ui|g" plugger.lock.example > plugger.lock'
+    secrets: inherit

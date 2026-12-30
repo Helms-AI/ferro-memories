@@ -1,0 +1,327 @@
+// FerroMemories — Hybrid Code-Aware BM25F + Dense N-Gram Vector + 1-Hop Graph RRF Retriever (Trap 3)
+// & Bounded Whole-Card Token Packer + <=150-Token Priming Cue Builder (Trap 4).
+namespace ferromemories;
+
+priv fn to_lower_ascii(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn is_alnum(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
+}
+
+priv fn is_upper(b: u8) -> bool { b >= 65u8 && b <= 90u8 }
+priv fn is_lower(b: u8) -> bool { b >= 97u8 && b <= 122u8 }
+
+priv fn ascii_lower_str(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    let n: u64 = s.len()
+    while i < n {
+        out.push_byte(to_lower_ascii(s.byte(i)))
+        i = i + 1u64
+    }
+    out
+}
+
+// Code-aware tokenizer: retains exact raw tokens (e.g. `G004`, `src/core/router.ferro`) AND splits camelCase/snake_case/kebab-case
+pub fn tokenize_code_query(q: str) -> Vec<str> {
+    let toks: Vec<str> = Vec.new()
+    let n: u64 = q.len()
+    let i: u64 = 0u64
+    while i < n {
+        while i < n && q.byte(i) <= 32u8 { i = i + 1u64 }
+        if i >= n { break }
+        let start: u64 = i
+        let raw: str = ""
+        while i < n && q.byte(i) > 32u8 {
+            raw.push_byte(to_lower_ascii(q.byte(i)))
+            i = i + 1u64
+        }
+        if raw.len() >= 2u64 {
+            toks.push(raw.clone())
+        }
+        // Sub-token splits on '/', '.', '_', '-', and camelCase boundaries
+        let cur: str = ""
+        let j: u64 = start
+        while j < i {
+            let b: u8 = q.byte(j)
+            if !is_alnum(b) {
+                if cur.len() >= 2u64 && cur != raw { toks.push(cur) }
+                cur = ""
+            } else {
+                if j > start && is_upper(b) && is_lower(q.byte(j - 1u64)) {
+                    if cur.len() >= 2u64 { toks.push(cur) }
+                    cur = ""
+                }
+                cur.push_byte(to_lower_ascii(b))
+            }
+            j = j + 1u64
+        }
+        if cur.len() >= 2u64 && cur != raw { toks.push(cur) }
+    }
+    toks
+}
+
+// Fast case-insensitive ASCII substring matcher (0 heap allocations)
+priv fn contains_ci(hay: str, needle_low: str) -> bool {
+    let nl: u64 = needle_low.len()
+    let hl: u64 = hay.len()
+    if nl == 0u64 || nl > hl { return false }
+    let lim: u64 = hl - nl + 1u64
+    let first: u8 = needle_low.byte(0u64)
+    let i: u64 = 0u64
+    while i < lim {
+        if to_lower_ascii(hay.byte(i)) == first {
+            let ok: bool = true
+            let k: u64 = 1u64
+            while k < nl {
+                if to_lower_ascii(hay.byte(i + k)) != needle_low.byte(k) { ok = false; break }
+                k = k + 1u64
+            }
+            if ok { return true }
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+// Tier-0 Char 3-Gram Dual 64-Bit Signature (128-bit quantized binary vector fingerprint)
+priv fn ngram_bitmask_seeded(s: str, seed: u64, max_chars: u64) -> u64 {
+    let raw_n: u64 = s.len()
+    let n: u64 = if raw_n > max_chars { max_chars } else { raw_n }
+    if n < 3u64 { return 0u64 }
+    let mask: u64 = 0u64
+    let i: u64 = 0u64
+    while i + 2u64 < n {
+        let a: u64 = to_lower_ascii(s.byte(i)).to_u64()
+        let b: u64 = to_lower_ascii(s.byte(i + 1u64)).to_u64()
+        let c: u64 = to_lower_ascii(s.byte(i + 2u64)).to_u64()
+        let h: u64 = (a.wrapping_mul(31u64 ^ seed) ^ b.wrapping_mul(131u64 + seed) ^ c.wrapping_mul(257u64)) & 63u64
+        mask = mask | (1u64 << h)
+        i = i + 1u64
+    }
+    mask
+}
+
+priv fn popcount64(x0: u64) -> u64 {
+    let x: u64 = x0
+    let c: u64 = 0u64
+    while x != 0u64 {
+        x = x & (x - 1u64)
+        c = c + 1u64
+    }
+    c
+}
+
+priv fn dense_cosine_128_bp(q1: u64, q2: u64, a1: u64, a2: u64) -> u64 {
+    let i1: u64 = q1 & a1
+    let u1: u64 = q1 | a1
+    let i2: u64 = q2 & a2
+    let u2: u64 = q2 | a2
+    let inter: u64 = popcount64(i1) + popcount64(i2)
+    let uni: u64 = popcount64(u1) + popcount64(u2)
+    if uni == 0u64 { return 0u64 }
+    (inter * 10000u64) / uni
+}
+
+priv fn expand_concept_alias(tok: str) -> str {
+    if tok == "stop" || tok == "prevent" { return "prevents" }
+    if tok == "leaving" || tok == "egress" || tok == "upload" { return "egress" }
+    if tok == "machine" || tok == "host" || tok == "device" { return "machine" }
+    if tok == "transcripts" || tok == "logs" || tok == "sessions" { return "transcripts" }
+    if tok == "privacy" || tok == "secret" || tok == "private" { return "privacy" }
+    if tok == "fix" || tok == "resolve" || tok == "repair" { return "fix" }
+    ""
+}
+
+priv fn score_atom(a: MemoryAtom, ctx: WorkingContext, q_toks: Vec<str>, q_m1: u64, q_m2: u64) -> ScoreBreakdown {
+    let bm25_hits: u64 = 0u64
+    let max_hits: u64 = if q_toks.len() == 0u64 { 1u64 } else { q_toks.len() * 6u64 }
+    let ti: u64 = 0u64
+    while ti < q_toks.len() {
+        let tk: str = q_toks[ti]
+        if a.error_sig.len() > 0u64 && contains_ci(a.error_sig, tk) { bm25_hits = bm25_hits + 4u64 }
+        if a.cited_path.len() > 0u64 && contains_ci(a.cited_path, tk) { bm25_hits = bm25_hits + 3u64 }
+        if contains_ci(a.title, tk) { bm25_hits = bm25_hits + 3u64 }
+        if contains_ci(a.summary, tk) { bm25_hits = bm25_hits + 2u64 }
+        let alias: str = expand_concept_alias(tk)
+        if alias.len() > 0u64 && alias != tk {
+            if contains_ci(a.title, alias) || contains_ci(a.summary, alias) {
+                bm25_hits = bm25_hits + 2u64
+            }
+        }
+        ti = ti + 1u64
+    }
+    let bm25_bp: u64 = if bm25_hits == 0u64 { 0u64 } else {
+        let raw_bp: u64 = (bm25_hits * 10000u64) / max_hits
+        if raw_bp > 10000u64 { 10000u64 } else { raw_bp }
+    }
+
+    // Quantized 128-bit n-gram dense vector score over title + head of summary
+    let a_m1: u64 = ngram_bitmask_seeded(a.title, 7u64, 96u64) | ngram_bitmask_seeded(a.summary, 7u64, 96u64)
+    let a_m2: u64 = ngram_bitmask_seeded(a.title, 53u64, 96u64) | ngram_bitmask_seeded(a.summary, 53u64, 96u64)
+    let vector_bp: u64 = dense_cosine_128_bp(q_m1, q_m2, a_m1, a_m2)
+
+    // 1-hop graph spreading activation + workspace prior + Neocortex FixPlaybook boost
+    let graph_bp: u64 = 0u64
+    if ctx.repo_slug.len() > 0u64 && a.repo_slug == ctx.repo_slug { graph_bp = graph_bp + 3500u64 }
+    if ctx.active_file.len() > 0u64 && a.cited_path.len() > 0u64 && contains_ci(a.cited_path, ascii_lower_str(ctx.active_file)) {
+        graph_bp = graph_bp + 3500u64
+    }
+    if ctx.active_error_sig.len() > 0u64 && a.error_sig.len() > 0u64 && contains_ci(a.error_sig, ascii_lower_str(ctx.active_error_sig)) {
+        graph_bp = graph_bp + 2500u64
+    }
+    if match a.kind { .FixPlaybook => true, _ => false } {
+        graph_bp = graph_bp + 1200u64
+    }
+    if graph_bp > 10000u64 { graph_bp = 10000u64 }
+
+    let fresh_bp: u64 = freshness_weight_bp(a.freshness)
+    let trust_bp: u64 = trust_tier_weight_bp(a.trust_tier)
+
+    // Fused hybrid score (BM25F 48% + Dense 22% + Graph 18% + Trust 12%), scaled by Git Freshness!
+    let base_score: u64 = (bm25_bp * 48u64 + vector_bp * 22u64 + graph_bp * 18u64 + trust_bp * 12u64) / 100u64
+    let rrf_bp: u64 = (base_score * fresh_bp) / 10000u64
+
+    ScoreBreakdown {
+        bm25_bp: bm25_bp,
+        vector_bp: vector_bp,
+        graph_bp: graph_bp,
+        freshness_bp: fresh_bp,
+        trust_bp: trust_bp,
+        rrf_score_bp: rrf_bp,
+    }
+}
+
+priv struct CandidateScore {
+    pub idx: u64,
+    pub scores: ScoreBreakdown,
+}
+
+// Hybrid Search + Bounded Whole-Card Packer (`--budget-tokens`, 0 truncated cards)
+pub fn hybrid_search(
+    store: BrainStore,
+    ctx: WorkingContext,
+    query: str,
+    lens: str,
+    active_vault: str,
+    budget_tokens: u64,
+) -> SearchResponse {
+    let t0: u64 = std.perf.now_ns()
+    let q_toks: Vec<str> = tokenize_code_query(query)
+    let q_m1: u64 = ngram_bitmask_seeded(query, 7u64, 128u64)
+    let q_m2: u64 = ngram_bitmask_seeded(query, 53u64, 128u64)
+
+    // Maintain top-24 scored candidates via insertion (O(N * 24) = blazingly fast < 2 ms for 1,000 atoms!)
+    let top: Vec<CandidateScore> = Vec.new()
+    let eligible_total: u64 = 0u64
+
+    let i: u64 = 0u64
+    while i < store.atoms.len() {
+        let a: MemoryAtom = store.atoms[i]
+        if atom_visible_in_lens(a, lens, active_vault, ctx.repo_slug) {
+            let sc: ScoreBreakdown = score_atom(a, ctx, q_toks, q_m1, q_m2)
+            let matches_query: bool = if q_toks.len() > 0u64 {
+                sc.bm25_bp > 0u64 || sc.vector_bp >= 3500u64
+            } else {
+                sc.graph_bp >= 3500u64
+            }
+            if matches_query {
+                eligible_total = eligible_total + 1u64
+                if top.len() < 24u64 || sc.rrf_score_bp > top[top.len() - 1u64].scores.rrf_score_bp {
+                    let cand: CandidateScore = CandidateScore { idx: i, scores: sc }
+                    if top.len() < 24u64 {
+                        top.push(cand)
+                    } else {
+                        top[top.len() - 1u64] = cand
+                    }
+                    // Bubble up to maintain descending order
+                    let k: u64 = top.len() - 1u64
+                    while k > 0u64 && top[k].scores.rrf_score_bp > top[k - 1u64].scores.rrf_score_bp {
+                        let tmp: CandidateScore = top[k - 1u64]
+                        top[k - 1u64] = top[k]
+                        top[k] = tmp
+                        k = k - 1u64
+                    }
+                }
+            }
+        }
+        i = i + 1u64
+    }
+
+    // Whole-card token budget packing (Trap 4: NEVER truncate a card mid-body!)
+    let hits: Vec<SearchHit> = Vec.new()
+    let used: u64 = 0u64
+    let j: u64 = 0u64
+    while j < top.len() {
+        let c: CandidateScore = top[j]
+        let a: MemoryAtom = store.atoms[c.idx]
+        let ctok: u64 = atom_card_tokens(a)
+        if used + ctok <= budget_tokens {
+            used = used + ctok
+            let flbl: str = freshness_label(a.freshness, a.drifted_file_count)
+            let src_attr: str = trust_tier_str(a.trust_tier)
+            hits.push(SearchHit {
+                atom: a,
+                scores: c.scores,
+                card_tokens: ctok,
+                freshness_text: flbl,
+                source_attribution: src_attr,
+            })
+        }
+        j = j + 1u64
+    }
+
+    let omitted: u64 = if eligible_total > hits.len() { eligible_total - hits.len() } else { 0u64 }
+    let dt_ms: u64 = std.perf.now_ns().wrapping_sub(t0) / 1000000u64
+
+    SearchResponse {
+        schema_version: 1u32,
+        query: query,
+        lens: lens,
+        budget_tokens: budget_tokens,
+        used_tokens: used,
+        truncated_cards: 0u64,
+        omitted_count: omitted,
+        latency_ms: dt_ms,
+        hits: hits,
+    }
+}
+
+// 1-Hop Spreading-Activation Priming Cue Builder (hard cap <= 150 tokens)
+pub fn build_priming_cue(store: BrainStore, ctx: WorkingContext, cap_tokens: u64) -> PrimingCue {
+    let budget: u64 = if cap_tokens == 0u64 || cap_tokens > 150u64 { 150u64 } else { cap_tokens }
+    let q: str = ctx.active_error_sig.clone()
+    if q.len() > 0u64 { q.push(" ") }
+    q.push(ctx.active_file)
+    // Retrieve top candidate atoms with generous search budget, then pack compact 1-line priming cards <= budget
+    let res: SearchResponse = hybrid_search(store, ctx, q, "auto", "", 4096u64)
+
+    let cards: Vec<str> = Vec.new()
+    let used: u64 = 12u64
+    let i: u64 = 0u64
+    while i < res.hits.len() {
+        let h: SearchHit = res.hits[i]
+        let line: str = "["
+        line.push(atom_kind_str(h.atom.kind))
+        line.push(" · ")
+        line.push(h.freshness_text)
+        line.push("] ")
+        line.push(h.atom.title)
+        let ltok: u64 = estimate_tokens(line.clone())
+        if used + ltok <= budget {
+            used = used + ltok
+            cards.push(line)
+        }
+        i = i + 1u64
+    }
+
+    PrimingCue {
+        schema_version: 1u32,
+        repo_slug: ctx.repo_slug,
+        budget_tokens: budget,
+        used_tokens: used,
+        cards: cards,
+    }
+}

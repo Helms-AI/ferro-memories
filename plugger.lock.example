@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "targets": {
+    "macos-arm64": {
+      "sources": [
+        "<FERRO_UI_ROOT>/src/ui/version.ferro",
+        "<FERRO_UI_ROOT>/src/ui/i18n.ferro",
+        "<FERRO_UI_ROOT>/src/ui/base.ferro",
+        "<FERRO_UI_ROOT>/src/ui/icons.ferro",
+        "<FERRO_UI_ROOT>/src/ui/theme.ferro",
+        "<FERRO_UI_ROOT>/src/ui/themes.ferro",
+        "<FERRO_UI_ROOT>/src/ui/nodes.ferro",
+        "<FERRO_UI_ROOT>/src/ui/audit.ferro",
+        "<FERRO_UI_ROOT>/src/ui/extensions.ferro",
+        "<FERRO_UI_ROOT>/src/ui/mvu.ferro",
+        "<FERRO_UI_ROOT>/src/ui/renderers.ferro",
+        "<FERRO_UI_ROOT>/src/ui/genui.ferro",
+        "<FERRO_UI_ROOT>/src/ui/sys_controls.ferro",
+        "<FERRO_UI_ROOT>/src/ui/sys_routing.ferro",
+        "<FERRO_UI_ROOT>/src/ui/layout_tokens.ferro",
+        "<FERRO_UI_ROOT>/src/ui/bridge_contract.ferro",
+        "src/core/version.ferro",
+        "src/core/model.ferro",
+        "src/core/security.ferro",
+        "src/core/router.ferro",
+        "src/core/consolidation.ferro",
+        "src/core/retrieval.ferro",
+        "src/core/synapse.ferro"
+      ],
+      "link_flags": []
+    },
+    "linux-aarch64": {
+      "sources": [
+        "<FERRO_UI_ROOT>/src/ui/version.ferro",
+        "<FERRO_UI_ROOT>/src/ui/i18n.ferro",
+        "<FERRO_UI_ROOT>/src/ui/base.ferro",
+        "<FERRO_UI_ROOT>/src/ui/icons.ferro",
+        "<FERRO_UI_ROOT>/src/ui/theme.ferro",
+        "<FERRO_UI_ROOT>/src/ui/themes.ferro",
+        "<FERRO_UI_ROOT>/src/ui/nodes.ferro",
+        "<FERRO_UI_ROOT>/src/ui/audit.ferro",
+        "<FERRO_UI_ROOT>/src/ui/extensions.ferro",
+        "<FERRO_UI_ROOT>/src/ui/mvu.ferro",
+        "<FERRO_UI_ROOT>/src/ui/renderers.ferro",
+        "<FERRO_UI_ROOT>/src/ui/genui.ferro",
+        "<FERRO_UI_ROOT>/src/ui/sys_controls.ferro",
+        "<FERRO_UI_ROOT>/src/ui/sys_routing.ferro",
+        "<FERRO_UI_ROOT>/src/ui/layout_tokens.ferro",
+        "<FERRO_UI_ROOT>/src/ui/bridge_contract.ferro",
+        "src/core/version.ferro",
+        "src/core/model.ferro",
+        "src/core/security.ferro",
+        "src/core/router.ferro",
+        "src/core/consolidation.ferro",
+        "src/core/retrieval.ferro",
+        "src/core/synapse.ferro"
+      ],
+      "link_flags": []
+    },
+    "windows-x86_64": {
+      "sources": [
+        "<FERRO_UI_ROOT>/src/ui/version.ferro",
+        "<FERRO_UI_ROOT>/src/ui/i18n.ferro",
+        "<FERRO_UI_ROOT>/src/ui/base.ferro",
+        "<FERRO_UI_ROOT>/src/ui/icons.ferro",
+        "<FERRO_UI_ROOT>/src/ui/theme.ferro",
+        "<FERRO_UI_ROOT>/src/ui/themes.ferro",
+        "<FERRO_UI_ROOT>/src/ui/nodes.ferro",
+        "<FERRO_UI_ROOT>/src/ui/audit.ferro",
+        "<FERRO_UI_ROOT>/src/ui/extensions.ferro",
+        "<FERRO_UI_ROOT>/src/ui/mvu.ferro",
+        "<FERRO_UI_ROOT>/src/ui/renderers.ferro",
+        "<FERRO_UI_ROOT>/src/ui/genui.ferro",
+        "<FERRO_UI_ROOT>/src/ui/sys_controls.ferro",
+        "<FERRO_UI_ROOT>/src/ui/sys_routing.ferro",
+        "<FERRO_UI_ROOT>/src/ui/layout_tokens.ferro",
+        "<FERRO_UI_ROOT>/src/ui/bridge_contract.ferro",
+        "src/core/version.ferro",
+        "src/core/model.ferro",
+        "src/core/security.ferro",
+        "src/core/router.ferro",
+        "src/core/consolidation.ferro",
+        "src/core/retrieval.ferro",
+        "src/core/synapse.ferro"
+      ],
+      "link_flags": []
+    }
+  }
+}

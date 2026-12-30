@@ -1,0 +1,1249 @@
+import Foundation
+import NaturalLanguage
+import os
+
+// MARK: - Hybrid Code-Aware BM25F + Dense + 1-Hop Graph RRF Retriever & SQLite WAL BrainStore
+
+public struct BrainStatusSnapshot: Codable, Sendable, Equatable {
+    public let schemaVersion: Int
+    public let contractId: String
+    public let version: String
+    public let atomsCount: Int
+    public let episodesCount: Int
+    public let redactionsApplied: Int
+    public let deadLettersCount: Int
+    public let airlockPendingCount: Int
+    public let freshCount: Int
+    public let agedCount: Int
+    public let driftedCount: Int
+    public let orphanedCount: Int
+    public let activeLens: String
+    public let activeEmbedder: String
+
+    enum CodingKeys: String, CodingKey {
+        case version
+        case schemaVersion = "schema_version"
+        case contractId = "contract_id"
+        case atomsCount = "atoms_count"
+        case episodesCount = "episodes_count"
+        case redactionsApplied = "redactions_applied"
+        case deadLettersCount = "dead_letters_count"
+        case airlockPendingCount = "airlock_pending_count"
+        case freshCount = "fresh_count"
+        case agedCount = "aged_count"
+        case driftedCount = "drifted_count"
+        case orphanedCount = "orphaned_count"
+        case activeLens = "active_lens"
+        case activeEmbedder = "active_embedder"
+    }
+}
+
+public enum CodeTokenizer {
+    public static func tokenize(_ text: String) -> [String] {
+        var tokens: [String] = []
+        let rawWords = text.split { $0.isWhitespace }
+        for rawSub in rawWords {
+            let raw = String(rawSub)
+            let low = raw.lowercased()
+            if low.count >= 2 { tokens.append(low) }
+
+            var cur = ""
+            let chars = Array(raw)
+            for (idx, ch) in chars.enumerated() {
+                if !ch.isLetter && !ch.isNumber {
+                    if cur.count >= 2 && cur != low { tokens.append(cur) }
+                    cur = ""
+                } else {
+                    if idx > 0 && ch.isUppercase && chars[idx - 1].isLowercase {
+                        if cur.count >= 2 { tokens.append(cur) }
+                        cur = ""
+                    }
+                    cur.append(ch.lowercased())
+                }
+            }
+            if cur.count >= 2 && cur != low { tokens.append(cur) }
+        }
+        return tokens
+    }
+
+    public static func expandAlias(_ token: String) -> String? {
+        switch token {
+        case "stop", "prevent": return "prevents"
+        case "leaving", "upload", "exfiltrate": return "egress"
+        case "host", "device", "workstation": return "machine"
+        case "logs", "sessions": return "transcripts"
+        case "private", "confidential": return "privacy"
+        case "repair", "resolve": return "fix"
+        default: return nil
+        }
+    }
+
+    /// Dual 64-bit (128-bit) char 3-gram binary vector signature for fast zero-download dense similarity.
+    public static func ngramSignature(_ text: String, maxChars: Int = 96) -> (UInt64, UInt64) {
+        let bytes = Array(text.lowercased().utf8.prefix(maxChars))
+        guard bytes.count >= 3 else { return (0, 0) }
+        var m1: UInt64 = 0
+        var m2: UInt64 = 0
+        for i in 0..<(bytes.count - 2) {
+            let a = UInt64(bytes[i])
+            let b = UInt64(bytes[i + 1])
+            let c = UInt64(bytes[i + 2])
+            let h1 = (a &* 31 ^ b &* 131 ^ c &* 257) & 63
+            let h2 = (a &* 59 ^ b &* 193 ^ c &* 311) & 63
+            m1 |= (1 << h1)
+            m2 |= (1 << h2)
+        }
+        return (m1, m2)
+    }
+
+    public static func jaccard128(_ a: (UInt64, UInt64), _ b: (UInt64, UInt64)) -> Double {
+        let inter = (a.0 & b.0).nonzeroBitCount + (a.1 & b.1).nonzeroBitCount
+        let uni = (a.0 | b.0).nonzeroBitCount + (a.1 | b.1).nonzeroBitCount
+        guard uni > 0 else { return 0.0 }
+        return Double(inter) / Double(uni)
+    }
+}
+
+public final class BrainStore: @unchecked Sendable {
+    private struct AtomIndexEntry: Sendable {
+        let titleTerms: Set<String>
+        let summaryTerms: Set<String>
+        let errTerms: Set<String>
+        let pathTerms: Set<String>
+        let ngramSig: (UInt64, UInt64)
+
+        init(atom: MemoryAtom) {
+            self.titleTerms = Set(CodeTokenizer.tokenize(atom.title))
+            self.summaryTerms = Set(CodeTokenizer.tokenize(atom.summary))
+            self.errTerms = Set(CodeTokenizer.tokenize(atom.errorSig))
+            self.pathTerms = Set(CodeTokenizer.tokenize(atom.citedPaths.joined(separator: " ")))
+            let tSig = CodeTokenizer.ngramSignature(atom.title, maxChars: 96)
+            let sSig = CodeTokenizer.ngramSignature(atom.summary, maxChars: 96)
+            self.ngramSig = (tSig.0 | sSig.0, tSig.1 | sSig.1)
+        }
+    }
+
+    private struct LegacyState: Codable {
+        var atoms: [MemoryAtom]
+        var episodes: [EpisodicTurn]
+        var deadLetters: [DeadLetterEntry]
+        var airlock: [SynapseEnvelope]
+        var redactionsApplied: Int
+        var jsonlCursors: [String: UInt64]
+        var router: MemoryRouter
+        var activeLens: ContextLens
+        var activeEmbedderId: String
+    }
+
+    private struct RuntimeCache {
+        var atoms: [MemoryAtom]
+        var atomPos: [String: Int]
+        var index: [String: AtomIndexEntry]
+        var deadLetters: [DeadLetterEntry]
+        var airlock: [SynapseEnvelope]
+        var episodesCount: Int
+        var redactionsApplied: Int
+        var router: MemoryRouter
+        var activeLens: ContextLens
+        var activeEmbedderId: String
+        var lastDataVersion: Int
+    }
+
+    private let lock: OSAllocatedUnfairLock<RuntimeCache>
+    private let sqlite: SQLiteBrainStore
+    private let persistenceURL: URL?
+
+    public var databaseURL: URL? { sqlite.databaseURL }
+
+    public init(persistenceURL: URL? = nil, seedDemoData: Bool = false) {
+        let resolvedDBURL = persistenceURL.map { Self.resolveDatabaseURL(from: $0) }
+        self.persistenceURL = resolvedDBURL
+
+        var openedDB: SQLiteBrainStore?
+        var lastOpenError: Error?
+        for attempt in 0..<6 {
+            do {
+                openedDB = try SQLiteBrainStore(databaseURL: resolvedDBURL)
+                break
+            } catch {
+                lastOpenError = error
+                usleep(UInt32(15_000 * (attempt + 1)))
+            }
+        }
+        let db: SQLiteBrainStore
+        if let openedDB {
+            db = openedDB
+        } else {
+            _ = lastOpenError
+            db = try! SQLiteBrainStore(databaseURL: nil, postsNotifications: false)
+        }
+        self.sqlite = db
+
+        let isFresh = db.listAtoms().isEmpty
+            && db.getMeta(key: "initialized") == nil
+
+        // One-time lossless migration if a legacy .json persistence file was passed and .db is fresh
+        if isFresh,
+           let origURL = persistenceURL,
+           origURL.pathExtension.lowercased() == "json",
+           let legacyData = try? Data(contentsOf: origURL),
+           let legacy = try? JSONDecoder().decode(LegacyState.self, from: legacyData) {
+            try? db.upsertAtoms(legacy.atoms, notify: false)
+            try? db.appendEpisodes(legacy.episodes, notify: false)
+            for dl in legacy.deadLetters { try? db.appendDeadLetter(dl, notify: false) }
+            for env in legacy.airlock { try? db.upsertAirlock(env, notify: false) }
+            for (p, off) in legacy.jsonlCursors {
+                try? db.setCursor(path: p, offset: off, harnessId: "legacy", repoSlug: "", notify: false)
+            }
+            try? db.saveRouteRules(legacy.router.userRules, notify: false)
+            for pol in legacy.router.repoPolicies { try? db.upsertRepoPolicy(pol, notify: false) }
+            try? db.setMeta(key: "redactions_applied", value: String(legacy.redactionsApplied), notify: false)
+            try? db.setMeta(key: "active_lens", value: legacy.activeLens.rawValue, notify: false)
+            try? db.setMeta(key: "active_embedder_id", value: legacy.activeEmbedderId, notify: false)
+            try? db.setMeta(key: "initialized", value: "1", notify: false)
+        } else if isFresh {
+            if seedDemoData {
+                let seededAtoms = Self.demoAtoms()
+                let seededAirlock = Self.demoAirlock(from: seededAtoms)
+                try? db.upsertAtoms(seededAtoms, notify: false)
+                for env in seededAirlock { try? db.upsertAirlock(env, notify: false) }
+                try? db.setMeta(key: "redactions_applied", value: "3", notify: false)
+            } else {
+                try? db.setMeta(key: "redactions_applied", value: "0", notify: false)
+            }
+            try? db.saveRouteRules(MemoryRouter.default.userRules, notify: false)
+            for pol in MemoryRouter.default.repoPolicies {
+                try? db.upsertRepoPolicy(pol, notify: false)
+            }
+            try? db.setMeta(key: "active_lens", value: ContextLens.auto.rawValue, notify: false)
+            try? db.setMeta(key: "active_embedder_id", value: SmartAutoDetect.recommendedEmbedderId(), notify: false)
+            try? db.setMeta(key: "initialized", value: "1", notify: false)
+        }
+
+        let initialCache = Self.buildCache(from: db)
+        self.lock = OSAllocatedUnfairLock(initialState: initialCache)
+    }
+
+    public static func defaultPersistenceURL() -> URL {
+        SQLiteBrainStore.defaultDatabaseURL()
+    }
+
+    private static func resolveDatabaseURL(from url: URL) -> URL {
+        if url.pathExtension.lowercased() == "json" {
+            return url.deletingPathExtension().appendingPathExtension("db")
+        }
+        return url
+    }
+
+    private static func buildCache(from db: SQLiteBrainStore) -> RuntimeCache {
+        let atoms = db.listAtoms()
+        var pos: [String: Int] = [:]
+        var idx: [String: AtomIndexEntry] = [:]
+        pos.reserveCapacity(atoms.count)
+        idx.reserveCapacity(atoms.count)
+        for (i, a) in atoms.enumerated() {
+            pos[a.id] = i
+            idx[a.id] = AtomIndexEntry(atom: a)
+        }
+        let storedRules = db.loadRouteRules()
+        let storedPolicies = db.loadRepoPolicies()
+        let router = MemoryRouter(
+            repoPolicies: storedPolicies.isEmpty ? MemoryRouter.default.repoPolicies : storedPolicies,
+            userRules: storedRules.isEmpty ? MemoryRouter.default.userRules : storedRules
+        )
+        let redCount = Int(db.getMeta(key: "redactions_applied") ?? "") ?? 0
+        let lensRaw = db.getMeta(key: "active_lens") ?? ContextLens.auto.rawValue
+        let lens = ContextLens(rawValue: lensRaw) ?? .auto
+        let embedder = db.getMeta(key: "active_embedder_id") ?? SmartAutoDetect.recommendedEmbedderId()
+
+        return RuntimeCache(
+            atoms: atoms,
+            atomPos: pos,
+            index: idx,
+            deadLetters: db.listDeadLetters(),
+            airlock: db.listAirlock(),
+            episodesCount: db.episodesCount(),
+            redactionsApplied: redCount,
+            router: router,
+            activeLens: lens,
+            activeEmbedderId: embedder,
+            lastDataVersion: db.dataVersion()
+        )
+    }
+
+    /// Reloads the in-memory index and cached state from SQLite WAL (safe for cross-process sync).
+    public func reloadFromStore() {
+        let fresh = Self.buildCache(from: sqlite)
+        lock.withLock { $0 = fresh }
+    }
+
+    /// Registers a Darwin notification observer that reloads from SQLite WAL ONLY when
+    /// an external connection modified the database (`PRAGMA data_version` changed).
+    public func observeDatabaseChanges(_ handler: @escaping @Sendable () -> Void) -> DarwinNotificationToken {
+        DarwinNotify.observe(FerroMemoriesConstants.dbChangedNotification) { [weak self] in
+            guard let self else { return }
+            let currentVer = self.sqlite.dataVersion()
+            let changed = self.lock.withLock { cache -> Bool in
+                if cache.lastDataVersion == currentVer { return false }
+                cache.lastDataVersion = currentVer
+                return true
+            }
+            guard changed else { return }
+            self.reloadFromStore()
+            handler()
+        }
+    }
+
+    // MARK: - Snapshots & Mutations
+
+    public var atoms: [MemoryAtom] { lock.withLock { $0.atoms } }
+    public var episodes: [EpisodicTurn] { sqlite.listEpisodes() }
+    public var deadLetters: [DeadLetterEntry] { lock.withLock { $0.deadLetters } }
+    public var airlockQueue: [SynapseEnvelope] { lock.withLock { $0.airlock } }
+    public var redactionsApplied: Int { lock.withLock { $0.redactionsApplied } }
+    public var router: MemoryRouter { lock.withLock { $0.router } }
+
+    public var activeLens: ContextLens {
+        get { lock.withLock { $0.activeLens } }
+        set {
+            lock.withLock { $0.activeLens = newValue }
+            try? sqlite.setMeta(key: "active_lens", value: newValue.rawValue, notify: true)
+        }
+    }
+
+    public var activeEmbedderId: String {
+        get { lock.withLock { $0.activeEmbedderId } }
+        set {
+            lock.withLock { $0.activeEmbedderId = newValue }
+            try? sqlite.setMeta(key: "active_embedder_id", value: newValue, notify: true)
+        }
+    }
+
+    public func statusSnapshot() -> BrainStatusSnapshot {
+        lock.withLock { cache in
+            var fresh = 0, aged = 0, drifted = 0, orphaned = 0
+            for a in cache.atoms {
+                switch a.freshness {
+                case .fresh: fresh += 1
+                case .aged: aged += 1
+                case .drifted: drifted += 1
+                case .orphaned: orphaned += 1
+                }
+            }
+            return BrainStatusSnapshot(
+                schemaVersion: 1,
+                contractId: FerroMemoriesConstants.contractId,
+                version: FerroMemoriesConstants.version,
+                atomsCount: cache.atoms.count,
+                episodesCount: cache.episodesCount,
+                redactionsApplied: cache.redactionsApplied,
+                deadLettersCount: cache.deadLetters.count,
+                airlockPendingCount: cache.airlock.filter { !$0.approved }.count,
+                freshCount: fresh,
+                agedCount: aged,
+                driftedCount: drifted,
+                orphanedCount: orphaned,
+                activeLens: cache.activeLens.rawValue,
+                activeEmbedder: cache.activeEmbedderId
+            )
+        }
+    }
+
+    @discardableResult
+    public func remember(_ rawAtom: MemoryAtom, repoRoot: URL? = nil, notify: Bool = true) throws -> MemoryAtom {
+        for p in rawAtom.citedPaths where MemoryRouter.isHardExcludedPath(p) {
+            let dlq = DeadLetterEntry(reason: "E_SECRET_PATH_EXCLUDED", atomId: rawAtom.id, detail: p)
+            try? sqlite.appendDeadLetter(dlq, notify: notify)
+            lock.withLock { $0.deadLetters.insert(dlq, at: 0) }
+            throw GuardedPipelineError.secretPathExcluded(p)
+        }
+
+        let rTitle = RedactorChain.shared.redact(rawAtom.title)
+        let rSummary = RedactorChain.shared.redact(rawAtom.summary)
+        let rBody = RedactorChain.shared.redact(rawAtom.body)
+        let rErr = RedactorChain.shared.redact(rawAtom.errorSig)
+        let totalRed = rTitle.redactionCount + rSummary.redactionCount + rBody.redactionCount + rErr.redactionCount
+
+        var clean = rawAtom
+        clean.title = rTitle.text
+        clean.summary = rSummary.text
+        clean.body = rBody.text
+        clean.errorSig = rErr.text
+        if clean.validAsOfCommit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let root = repoRoot {
+                clean.validAsOfCommit = GitFreshnessEngine.currentHeadCommit(repoRoot: root) ?? "HEAD"
+            } else {
+                clean.validAsOfCommit = GitFreshnessEngine.currentHeadCommitFast() ?? "HEAD"
+            }
+        }
+        clean.contentHash = MemoryAtom.computeHash(kind: clean.kind, title: clean.title, summary: clean.summary)
+
+        let finalClean = clean
+        let entry = AtomIndexEntry(atom: finalClean)
+        try sqlite.upsertAtom(finalClean, notify: notify)
+
+        let newRedactions = lock.withLock { cache -> Int in
+            cache.redactionsApplied += totalRed
+            if let idx = cache.atomPos[finalClean.id] {
+                cache.atoms[idx] = finalClean
+            } else {
+                cache.atomPos[finalClean.id] = cache.atoms.count
+                cache.atoms.append(finalClean)
+            }
+            cache.index[finalClean.id] = entry
+            return cache.redactionsApplied
+        }
+        if totalRed > 0 {
+            try? sqlite.setMeta(key: "redactions_applied", value: String(newRedactions), notify: false)
+        }
+        return finalClean
+    }
+
+    @discardableResult
+    public func updateAtom(_ rawAtom: MemoryAtom, repoRoot: URL? = nil) throws -> MemoryAtom {
+        try remember(rawAtom, repoRoot: repoRoot)
+    }
+
+    public func getAtom(id: String) -> MemoryAtom? {
+        let updated: MemoryAtom? = lock.withLock { cache in
+            guard let idx = cache.atomPos[id] else { return nil }
+            cache.atoms[idx].recallCount += 1
+            let w = cache.atoms[idx].synapticWeight
+            cache.atoms[idx].synapticWeight = min(1.0, w + 0.12 * (1.0 - w))
+            cache.atoms[idx].lastRecalledAt = Date()
+            return cache.atoms[idx]
+        }
+        if let updated {
+            try? sqlite.upsertAtom(updated, notify: false)
+        }
+        return updated
+    }
+
+    @discardableResult
+    public func pin(id: String, pinned: Bool) -> MemoryAtom? {
+        let updated: MemoryAtom? = lock.withLock { cache in
+            guard let idx = cache.atomPos[id] else { return nil }
+            cache.atoms[idx].pinned = pinned
+            return cache.atoms[idx]
+        }
+        if let updated {
+            try? sqlite.upsertAtom(updated, notify: true)
+        }
+        return updated
+    }
+
+    @discardableResult
+    public func forget(id: String) -> Bool {
+        let removed: Bool = lock.withLock { cache in
+            guard let idx = cache.atomPos.removeValue(forKey: id) else { return false }
+            cache.atoms.remove(at: idx)
+            cache.index.removeValue(forKey: id)
+            for i in idx..<cache.atoms.count {
+                cache.atomPos[cache.atoms[i].id] = i
+            }
+            return true
+        }
+        _ = try? sqlite.deleteAtom(id: id, notify: true)
+        return removed
+    }
+
+    @discardableResult
+    public func supersede(oldId: String, with newAtom: MemoryAtom) throws -> MemoryAtom {
+        let storedNew = try remember(newAtom)
+        let oldUpdated: MemoryAtom? = lock.withLock { cache in
+            guard let idx = cache.atomPos[oldId] else { return nil }
+            cache.atoms[idx].supersededBy = storedNew.id
+            cache.atoms[idx].freshness = .orphaned
+            return cache.atoms[idx]
+        }
+        if let oldUpdated {
+            try? sqlite.upsertAtom(oldUpdated, notify: true)
+            let edge = GraphEdge(fromId: storedNew.id, toId: oldId, relation: "supersedes", weight: 1.0)
+            try? sqlite.upsertGraphEdge(edge, notify: false)
+        }
+        return storedNew
+    }
+
+    public func evaluateGitFreshness(headCommit: String, modifiedPaths: Set<String>, deletedPaths: Set<String>) {
+        let changed: [MemoryAtom] = lock.withLock { cache in
+            var out: [MemoryAtom] = []
+            for idx in cache.atoms.indices {
+                if cache.atoms[idx].supersededBy != nil {
+                    if cache.atoms[idx].freshness != .orphaned {
+                        cache.atoms[idx].freshness = .orphaned
+                        out.append(cache.atoms[idx])
+                    }
+                    continue
+                }
+                guard cache.atoms[idx].validAsOfCommit != headCommit else { continue }
+                let cited = cache.atoms[idx].citedPaths
+                if cited.contains(where: { deletedPaths.contains($0) }) {
+                    cache.atoms[idx].freshness = .orphaned
+                    cache.atoms[idx].driftedFileCount = cited.filter { deletedPaths.contains($0) }.count
+                    out.append(cache.atoms[idx])
+                } else {
+                    let modCount = cited.filter { modifiedPaths.contains($0) }.count
+                    if modCount > 0 {
+                        cache.atoms[idx].freshness = .drifted
+                        cache.atoms[idx].driftedFileCount = modCount
+                        out.append(cache.atoms[idx])
+                    }
+                }
+            }
+            return out
+        }
+        try? sqlite.upsertAtoms(changed, notify: !changed.isEmpty)
+    }
+
+    public func applyAtomFreshness(
+        atomId: String,
+        headCommit: String,
+        modifiedPaths: Set<String>,
+        deletedPaths: Set<String>,
+        isCodeowned: Bool
+    ) {
+        let updated: MemoryAtom? = lock.withLock { cache in
+            guard let idx = cache.atomPos[atomId] else { return nil }
+            var atom = cache.atoms[idx]
+            var dirty = false
+
+            if isCodeowned && atom.trustTier == .singlePeer {
+                atom.trustTier = .codeowners
+                dirty = true
+            }
+
+            if atom.supersededBy != nil {
+                if atom.freshness != .orphaned {
+                    atom.freshness = .orphaned
+                    dirty = true
+                }
+            } else {
+                let cited = atom.citedPaths
+                let delCount = cited.filter { deletedPaths.contains($0) }.count
+                let modCount = cited.filter { modifiedPaths.contains($0) }.count
+                if delCount > 0 {
+                    if atom.freshness != .orphaned || atom.driftedFileCount != delCount {
+                        atom.freshness = .orphaned
+                        atom.driftedFileCount = delCount
+                        dirty = true
+                    }
+                } else if modCount > 0 {
+                    if atom.freshness != .drifted || atom.driftedFileCount != modCount {
+                        atom.freshness = .drifted
+                        atom.driftedFileCount = modCount
+                        dirty = true
+                    }
+                } else if atom.validAsOfCommit != headCommit && (atom.freshness == .drifted || atom.freshness == .orphaned) {
+                    atom.freshness = .fresh
+                    atom.driftedFileCount = 0
+                    dirty = true
+                }
+            }
+
+            if dirty {
+                cache.atoms[idx] = atom
+                return atom
+            }
+            return nil
+        }
+        if let updated {
+            try? sqlite.upsertAtom(updated, notify: true)
+        }
+    }
+
+    // MARK: - Graph Edges, Ingest Events, Peers, Vectors, Cursors & Metadata CRUD
+
+    public func upsertGraphEdge(_ edge: GraphEdge) throws {
+        try sqlite.upsertGraphEdge(edge, notify: true)
+    }
+
+    public func graphEdges(for nodeId: String) -> [GraphEdge] {
+        sqlite.listGraphEdges(for: nodeId)
+    }
+
+    public func allGraphEdges() -> [GraphEdge] {
+        sqlite.listGraphEdges(for: nil)
+    }
+
+    @discardableResult
+    public func deleteGraphEdge(id: String) throws -> Bool {
+        try sqlite.deleteGraphEdge(id: id, notify: true)
+    }
+
+    public func recordIngestEvent(_ event: IngestEvent) throws {
+        try sqlite.recordIngestEvent(event, notify: true)
+    }
+
+    public func ingestEvents(limit: Int = 200) -> [IngestEvent] {
+        sqlite.listIngestEvents(limit: limit)
+    }
+
+    public func upsertPeer(_ peer: StoredPeerRecord) throws {
+        try sqlite.upsertPeer(peer, notify: true)
+    }
+
+    public func peers() -> [StoredPeerRecord] {
+        sqlite.listPeers()
+    }
+
+    @discardableResult
+    public func removePeer(id: String) throws -> Bool {
+        try sqlite.deletePeer(id: id, notify: true)
+    }
+
+    public func upsertAtomVector(_ record: AtomVectorRecord) throws {
+        try sqlite.upsertVector(record, notify: false)
+    }
+
+    public func atomVector(atomId: String, embedderId: String) -> AtomVectorRecord? {
+        sqlite.getVector(atomId: atomId, embedderId: embedderId)
+    }
+
+    public func atomVectors(embedderId: String? = nil) -> [AtomVectorRecord] {
+        sqlite.listVectors(embedderId: embedderId)
+    }
+
+    public func deleteAtomVectors(atomId: String) throws {
+        try sqlite.deleteVectors(atomId: atomId)
+    }
+
+    public func getCursor(for path: String) -> UInt64 {
+        let canonical = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+        return sqlite.getCursor(path: canonical)
+    }
+
+    public func setCursor(_ offset: UInt64, for path: String, harnessId: String = "", repoSlug: String = "") throws {
+        let canonical = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+        try sqlite.setCursor(path: canonical, offset: offset, harnessId: harnessId, repoSlug: repoSlug, notify: false)
+    }
+
+    public func repoPolicies() -> [RepoPolicy] {
+        lock.withLock { $0.router.repoPolicies }
+    }
+
+    public func upsertRepoPolicy(_ policy: RepoPolicy) throws {
+        try sqlite.upsertRepoPolicy(policy, notify: true)
+        lock.withLock { cache in
+            cache.router.repoPolicies.removeAll { $0.repoMatch == policy.repoMatch }
+            cache.router.repoPolicies.insert(policy, at: 0)
+        }
+    }
+
+    public func kvValue(for key: String) -> String? {
+        sqlite.getMeta(key: key)
+    }
+
+    public func setKvValue(_ value: String, for key: String) throws {
+        try sqlite.setMeta(key: key, value: value, notify: false)
+    }
+
+    // MARK: - Trap 1: Deterministic Signal Extractor & Byte-Offset JSONL Ingestion
+
+    public func ingestSession(_ turns: [EpisodicTurn], headCommit: String = "", notify: Bool = true) -> SleepReport {
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        // Never spawn `git` subprocesses during session ingestion (prevents main/watcher stalls)
+        let resolvedHead = headCommit.isEmpty ? (GitFreshnessEngine.currentHeadCommitFast() ?? "HEAD") : headCommit
+        var seenRetries = Set<String>()
+        var stripped = 0
+        var folded = 0
+        var promoted = 0
+        var cleanEpisodes: [EpisodicTurn] = []
+        cleanEpisodes.reserveCapacity(turns.count)
+
+        for t in turns {
+            // Redact episodic raw outputs before persisting to SQLite so raw DB contains zero secrets.
+            let safeOutput = RedactorChain.shared.redact(t.rawOutput).text
+            let safeTitle = RedactorChain.shared.redact(t.title).text
+            let safeErr = RedactorChain.shared.redact(t.errorSig).text
+            cleanEpisodes.append(EpisodicTurn(
+                id: t.id,
+                harnessId: t.harnessId,
+                repoSlug: t.repoSlug,
+                title: safeTitle,
+                rawOutput: safeOutput,
+                verifiedFix: t.verifiedFix,
+                errorSig: safeErr,
+                citedPath: t.citedPath,
+                byteOffset: t.byteOffset,
+                timestamp: t.timestamp
+            ))
+
+            if !t.verifiedFix {
+                stripped += max(1, t.rawOutput.split(separator: "\n", omittingEmptySubsequences: false).count)
+                let sigKey = "\(t.repoSlug)|\(t.errorSig)|\(t.citedPath)"
+                if !seenRetries.insert(sigKey).inserted {
+                    folded += 1
+                }
+            } else {
+                let compactSummary = String(safeOutput.prefix(220))
+                let atom = MemoryAtom(
+                    id: "fix_\(t.id)",
+                    kind: .fixPlaybook,
+                    title: safeTitle,
+                    summary: compactSummary,
+                    body: safeOutput,
+                    vaultId: "helms-ai",
+                    ring: .ring2Team,
+                    harnessId: t.harnessId,
+                    repoSlug: t.repoSlug,
+                    validAsOfCommit: resolvedHead,
+                    citedPaths: t.citedPath.isEmpty ? [] : [t.citedPath],
+                    errorSig: safeErr,
+                    trustTier: .selfAuthored
+                )
+                if (try? remember(atom, notify: false)) != nil {
+                    promoted += 1
+                }
+            }
+        }
+
+        try? sqlite.appendEpisodes(cleanEpisodes, notify: false)
+        let addedCount = cleanEpisodes.count
+        lock.withLock { $0.episodesCount += addedCount }
+        if notify && (promoted > 0 || addedCount > 0) {
+            sqlite.postChangedNotification()
+        }
+
+        let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
+        return SleepReport(
+            episodesIngested: turns.count,
+            noiseLinesStripped: stripped,
+            duplicatesFolded: folded,
+            atomsPromoted: promoted,
+            atomsPruned: 0,
+            airlockStaged: 0,
+            durationMs: dtMs
+        )
+    }
+
+    /// Incremental bounded byte-offset JSONL ingestion (< 50 ms) for live harness transcript files.
+    public func syncJsonlFile(
+        at url: URL,
+        harnessId: String,
+        repoSlug: String,
+        maxBytes: Int = 512 * 1024,
+        notify: Bool = true
+    ) -> Int {
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        let canonicalURL = url.standardizedFileURL.resolvingSymlinksInPath()
+        guard let handle = try? FileHandle(forReadingFrom: canonicalURL) else { return 0 }
+        defer { try? handle.close() }
+        let key = canonicalURL.path
+        let cursor = sqlite.getCursor(path: key)
+        do {
+            let fileSize = (try? FileManager.default.attributesOfItem(atPath: key)[.size] as? UInt64) ?? 0
+            if fileSize > 0 && cursor >= fileSize { return 0 }
+            try handle.seek(toOffset: cursor)
+            let cap = max(4096, maxBytes)
+            guard let rawChunk = try handle.read(upToCount: cap), !rawChunk.isEmpty else { return 0 }
+
+            // Align chunk boundary to the last newline so we never split a JSONL record mid-line.
+            let isEOF = fileSize > 0 && (cursor + UInt64(rawChunk.count) >= fileSize)
+            let usableChunk: Data
+            if !isEOF, let lastNewlineIdx = rawChunk.lastIndex(of: 0x0A) {
+                usableChunk = rawChunk[rawChunk.startIndex...lastNewlineIdx]
+            } else if !isEOF && rawChunk.count >= cap {
+                // Single giant line exceeding maxBytes: advance past it without OOMing.
+                let nextOffset = cursor + UInt64(rawChunk.count)
+                try? sqlite.setCursor(path: key, offset: nextOffset, harnessId: harnessId, repoSlug: repoSlug, notify: false)
+                return 0
+            } else {
+                usableChunk = rawChunk
+            }
+
+            let text = String(decoding: usableChunk, as: UTF8.self)
+            guard !text.isEmpty else { return 0 }
+            let newOffset = cursor + UInt64(usableChunk.count)
+            let lines = text.split(separator: "\n").map(String.init)
+            let turns = HarnessWatcherService.extractTurns(
+                fromLines: lines,
+                harnessId: harnessId,
+                repoSlug: repoSlug,
+                startOffset: cursor
+            )
+            let report = ingestSession(turns, notify: false)
+            try? sqlite.setCursor(path: key, offset: newOffset, harnessId: harnessId, repoSlug: repoSlug, notify: false)
+            let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
+            try? sqlite.recordIngestEvent(IngestEvent(
+                harnessId: harnessId,
+                sourcePath: key,
+                repoSlug: repoSlug,
+                linesRead: lines.count,
+                bytesRead: usableChunk.count,
+                episodesCount: turns.count,
+                fixesPromoted: report.atomsPromoted,
+                noiseStripped: report.noiseLinesStripped,
+                duplicatesFolded: report.duplicatesFolded,
+                byteOffset: newOffset,
+                latencyMs: dtMs
+            ), notify: notify)
+            return lines.count
+        } catch {
+            return 0
+        }
+    }
+
+    /// REM Sleep Consolidation: dedupes, applies decay to unpinned/uncorroborated items, stages Ring 2 candidates into Airlock.
+    public func runRemSleep(elapsedDays: Int = 30) -> SleepReport {
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        let (duplicatesFolded, pruned, staged, removedIds, updatedAtoms, newEnvelopes): (Int, Int, Int, [String], [MemoryAtom], [SynapseEnvelope]) = lock.withLock { cache in
+            var dupCount = 0
+            var pruneCount = 0
+            var stageCount = 0
+            var seenHashes = Set<String>()
+            var kept: [MemoryAtom] = []
+            var removed: [String] = []
+            var stagedList: [SynapseEnvelope] = []
+            var newPos: [String: Int] = [:]
+
+            for var atom in cache.atoms {
+                if !seenHashes.insert(atom.contentHash).inserted {
+                    dupCount += 1
+                    removed.append(atom.id)
+                    cache.index.removeValue(forKey: atom.id)
+                    continue
+                }
+                if !atom.pinned && atom.corroborationCount < 2 {
+                    let steps = max(0, elapsedDays / 30)
+                    for _ in 0..<steps {
+                        atom.synapticWeight *= 0.75
+                    }
+                    if atom.synapticWeight < 0.15 && atom.freshness == .orphaned {
+                        pruneCount += 1
+                        removed.append(atom.id)
+                        cache.index.removeValue(forKey: atom.id)
+                        continue
+                    }
+                }
+                newPos[atom.id] = kept.count
+                kept.append(atom)
+                if atom.ring == .ring2Team && atom.freshness == .fresh && !cache.airlock.contains(where: { $0.atomHash == atom.contentHash }) {
+                    if let env = try? SynapseAirlock.prepareEnvelope(atom: atom, channel: atom.repoSlug) {
+                        cache.airlock.insert(env, at: 0)
+                        stagedList.append(env)
+                        stageCount += 1
+                    }
+                }
+            }
+            cache.atoms = kept
+            cache.atomPos = newPos
+            return (dupCount, pruneCount, stageCount, removed, kept, stagedList)
+        }
+
+        for id in removedIds { _ = try? sqlite.deleteAtom(id: id, notify: false) }
+        try? sqlite.upsertAtoms(updatedAtoms, notify: false)
+        for env in newEnvelopes { try? sqlite.upsertAirlock(env, notify: false) }
+        sqlite.postChangedNotification()
+
+        let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
+        return SleepReport(
+            episodesIngested: 0,
+            noiseLinesStripped: 0,
+            duplicatesFolded: duplicatesFolded,
+            atomsPromoted: 0,
+            atomsPruned: pruned,
+            airlockStaged: staged,
+            durationMs: dtMs
+        )
+    }
+
+    // MARK: - Trap 3 & 4: Hybrid Search + Bounded Whole-Card Packer + <= 150-Token Priming
+
+    public func search(
+        query: String,
+        context: WorkingContext = WorkingContext(),
+        lens: ContextLens? = nil,
+        activeVault: String = "helms-ai",
+        budgetTokens: Int = 600,
+        kindFilter: Set<AtomKind>? = nil
+    ) -> SearchResponse {
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        let effectiveLens = lens ?? activeLens
+        let qTokens = CodeTokenizer.tokenize(query)
+        let qAliases = qTokens.compactMap { CodeTokenizer.expandAlias($0) }
+        let qSig = CodeTokenizer.ngramSignature(query, maxChars: 128)
+        let lowActiveFile = context.activeFile.lowercased()
+        let lowActiveErr = context.activeErrorSig.lowercased()
+        let (snapshotAtoms, snapshotIndex) = lock.withLock { ($0.atoms, $0.index) }
+
+        var scored: [(MemoryAtom, ScoreBreakdown)] = []
+        scored.reserveCapacity(64)
+
+        for atom in snapshotAtoms {
+            if let kf = kindFilter, !kf.contains(atom.kind) { continue }
+            guard MemoryRouter.isAtomVisible(atom, lens: effectiveLens, activeVault: activeVault, activeRepo: context.repoSlug) else { continue }
+
+            let idxEntry = snapshotIndex[atom.id] ?? AtomIndexEntry(atom: atom)
+            let sb = scoreAtom(atom, entry: idxEntry, repoSlug: context.repoSlug, lowActiveFile: lowActiveFile, lowActiveErr: lowActiveErr, qTokens: qTokens, qAliases: qAliases, qSig: qSig)
+            let matches = qTokens.isEmpty ? (sb.graph >= 0.35) : (sb.bm25 > 0.0 || sb.vector >= 0.35)
+            if matches {
+                scored.append((atom, sb))
+            }
+        }
+
+        scored.sort { $0.1.rrfScore > $1.1.rrfScore }
+
+        var hits: [SearchHit] = []
+        var used = 0
+        for (atom, sb) in scored {
+            let tok = atom.compactCardTokens
+            if used + tok <= budgetTokens {
+                used += tok
+                hits.append(SearchHit(atom: atom, scores: sb, cardTokens: tok))
+            }
+        }
+
+        let omitted = max(0, scored.count - hits.count)
+        let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
+        return SearchResponse(
+            schemaVersion: 1,
+            contractId: FerroMemoriesConstants.contractId,
+            query: query,
+            lens: effectiveLens.rawValue,
+            budgetTokens: budgetTokens,
+            usedTokens: used,
+            truncatedCards: 0,
+            omittedCount: omitted,
+            latencyMs: dtMs,
+            hits: hits
+        )
+    }
+
+    /// Executes native SQLite FTS5 BM25F lookup directly against `atoms_fts`.
+    public func ftsSearch(query: String, limit: Int = 50) -> [(id: String, score: Double)] {
+        sqlite.ftsSearch(query: query, limit: limit)
+    }
+
+    public func buildPrimingCue(context: WorkingContext, budgetTokens: Int = 150) -> PrimingCue {
+        let cap = min(150, max(32, budgetTokens))
+        let q = [context.activeErrorSig, context.activeFile].filter { !$0.isEmpty }.joined(separator: " ")
+        let res = search(query: q, context: context, lens: .auto, budgetTokens: 4096)
+        var cards: [String] = []
+        var used = 12
+        for hit in res.hits {
+            let line = "[\(hit.atom.kind.rawValue) · \(hit.freshnessText)] \(hit.atom.title)"
+            let lineTok = max(1, (line.utf8.count + 3) / 4)
+            if used + lineTok <= cap {
+                used += lineTok
+                cards.append(line)
+            }
+        }
+        return PrimingCue(schemaVersion: 1, repoSlug: context.repoSlug, budgetTokens: cap, usedTokens: used, cards: cards)
+    }
+
+    private func scoreAtom(
+        _ atom: MemoryAtom,
+        entry: AtomIndexEntry,
+        repoSlug: String,
+        lowActiveFile: String,
+        lowActiveErr: String,
+        qTokens: [String],
+        qAliases: [String],
+        qSig: (UInt64, UInt64)
+    ) -> ScoreBreakdown {
+        var hits = 0.0
+        let maxHits = Double(max(1, qTokens.count * 6))
+
+        for tk in qTokens {
+            if entry.errTerms.contains(tk) { hits += 4.0 }
+            if entry.pathTerms.contains(tk) { hits += 3.0 }
+            if entry.titleTerms.contains(tk) { hits += 3.0 }
+            if entry.summaryTerms.contains(tk) { hits += 2.0 }
+        }
+        for alias in qAliases {
+            if entry.titleTerms.contains(alias) || entry.summaryTerms.contains(alias) { hits += 2.0 }
+        }
+        let bm25 = min(1.0, hits / maxHits)
+        let vector = CodeTokenizer.jaccard128(qSig, entry.ngramSig)
+
+        var graph = 0.0
+        if !repoSlug.isEmpty && atom.repoSlug == repoSlug { graph += 0.35 }
+        if !lowActiveFile.isEmpty && entry.pathTerms.contains(lowActiveFile) { graph += 0.35 }
+        if !lowActiveErr.isEmpty && entry.errTerms.contains(lowActiveErr) { graph += 0.25 }
+        if atom.kind == .fixPlaybook { graph += 0.12 }
+        graph = min(1.0, graph)
+
+        let fresh = atom.freshness.weight
+        let trust = atom.trustTier.weight
+        let rrf = (0.48 * bm25 + 0.22 * vector + 0.18 * graph + 0.12 * trust) * fresh
+        return ScoreBreakdown(bm25: bm25, vector: vector, graph: graph, freshness: fresh, trust: trust, rrfScore: rrf)
+    }
+
+    // MARK: - Synapse Airlock & Rulebook Graduation
+
+    @discardableResult
+    public func stageSynapseEnvelope(atomId: String, channel: String) throws -> SynapseEnvelope {
+        guard let atom = lock.withLock({ cache in cache.atomPos[atomId].map { cache.atoms[$0] } }) else {
+            throw GuardedPipelineError.ringViolation(atomId)
+        }
+        do {
+            let env = try SynapseAirlock.prepareEnvelope(atom: atom, channel: channel)
+            try sqlite.upsertAirlock(env, notify: true)
+            lock.withLock { $0.airlock.insert(env, at: 0) }
+            return env
+        } catch let err as GuardedPipelineError {
+            let dlq = DeadLetterEntry(reason: err.code, atomId: atom.id, detail: err.localizedDescription)
+            try? sqlite.appendDeadLetter(dlq, notify: true)
+            lock.withLock { $0.deadLetters.insert(dlq, at: 0) }
+            throw err
+        }
+    }
+
+    @discardableResult
+    public func approveAirlock(atomHash: String) -> Bool {
+        let ok: Bool = lock.withLock { cache in
+            guard let idx = cache.airlock.firstIndex(where: { $0.atomHash == atomHash }) else { return false }
+            cache.airlock[idx].approved = true
+            return true
+        }
+        if ok { _ = try? sqlite.setAirlockApproved(atomHash: atomHash, approved: true, notify: true) }
+        return ok
+    }
+
+    public func rejectAirlock(atomHash: String) {
+        lock.withLock { cache in
+            cache.airlock.removeAll { $0.atomHash == atomHash }
+        }
+        try? sqlite.deleteAirlock(atomHash: atomHash, notify: true)
+    }
+
+    public func graduateToRulebookMarkdown(atomId: String) -> String? {
+        guard let atom = lock.withLock({ cache in cache.atomPos[atomId].map { cache.atoms[$0] } }) else { return nil }
+        let pathSection: String
+        if let firstPath = atom.citedPaths.first, !firstPath.isEmpty {
+            pathSection = "mode: glob\npaths:\n  - \"\(firstPath)\""
+        } else {
+            pathSection = "mode: always"
+        }
+        return """
+        ---
+        description: "Graduated from FerroMemories \(atom.kind.rawValue) (\(atom.id)): \(atom.title)"
+        \(pathSection)
+        priority: 60
+        ---
+
+        # \(atom.title)
+
+        - \(atom.summary)
+        - **Source Atom:** `\(atom.id)` (`\(atom.contentHash)`, commit `\(atom.validAsOfCommit)`)
+        """
+    }
+
+    // MARK: - Route Rules CRUD & Reorder (Persisted in SQLite)
+
+    public func addRouteRule(_ rule: RouteRule) {
+        let rules = lock.withLock { cache -> [RouteRule] in
+            cache.router.addRule(rule, at: 0)
+            return cache.router.userRules
+        }
+        try? sqlite.saveRouteRules(rules, notify: true)
+    }
+
+    @discardableResult
+    public func updateRouteRule(_ rule: RouteRule) -> Bool {
+        let result: (Bool, [RouteRule]) = lock.withLock { cache in
+            let ok = cache.router.updateRule(rule)
+            return (ok, cache.router.userRules)
+        }
+        if result.0 { try? sqlite.saveRouteRules(result.1, notify: true) }
+        return result.0
+    }
+
+    @discardableResult
+    public func moveRouteRule(from sourceIndex: Int, to destinationIndex: Int) -> Bool {
+        let result: (Bool, [RouteRule]) = lock.withLock { cache in
+            let ok = cache.router.moveRule(from: sourceIndex, to: destinationIndex)
+            return (ok, cache.router.userRules)
+        }
+        if result.0 { try? sqlite.saveRouteRules(result.1, notify: true) }
+        return result.0
+    }
+
+    public func removeRouteRule(id: String) {
+        let rules = lock.withLock { cache -> [RouteRule] in
+            _ = cache.router.removeRule(id: id)
+            return cache.router.userRules
+        }
+        try? sqlite.saveRouteRules(rules, notify: true)
+    }
+
+    // MARK: - Optional Explicit Test Fixtures (Never Seeded by Default)
+
+    private static func demoAtoms() -> [MemoryAtom] {
+        [
+            MemoryAtom(
+                id: "atom_g004_sha256",
+                kind: .fixPlaybook,
+                title: "Recompute FIPS 180-4 SHA-256 digests in plugger.lock on provider edits",
+                summary: "Resolves G004 lockfile governance verification failure across macOS, Linux, and Windows targets without loosening link_flags allowlists.",
+                body: "Whenever files under providers/ or src/core/ change, recompute FIPS 180-4 SHA-256 digests in plugger.lock, verify zero shell metacharacters in link_flags, and run `ferro-architect governance --json` + `ferro-architect verify --json`.",
+                vaultId: "helms-ai",
+                ring: .ring2Team,
+                harnessId: "claude",
+                repoSlug: "helms-ai/ferro-memories",
+                validAsOfCommit: "8233b1b",
+                citedPaths: ["plugger.lock", "src/core/router.ferro"],
+                errorSig: "G004",
+                confidence: 0.98,
+                synapticWeight: 0.94,
+                recallCount: 19,
+                pinned: true,
+                corroborationCount: 3,
+                trustTier: .selfAuthored
+            ),
+            MemoryAtom(
+                id: "atom_ferro_pubfn",
+                kind: .gotcha,
+                title: "Export cross-namespace string constants as pub fn in Ferro v0.2.0",
+                summary: "Avoids self-host add %Buf 0, 0 codegen pitfall when sharing version or contract IDs across namespaces.",
+                body: "In self-hosted Ferro v0.2.0, always export cross-namespace string constants as `pub fn name() -> str { \"...\" }` rather than `pub const NAME: str`. Validated across ferro-ui, ferro-plugger, and ferro-memories.",
+                vaultId: "helms-ai",
+                ring: .ring2Team,
+                harnessId: "codex",
+                repoSlug: "helms-ai/ferro-memories",
+                validAsOfCommit: "8233b1b",
+                citedPaths: ["src/core/version.ferro"],
+                errorSig: "CODEGEN_BUF",
+                confidence: 0.96,
+                synapticWeight: 0.91,
+                recallCount: 14,
+                pinned: true,
+                corroborationCount: 3,
+                trustTier: .corroborated
+            ),
+            MemoryAtom(
+                id: "atom_synapse_novec",
+                kind: .architecture,
+                title: "Sync signed Merkle-DAG atoms across Synapse, never raw embedding vectors",
+                summary: "Prevents embedding-inversion leaks and allows each node to embed locally using Apple NaturalLanguage, CoreML, or Ollama.",
+                body: "All Ring 1–3 Synapse envelopes carry Ed25519-signed, BLAKE3 content-addressed redacted atoms (`vector_bytes_omitted: true`). Receiving peers decrypt and embed into their own local vector space; Ring 0 episodes trigger hard `E_RING_VIOLATION`.",
+                vaultId: "helms-ai",
+                ring: .ring2Team,
+                harnessId: "antigravity",
+                repoSlug: "helms-ai/ferro-memories",
+                validAsOfCommit: "8233b1b",
+                citedPaths: ["src/core/synapse.ferro"],
+                errorSig: "E_RING_VIOLATION",
+                confidence: 0.97,
+                synapticWeight: 0.89,
+                recallCount: 11,
+                pinned: true,
+                corroborationCount: 2,
+                trustTier: .codeowners
+            ),
+            MemoryAtom(
+                id: "atom_mcp_boundary",
+                kind: .decision,
+                title: "Keep MCP server strictly on stdio JSON-RPC 2.0 -> CLI dispatcher boundary",
+                summary: "Guarantees 1:1 GUI == CLI == MCP parity and enforces GuardedPipeline fail-closed rules in one process.",
+                body: "Every MCP tool in `McpServer.swift` maps 1:1 onto `CommandDispatcher`, sharing identical `--budget-tokens` whole-card packing, `RedactorChain`, and JSONL audit logging.",
+                vaultId: "helms-ai",
+                ring: .ring2Team,
+                harnessId: "antigravity",
+                repoSlug: "helms-ai/ferro-memories",
+                validAsOfCommit: "1855165",
+                citedPaths: ["hosts/macos-swiftui/Sources/FerroMemoriesCli/McpServer.swift"],
+                confidence: 0.95,
+                synapticWeight: 0.88,
+                recallCount: 9,
+                trustTier: .selfAuthored
+            ),
+            MemoryAtom(
+                id: "atom_termset_index",
+                kind: .fixPlaybook,
+                title: "Pre-tokenize code terms into O(1) Set index for < 10 ms Swift retrieval",
+                summary: "Replaces per-query ICU String.contains scans with precomputed camelCase/snake_case term sets and 128-bit char 3-gram bitmasks.",
+                body: "Dropped 1,000-atom Debug `-Onone` hybrid search from 20 ms to < 3 ms while maintaining exact token (`G004`) and conceptual paraphrase top-1 recall.",
+                vaultId: "helms-ai",
+                ring: .ring2Team,
+                harnessId: "claude",
+                repoSlug: "helms-ai/ferro-memories",
+                validAsOfCommit: "8543346",
+                citedPaths: ["hosts/macos-swiftui/Sources/FerroMemoriesKit/CognitiveEngine.swift"],
+                errorSig: "PERF_BUDGET",
+                confidence: 0.96,
+                synapticWeight: 0.86,
+                recallCount: 7,
+                corroborationCount: 2,
+                trustTier: .selfAuthored
+            ),
+            MemoryAtom(
+                id: "atom_pref_tokens",
+                kind: .preference,
+                title: "Cap priming hooks at <= 150 tokens and search cards at 600 whole tokens",
+                summary: "Never inject full transcripts into system prompts; use 2-step progressive disclosure (`search` -> `get`) to eliminate context-window tax.",
+                body: "Agents receive a compact 1-hop cue (`<= 150` tokens) on SessionStart and query whole compact cards (`--budget-tokens 600`, `truncated_cards == 0`) on demand.",
+                vaultId: "personal",
+                ring: .ring1Personal,
+                harnessId: "claude",
+                repoSlug: "helms-ai/ferro-memories",
+                validAsOfCommit: "1855165",
+                citedPaths: ["plugin/skills/ferro-memories/SKILL.md"],
+                confidence: 0.99,
+                synapticWeight: 0.92,
+                recallCount: 16,
+                pinned: true,
+                trustTier: .selfAuthored
+            ),
+            MemoryAtom(
+                id: "atom_legacy_v01",
+                kind: .architecture,
+                title: "Legacy vector blob replication replaced by signed Merkle-DAG",
+                summary: "Deprecated v0.1 approach; 2 cited files modified since commit 4a91c02 and superseded by atom_synapse_novec.",
+                body: "Historical design superseded after Trap 5 audit identified embedding-inversion risk and cross-model incompatibility when shipping raw float vectors.",
+                vaultId: "helms-ai",
+                ring: .ring2Team,
+                harnessId: "claude",
+                repoSlug: "helms-ai/ferro-memories",
+                validAsOfCommit: "4a91c02",
+                citedPaths: ["src/core/synapse.ferro"],
+                confidence: 0.61,
+                synapticWeight: 0.34,
+                recallCount: 3,
+                trustTier: .singlePeer,
+                supersededBy: "atom_synapse_novec",
+                freshness: .drifted,
+                driftedFileCount: 2
+            ),
+            MemoryAtom(
+                id: "atom_open_winui",
+                kind: .openThread,
+                title: "Run native WinUI 3 & Wayland integration tests on target OS runners",
+                summary: "Cross-compiled core objects and typed hosts are complete; schedule native Windows 11 and Linux Wayland runtime smoke tests.",
+                body: "Verify `dotnet build FerroMemories.csproj -c Release -r win-x64` on Windows 11 and `meson setup build` on Ubuntu Wayland with live `ferro-memories-core`.",
+                vaultId: "helms-ai",
+                ring: .ring2Team,
+                harnessId: "codex",
+                repoSlug: "helms-ai/ferro-memories",
+                validAsOfCommit: "0a48b1f",
+                citedPaths: ["hosts/windows-winui3/FerroMemories.csproj", "hosts/linux-gtk4-wayland/ferro_memories_gtk4.py"],
+                confidence: 0.89,
+                synapticWeight: 0.72,
+                recallCount: 2,
+                trustTier: .codeowners,
+                freshness: .aged
+            ),
+            MemoryAtom(
+                id: "atom_iso_canary",
+                kind: .decision,
+                title: "Client NDA billing architecture codename XENON_ISOLATED_9942",
+                summary: "Strictly isolated Ring-0 client workspace note; zero visibility in Auto, Personal, or All Work lenses.",
+                body: "Demonstrates Trap 5 cross-vault boundary isolation. Only visible when the Retrieval Context Lens is explicitly switched to Isolated Vault (`isolated-client`).",
+                vaultId: "isolated-client",
+                ring: .ring0Subconscious,
+                harnessId: "claude",
+                repoSlug: "client-acme/billing-core",
+                validAsOfCommit: "9f11a02",
+                citedPaths: ["clients/acme/billing.swift"],
+                confidence: 0.95,
+                synapticWeight: 0.84,
+                recallCount: 1,
+                trustTier: .selfAuthored
+            ),
+        ]
+    }
+
+    private static func demoAirlock(from atoms: [MemoryAtom]) -> [SynapseEnvelope] {
+        atoms.prefix(2).compactMap { try? SynapseAirlock.prepareEnvelope(atom: $0, channel: "helms-ai/ferro-memories") }
+    }
+}

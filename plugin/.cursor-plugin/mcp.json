@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "ferro-memories": {
+      "command": "./runtime/ferro-memories",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

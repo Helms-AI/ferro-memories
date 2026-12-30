@@ -1,0 +1,41 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "FerroMemories",
+    platforms: [
+        .macOS(.v14),
+    ],
+    products: [
+        .executable(name: "FerroMemories", targets: ["FerroMemories"]),
+        .executable(name: "ferro-memories", targets: ["FerroMemoriesCli"]),
+        .library(name: "FerroMemoriesKit", targets: ["FerroMemoriesKit"]),
+    ],
+    targets: [
+        .target(
+            name: "FerroMemoriesKit",
+            linkerSettings: [
+                .linkedLibrary("sqlite3"),
+            ]
+        ),
+        .executableTarget(
+            name: "FerroMemoriesCli",
+            dependencies: ["FerroMemoriesKit"]
+        ),
+        .executableTarget(
+            name: "FerroMemories",
+            dependencies: ["FerroMemoriesKit"],
+            resources: [
+                .process("Resources"),
+            ]
+        ),
+        .testTarget(
+            name: "FerroMemoriesKitTests",
+            dependencies: ["FerroMemoriesKit"]
+        ),
+        .testTarget(
+            name: "FerroMemoriesCliTests",
+            dependencies: ["FerroMemoriesCli", "FerroMemoriesKit"]
+        ),
+    ]
+)

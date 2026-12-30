@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 72" width="380" height="72" role="img" aria-label="FerroMemories wordmark (light)">
+  <!-- Forged-steel emblem tile -->
+  <rect x="6" y="6" width="60" height="60" rx="14" fill="#0f172a" stroke="#3e4860" stroke-width="1.5"/>
+  <!-- Subtle concentric trust ring etch -->
+  <circle cx="36" cy="36" r="22" fill="none" stroke="#1e293b" stroke-width="1"/>
+  <!-- Geometric beveled F -->
+  <path d="M24 51V21h23l-2.8 5.4H30.5v6.8h11.5l-2.4 5.2H30.5V51z" fill="#f8fafc"/>
+  <!-- Recessed crimson neural synapse filament & nodes -->
+  <path d="M27.2 46V23.7h14.5M27.2 35.8h10.2" fill="none" stroke="#dc2626" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="27.2" cy="46" r="2.3" fill="#dc2626"/>
+  <circle cx="27.2" cy="23.7" r="2.3" fill="#dc2626"/>
+  <circle cx="42.2" cy="23.7" r="2.5" fill="#dc2626"/>
+  <circle cx="37.8" cy="35.8" r="2.3" fill="#dc2626"/>
+  <!-- Primary wordmark -->
+  <text x="82" y="39" fill="#0f172a" font-family="Syne, 'Helvetica Neue', Arial, sans-serif" font-size="27" font-weight="700" letter-spacing="-0.6">Ferro<tspan fill="#b91c1c">Memories</tspan></text>
+  <!-- Technical subtitle -->
+  <text x="83" y="56" fill="#64748b" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" letter-spacing="1.7">COGNITIVE MEMORY &amp; SYNAPSE</text>
+</svg>
