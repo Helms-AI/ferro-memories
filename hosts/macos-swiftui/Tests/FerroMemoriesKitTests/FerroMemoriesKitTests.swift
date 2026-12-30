@@ -225,6 +225,14 @@ final class FerroMemoriesKitTests: XCTestCase {
         XCTAssertEqual(embedders.count, 5)
         XCTAssertTrue(embedders.contains(where: { $0.id == "tier0-bm25-ngram" && $0.available }))
         XCTAssertTrue(embedders.contains(where: { $0.id == "tier1a-apple-nl" && $0.recommended }))
-        XCTAssertFalse(SmartAutoDetect.detectHarnesses().isEmpty)
+
+        let tmpHome = FileManager.default.temporaryDirectory.appendingPathComponent("fm-harness-detect-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpHome) }
+        try? FileManager.default.createDirectory(at: tmpHome.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        let detected = SmartAutoDetect.detectHarnesses(
+            homeDirectory: tmpHome,
+            registryPath: tmpHome.appendingPathComponent("missing-registry.json").path
+        )
+        XCTAssertTrue(detected.contains(where: { $0.id == "claude" && $0.detected }))
     }
 }
