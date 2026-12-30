@@ -156,10 +156,18 @@ if (cmd == "search" || cmd == "why" || cmd == "fix"), mappedFlags["query"] == ni
 if (cmd == "get" || cmd == "pin" || cmd == "forget" || cmd == "graduate"), mappedFlags["id"] == nil, let firstPos = parsed.positional.first {
     mappedFlags["id"] = firstPos
 }
-if cmd == "synapse", mappedFlags["action"] == nil, let firstPos = parsed.positional.first {
+if cmd == "synapse" || cmd == "tune" || cmd == "hygiene", mappedFlags["action"] == nil, let firstPos = parsed.positional.first {
     mappedFlags["action"] = firstPos
     if parsed.positional.count >= 2 && mappedFlags["id"] == nil {
         mappedFlags["id"] = parsed.positional[1]
+    }
+}
+if cmd == "feedback" {
+    if mappedFlags["id"] == nil, let firstPos = parsed.positional.first {
+        mappedFlags["id"] = firstPos
+    }
+    if mappedFlags["rating"] == nil, parsed.positional.count >= 2 {
+        mappedFlags["rating"] = parsed.positional[1]
     }
 }
 

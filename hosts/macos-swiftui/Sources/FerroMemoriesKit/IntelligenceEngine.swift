@@ -511,6 +511,18 @@ public struct HygieneAuditReport: Codable, Sendable, Equatable {
     }
 }
 
+public struct RankingExplanation: Codable, Sendable, Equatable {
+    public let query: String
+    public let queryIntent: String
+    public let atomId: String
+    public let policyRevision: Int
+    public let policyVersion: Int
+    public let weights: RrfWeightVector
+    public let scores: ScoreBreakdown
+    public let salience: Double
+    public let salienceTier: String
+}
+
 // MARK: - Query Intent Classifier
 
 public enum QueryIntentClassifier {
@@ -618,7 +630,12 @@ public enum MemoryAdmissionClassifier {
         let p = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !p.isEmpty else { return false }
         if p.hasPrefix("../") || p.contains("/../") || p == ".." { return false }
-        if p.contains("…") || p.contains("...") { return false }
+        if p.contains("…") || p.contains("...") || p.hasSuffix(".origin") { return false }
+        if p.hasPrefix("feat/") || p.hasPrefix("fix/") || p.hasPrefix("chore/") || p.hasPrefix("refactor/") || p.hasPrefix("release/") || p.hasPrefix("claude/") {
+            let ext = URL(fileURLWithPath: p).pathExtension.lowercased()
+            let knownCodeExts: Set<String> = ["swift", "ferro", "ts", "tsx", "js", "jsx", "py", "go", "rs", "md", "json", "toml", "yml", "yaml", "sql", "sh", "cs", "lock"]
+            if !knownCodeExts.contains(ext) { return false }
+        }
         if let rx = clippedCamelPathRegex {
             let range = NSRange(p.startIndex..<p.endIndex, in: p)
             if rx.firstMatch(in: p, options: [], range: range) != nil {

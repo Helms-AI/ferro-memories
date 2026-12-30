@@ -298,4 +298,76 @@ final class IntelligenceBenchmarkTests: XCTestCase {
         XCTAssertTrue(kinds.contains(.fixPlaybook), "Expected FixPlaybook atom, got \(kinds)")
         XCTAssertFalse(store.atoms.contains(where: { $0.title.contains("Showing lines") }))
     }
+
+    func testDenseVectorCosineAndAdaptiveMultiHopGraphActivationInSearch() throws {
+        let dir = try makeTempDir("fm_vec_graph")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrainStore(persistenceURL: dir.appendingPathComponent("brain.db"), seedDemoData: false)
+
+        let aAligned = try store.remember(MemoryAtom(
+            id: "vec_aligned",
+            kind: .architecture,
+            title: "Alpha component overview",
+            summary: "Generic neutral description for semantic vector test.",
+            repoSlug: "helms-ai/ferro-memories"
+        ))
+        let aOrth = try store.remember(MemoryAtom(
+            id: "vec_orth",
+            kind: .architecture,
+            title: "Beta component overview",
+            summary: "Generic neutral description for semantic vector test.",
+            repoSlug: "helms-ai/ferro-memories"
+        ))
+        let aHop1 = try store.remember(MemoryAtom(
+            id: "g_hop1",
+            kind: .gotcha,
+            title: "Intermediate lockfile verification step",
+            summary: "Bridge atom linked from primary anchor.",
+            repoSlug: "helms-ai/ferro-memories"
+        ))
+        let aHop2 = try store.remember(MemoryAtom(
+            id: "g_hop2",
+            kind: .decision,
+            title: "Upstream contract pinning policy",
+            summary: "Two-hop linked atom discovered via spreading activation.",
+            repoSlug: "helms-ai/ferro-memories"
+        ))
+        let aErr = try store.remember(MemoryAtom(
+            id: "g_err",
+            kind: .fixPlaybook,
+            title: "Fix G004 digest mismatch in plugger.lock",
+            summary: "Recompute FIPS 180-4 SHA-256 digests in plugger.lock.",
+            repoSlug: "helms-ai/ferro-memories",
+            citedPaths: ["plugger.lock"],
+            errorSig: "G004"
+        ))
+
+        try store.storeAtomVector(atomId: aAligned.id, vector: [1.0, 0.0, 0.0, 0.0])
+        try store.storeAtomVector(atomId: aOrth.id, vector: [0.0, 1.0, 0.0, 0.0])
+
+        let vecRes = store.search(query: "component", budgetTokens: 600, queryVector: [0.99, 0.05, 0.0, 0.0])
+        XCTAssertEqual(vecRes.hits.first?.id, aAligned.id, "Dense vector cosine should rank vec_aligned above vec_orth")
+
+        // Graph spreading activation: 1-hop vs 2-hop
+        try store.upsertGraphEdge(GraphEdge(fromId: aErr.id, toId: aHop1.id, relation: "links", weight: 0.95))
+        try store.upsertGraphEdge(GraphEdge(fromId: aHop1.id, toId: aHop2.id, relation: "links", weight: 0.95))
+
+        var p1 = EngineTuningPolicy.baseline
+        p1.spreadingActivationMaxHops = 1
+        store.setTuningPolicy(p1)
+        let r1 = store.search(query: "G004", budgetTokens: 800)
+        XCTAssertTrue(r1.hits.contains(where: { $0.id == aHop1.id }), "1-hop must surface g_hop1")
+        XCTAssertFalse(r1.hits.contains(where: { $0.id == aHop2.id }), "1-hop should not boost 2-hop g_hop2")
+
+        var p2 = EngineTuningPolicy.baseline
+        p2.spreadingActivationMaxHops = 2
+        store.setTuningPolicy(p2)
+        let r2 = store.search(query: "G004", budgetTokens: 800)
+        XCTAssertTrue(r2.hits.contains(where: { $0.id == aHop2.id }), "2-hop must surface g_hop2")
+
+        let exp = try XCTUnwrap(store.explainRanking(query: "G004", atomId: aErr.id))
+        XCTAssertEqual(exp.queryIntent, QueryIntent.errorDebug.rawValue)
+        XCTAssertEqual(exp.atomId, aErr.id)
+        XCTAssertGreaterThan(exp.salience, 0.0)
+    }
 }

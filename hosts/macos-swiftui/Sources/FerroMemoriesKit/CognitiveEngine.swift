@@ -151,6 +151,8 @@ public final class BrainStore: @unchecked Sendable {
         var activeLens: ContextLens
         var activeEmbedderId: String
         var tuningPolicy: EngineTuningPolicy
+        var vectorsByAtomId: [String: (quantized: [Int8], scale: Float)]
+        var graphAdjacency: [String: [(targetId: String, weight: Double)]]
         var lastDataVersion: Int
     }
 
@@ -261,6 +263,16 @@ public final class BrainStore: @unchecked Sendable {
         let lens = ContextLens(rawValue: lensRaw) ?? .auto
         let embedder = db.getMeta(key: "active_embedder_id") ?? SmartAutoDetect.recommendedEmbedderId()
         let policy = db.activePolicyRevision()?.policy ?? .baseline
+        var vectors: [String: (quantized: [Int8], scale: Float)] = [:]
+        for rec in db.listVectors(embedderId: embedder) where !rec.blob.isEmpty {
+            let q = rec.blob.map { Int8(bitPattern: $0) }
+            vectors[rec.atomId] = (quantized: q, scale: Float(rec.scale))
+        }
+        var adj: [String: [(targetId: String, weight: Double)]] = [:]
+        for edge in db.listGraphEdges(for: nil) {
+            adj[edge.fromId, default: []].append((targetId: edge.toId, weight: max(0.05, min(1.0, edge.weight))))
+            adj[edge.toId, default: []].append((targetId: edge.fromId, weight: max(0.05, min(1.0, edge.weight * 0.85))))
+        }
 
         return RuntimeCache(
             atoms: atoms,
@@ -274,6 +286,8 @@ public final class BrainStore: @unchecked Sendable {
             activeLens: lens,
             activeEmbedderId: embedder,
             tuningPolicy: policy.clamped(),
+            vectorsByAtomId: vectors,
+            graphAdjacency: adj,
             lastDataVersion: db.dataVersion()
         )
     }
@@ -582,6 +596,32 @@ public final class BrainStore: @unchecked Sendable {
 
     public func upsertGraphEdge(_ edge: GraphEdge) throws {
         try sqlite.upsertGraphEdge(edge, notify: true)
+        let w = max(0.05, min(1.0, edge.weight))
+        lock.withLock { cache in
+            cache.graphAdjacency[edge.fromId, default: []].removeAll { $0.targetId == edge.toId }
+            cache.graphAdjacency[edge.fromId, default: []].append((targetId: edge.toId, weight: w))
+            cache.graphAdjacency[edge.toId, default: []].removeAll { $0.targetId == edge.fromId }
+            cache.graphAdjacency[edge.toId, default: []].append((targetId: edge.fromId, weight: w * 0.85))
+        }
+    }
+
+    public func storeAtomVector(atomId: String, embedderId: String? = nil, vector: [Float]) throws {
+        let targetEmbedder = embedderId ?? activeEmbedderId
+        let (q, scale) = SIMDVectorMath.quantizeInt8(vector)
+        let blob = Data(q.map { UInt8(bitPattern: $0) })
+        try sqlite.upsertVector(AtomVectorRecord(
+            atomId: atomId,
+            embedderId: targetEmbedder,
+            dims: vector.count,
+            quantization: "int8",
+            blob: blob,
+            scale: scale
+        ), notify: false)
+        lock.withLock { cache in
+            if targetEmbedder == cache.activeEmbedderId {
+                cache.vectorsByAtomId[atomId] = (quantized: q, scale: scale)
+            }
+        }
     }
 
     public func graphEdges(for nodeId: String) -> [GraphEdge] {
@@ -1030,7 +1070,8 @@ public final class BrainStore: @unchecked Sendable {
         lens: ContextLens? = nil,
         activeVault: String = "helms-ai",
         budgetTokens: Int = 600,
-        kindFilter: Set<AtomKind>? = nil
+        kindFilter: Set<AtomKind>? = nil,
+        queryVector: [Float]? = nil
     ) -> SearchResponse {
         let t0 = DispatchTime.now().uptimeNanoseconds
         let effectiveLens = lens ?? activeLens
@@ -1038,12 +1079,54 @@ public final class BrainStore: @unchecked Sendable {
         let qAliases = qTokens.compactMap { CodeTokenizer.expandAlias($0) }
         let qSig = CodeTokenizer.ngramSignature(query, maxChars: 128)
         let queryIntent = QueryIntentClassifier.classify(query)
+        let quantizedQuery = queryVector.map { SIMDVectorMath.quantizeInt8($0) }
         let lowActiveFile = context.activeFile.lowercased()
         let lowActiveErr = context.activeErrorSig.lowercased()
         let now = Date()
-        let (snapshotAtoms, snapshotIndex, policy) = lock.withLock { ($0.atoms, $0.index, $0.tuningPolicy) }
+        let (snapshotAtoms, snapshotIndex, policy, vectors, adjacency) = lock.withLock {
+            ($0.atoms, $0.index, $0.tuningPolicy, $0.vectorsByAtomId, $0.graphAdjacency)
+        }
         let weights = policy.weights(for: queryIntent)
         let fieldWeights = policy.bm25FieldWeights.clamped()
+
+        // Adaptive 1-hop / 2-hop spreading activation when graph edges exist
+        var graphBoost: [String: Double] = [:]
+        if !adjacency.isEmpty {
+            var frontier: [String] = []
+            for atom in snapshotAtoms {
+                let entry = snapshotIndex[atom.id] ?? AtomIndexEntry(atom: atom)
+                var seedMatch = false
+                if !lowActiveFile.isEmpty && entry.pathTerms.contains(lowActiveFile) { seedMatch = true }
+                if !lowActiveErr.isEmpty && entry.errTerms.contains(lowActiveErr) { seedMatch = true }
+                if !seedMatch && !qTokens.isEmpty {
+                    for tk in qTokens where entry.errTerms.contains(tk) || entry.titleTerms.contains(tk) {
+                        seedMatch = true
+                        break
+                    }
+                }
+                if seedMatch { frontier.append(atom.id) }
+            }
+            let maxHops = max(1, min(2, policy.spreadingActivationMaxHops))
+            var visited = Set(frontier)
+            for hop in 1...maxHops {
+                let hopFactor = hop == 1 ? 0.60 : 0.30
+                var nextFrontier: [String] = []
+                for srcId in frontier {
+                    guard let neighbors = adjacency[srcId] else { continue }
+                    for n in neighbors {
+                        let boost = min(1.0, n.weight * hopFactor)
+                        if boost > (graphBoost[n.targetId] ?? 0.0) {
+                            graphBoost[n.targetId] = boost
+                        }
+                        if visited.insert(n.targetId).inserted {
+                            nextFrontier.append(n.targetId)
+                        }
+                    }
+                }
+                frontier = nextFrontier
+                if frontier.isEmpty { break }
+            }
+        }
 
         var scored: [(MemoryAtom, AtomIndexEntry, ScoreBreakdown)] = []
         scored.reserveCapacity(64)
@@ -1062,11 +1145,14 @@ public final class BrainStore: @unchecked Sendable {
                 qTokens: qTokens,
                 qAliases: qAliases,
                 qSig: qSig,
+                quantizedQuery: quantizedQuery,
+                atomVector: vectors[atom.id],
+                spreadBoost: graphBoost[atom.id] ?? 0.0,
                 weights: weights,
                 fieldWeights: fieldWeights,
                 now: now
             )
-            let matches = qTokens.isEmpty ? (sb.graph >= 0.35) : (sb.bm25 > 0.0 || sb.vector >= 0.35)
+            let matches = qTokens.isEmpty ? (sb.graph >= 0.35) : (sb.bm25 > 0.0 || sb.vector >= 0.35 || (graphBoost[atom.id] ?? 0.0) >= 0.25)
             if matches {
                 scored.append((atom, idxEntry, sb))
             }
@@ -1150,6 +1236,29 @@ public final class BrainStore: @unchecked Sendable {
         return PrimingCue(schemaVersion: 1, repoSlug: context.repoSlug, budgetTokens: cap, usedTokens: used, cards: cards)
     }
 
+    public func explainRanking(query: String, atomId: String, context: WorkingContext = WorkingContext()) -> RankingExplanation? {
+        guard let atom = lock.withLock({ cache in cache.atomPos[atomId].map { cache.atoms[$0] } }) else {
+            return nil
+        }
+        let sr = search(query: query, context: context, lens: .allWork, budgetTokens: 16_000)
+        guard let hit = sr.hits.first(where: { $0.id == atomId }) else { return nil }
+        let intent = QueryIntentClassifier.classify(query)
+        let policy = activeTuningPolicy()
+        let rev = activePolicyRevision()?.revision ?? 0
+        let sal = salience(for: atom.id)
+        return RankingExplanation(
+            query: query,
+            queryIntent: intent.rawValue,
+            atomId: atom.id,
+            policyRevision: rev,
+            policyVersion: policy.version,
+            weights: policy.weights(for: intent),
+            scores: hit.scores,
+            salience: sal?.salience ?? atom.synapticWeight,
+            salienceTier: sal?.tier ?? "warm"
+        )
+    }
+
     private func scoreAtom(
         _ atom: MemoryAtom,
         entry: AtomIndexEntry,
@@ -1159,6 +1268,9 @@ public final class BrainStore: @unchecked Sendable {
         qTokens: [String],
         qAliases: [String],
         qSig: (UInt64, UInt64),
+        quantizedQuery: (quantized: [Int8], scale: Float)?,
+        atomVector: (quantized: [Int8], scale: Float)?,
+        spreadBoost: Double,
         weights: RrfWeightVector,
         fieldWeights: Bm25FieldWeights,
         now: Date
@@ -1177,9 +1289,16 @@ public final class BrainStore: @unchecked Sendable {
             if entry.titleTerms.contains(alias) || entry.summaryTerms.contains(alias) { hits += fieldWeights.summary }
         }
         let bm25 = min(1.0, hits / maxHits)
-        let vector = CodeTokenizer.jaccard128(qSig, entry.ngramSig)
+        let ngramScore = CodeTokenizer.jaccard128(qSig, entry.ngramSig)
+        let vector: Double
+        if let qv = quantizedQuery, let av = atomVector {
+            let denseCos = max(0.0, SIMDVectorMath.cosineSimilarityInt8(qv.quantized, scaleA: qv.scale, av.quantized, scaleB: av.scale))
+            vector = min(1.0, 0.65 * denseCos + 0.35 * ngramScore)
+        } else {
+            vector = ngramScore
+        }
 
-        var graph = 0.0
+        var graph = spreadBoost
         if !repoSlug.isEmpty && atom.repoSlug == repoSlug { graph += 0.35 }
         if !lowActiveFile.isEmpty && entry.pathTerms.contains(lowActiveFile) { graph += 0.35 }
         if !lowActiveErr.isEmpty && entry.errTerms.contains(lowActiveErr) { graph += 0.25 }

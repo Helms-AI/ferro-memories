@@ -89,3 +89,46 @@ Snapshot of `~/.ferro-memories/brain.db` **before** running Iteration 1 hygiene/
 ### Next Bottleneck (Iteration 3)
 1. **Desktop UI (`FerroCoreBridge.swift` + `ScreensCognitive.swift`):** Capture UI `usage_signals` (selection, copy, open-file, search refinements), add Anti-AI-Slop **Helpful / Noise** feedback buttons on Overview/Search inspectors, and add a compact **Adaptive Engine & Quarantine Hygiene** card in **Activity & Sleep** (active policy revision, Freeze/Auto-Tune toggle, Run Self-Tune, 1-click Rollback, WAL Maintenance, and Quarantine review: Restore / Prune).
 2. **Build, Notarize, Reinstall, Relaunch & Live Verification:** Rebuild (`sh scripts/bundle-macos.sh`), notarize (`sh scripts/package-dmg.sh --skip-bundle --require-notary`), atomically reinstall `/Users/ryan/.local/bin/ferro-memories`, replace `/Applications/FerroMemories.app`, restart LaunchAgent, run live `tune maintenance` + `hygiene audit`/`quarantine` on `~/.ferro-memories/brain.db` (reducing WAL bloat and quarantining the pre-existing noise artifacts reversibly!), and verify visually via `ferro-desktop` screenshots.
+
+---
+
+## Iteration 3 — Dense-Vector & Multi-Hop Graph Retrieval, Desktop UI Controls, Live Hygiene & CLI Subcommand Fix
+
+**Commit:** pending (`develop`)  
+**Date:** 2026-12-30
+
+### What Shipped
+- **Live Dense-Vector Cosine + Adaptive 1-Hop/2-Hop Spreading Activation** (`CognitiveEngine.swift`, `IntelligenceEngine.swift`):
+  - Preloaded int8 `atom_vectors` + bidirectional `graph_edges` adjacency into `BrainStore` cache.
+  - Added `storeAtomVector(atomId:embedderId:vector:)`, `search(..., queryVector:)`, `RankingExplanation`, and `explainRanking(query:atomId:context:)`.
+  - Enabled adaptive `1-hop` / `2-hop` spreading activation governed by `policy.spreadingActivationMaxHops`.
+- **Desktop UI Telemetry & Anti-AI-Slop Controls** (`FerroCoreBridge.swift`, `ScreensCognitive.swift`):
+  - Captured Ring-0 `UsageSignalRecord(surface: "ui", ...)` across search, copy, open-file, pin, edit, forget, and explicit feedback.
+  - Added `Salience %` readout + `Helpful` / `Noise` buttons on Overview's Selected Atom Detail card.
+  - Added `Intent` + `Policy Rev #N` caption on Search Debugger.
+  - Added **Self-Adapting Policy Engine** and **Memory Hygiene & Quarantine** cards on Activity & Sleep.
+- **Live Testing Fixes Caught & Resolved Immediately:**
+  - Added positional subcommand mapping for `tune`, `hygiene`, and `feedback` in `FerroMemoriesCli/main.swift`.
+  - Hardened `MemoryAdmissionClassifier.isCleanCitedPath` against Git branch-tracking refs (`feat/...origin`, `claude/...origin`).
+
+### Measured Benchmarks & Live Store Results (Iteration 3)
+| Metric | Before (Iter 2) | After (Iter 3) | Status |
+| :--- | :---: | :---: | :---: |
+| Live Release `tune benchmark`: Admission P / R / F1 | 1.00 / 1.00 / 1.00 | **1.00 / 1.00 / 1.00** (12 TP, 12 TN, 0 FP, 0 FN) | PASS |
+| Live Release `tune benchmark`: Exact / Paraphrase Hit@1 | 1.00 / 1.00 | **1.00 / 1.00** | PASS |
+| Live Release `tune benchmark`: NDCG@5 / MRR@1 | 1.00 / 1.00 | **1.00 / 1.00** | PASS |
+| Live Release `tune benchmark`: Unique Fact Ratio | >= 0.85 | **0.899** | PASS |
+| Live Release `tune benchmark`: p95 Latency | < 10 ms | **`0.214 ms`** (46× headroom) | PASS |
+| Live `~/.ferro-memories/brain.db` Estimated Noise Rate | `22.16%` (31 noise, 4 dup clusters) | **`0.00%`** (`144/144` healthy, `41` reversibly quarantined: `31` noise + `10` merged dupes) | PASS |
+| Live SQLite + FTS5 + WAL Maintenance (`tune maintenance`) | unoptimized | **`28.2 ms`** (`ok: true`) | PASS |
+| `IntelligenceBenchmarkTests` / `FerroMemoriesCliTests` / Pure-Ferro | 6/6 / 7/7 / 9/9 | **7/7 / 7/7 / 9/9** | PASS |
+| Apple Notarization (`spctl --assess`) & `list-surfaces` | n/a | **`Notarized Developer ID`**, `surfaces: []`, `0.7%` CPU | PASS |
+
+### Top Real-World Bottlenecks Uncovered by Visual Screenshot Audit (Iteration 4)
+Inspecting `iter3-overview.png` and `iter3-activity-sleep.png` caught 5 live noise patterns + 1 above-the-fold layout win:
+1. **Empty/punctuation-only summaries** (`[]`, `"}`) bypassed `low_information_body` because auto-generated titles were `>= 18` chars.
+2. **Git diff `a/`/`b/` prefixes** (`a/runtime/Host/Sources/...`) mis-extracted as paths.
+3. **MCP background-task notices** (`MCP tool "..." is still running after 120s. It was moved to the background as task ...`).
+4. **Raw JSON stdout dumps** (`{ "surface": "terminal-pane-chrome", ... }`) and `Building for debugging...\n"}` fragments.
+5. **Raw `git status` diff lists** (`## fix/...origin/develop M ...`) leaking into summaries.
+6. **Above-the-fold layout in Activity & Sleep:** Move **Self-Adapting Policy Engine** + **Memory Hygiene & Quarantine** above the 25-row JSONL stream so live tuning/quarantine state is immediately visible on `1380×840`.

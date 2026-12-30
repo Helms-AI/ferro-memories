@@ -280,7 +280,19 @@ struct BrainOverviewView: View {
                                         }
                                     }
                                     HStack(spacing: 6) {
-                                        Text("Ring \(detail.ring.rawValue)").font(theme.monoFont(10.5)).foregroundStyle(theme.textSecondary)
+                                        let salPct = Int(((model.store.salience(for: detail.id)?.salience ?? detail.synapticWeight) * 100.0).rounded())
+                                        Text("Ring \(detail.ring.rawValue) · Salience \(salPct)%")
+                                            .font(theme.monoFont(10.5))
+                                            .foregroundStyle(theme.textSecondary)
+                                        Spacer()
+                                        FerroQuietButton(title: "Helpful") {
+                                            model.submitAtomFeedback(atomId: detail.id, rating: "helpful")
+                                        }
+                                        FerroQuietButton(title: "Noise") {
+                                            model.submitAtomFeedback(atomId: detail.id, rating: "noise", quarantine: true)
+                                        }
+                                    }
+                                    HStack(spacing: 6) {
                                         Spacer()
                                         FerroQuietButton(title: "Edit") { model.beginEditAtom(detail) }
                                         FerroQuietButton(title: "Supersede") { model.beginSupersedeAtom(detail) }
@@ -598,6 +610,8 @@ struct SearchDebuggerView: View {
                             Text("Step 1 · Ranked Compact Cards (Whole-Card Budget)").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
                             Text("\(res.usedTokens) / \(res.budgetTokens) tokens used · \(res.truncatedCards) truncated · \(res.omittedCount) omitted cleanly")
                                 .font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
+                            Text("Intent: \(QueryIntentClassifier.classify(model.searchQuery).rawValue) · Policy Rev #\(model.activePolicyRevision?.revision ?? 0)")
+                                .font(theme.monoFont(10.5)).foregroundStyle(theme.textSecondary)
                         }
                         Spacer()
                         FerroStatusDot(label: "\(String(format: "%.2f", res.latencyMs)) ms", color: res.latencyMs < 10 ? theme.success : theme.warning)
@@ -921,6 +935,107 @@ struct BrainActivitySleepView: View {
                                     FerroToggleSwitch(isOn: model.stageAirlockEnabled) { model.stageAirlockEnabled.toggle() }
                                 }
                                 .padding(9).background(theme.elevated).clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+
+                    // Adaptive Engine & Memory Hygiene Row (Pillar A–D)
+                    HStack(alignment: .top, spacing: 14) {
+                        FerroCard {
+                            let isFrozen = model.activePolicyRevision?.frozen ?? model.store.activeTuningPolicy().frozen
+                            let revNum = model.activePolicyRevision?.revision ?? 0
+                            let tel = model.adaptiveTelemetry
+                            HStack {
+                                Text("Self-Adapting Policy Engine").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                                Spacer()
+                                FerroStatusDot(label: isFrozen ? "Frozen" : "Auto-Tune", color: isFrozen ? theme.warning : theme.success)
+                            }
+                            Text("Rev #\(revNum) · \(tel.signalsAnalyzed) signals · CTR \(Int((tel.overallCtr * 100).rounded()))% · \(tel.reformulationMissCount) misses · WAL \(tel.walBytes / 1024) KB")
+                                .font(theme.monoFont(10.5))
+                                .foregroundStyle(theme.textMuted)
+                                .lineLimit(1)
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Freeze Auto-Tune").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                                    Text("Locks weights against automatic REM adjustments").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
+                                }
+                                Spacer()
+                                FerroToggleSwitch(isOn: isFrozen) { model.togglePolicyFrozen() }
+                            }
+                            .padding(9).background(theme.elevated).clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+
+                            HStack(spacing: 8) {
+                                FerroQuietButton(title: "Evaluate & Tune") { model.runAdaptiveTuneNow() }
+                                FerroQuietButton(title: "Rollback") { model.rollbackPolicyRevision() }
+                                FerroQuietButton(title: "Optimize DB") { model.runStorageMaintenanceNow() }
+                                Spacer()
+                            }
+
+                            if let rationale = model.lastTuningEvaluation?.rationale ?? model.activePolicyRevision?.rationale, !rationale.isEmpty {
+                                Text(rationale)
+                                    .font(theme.monoFont(10.5))
+                                    .foregroundStyle(theme.textSecondary)
+                                    .lineLimit(3)
+                            } else {
+                                Text("Baseline clamped policy active (Trap 2–5 bounds protected).")
+                                    .font(theme.monoFont(10.5))
+                                    .foregroundStyle(theme.textMuted)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        FerroCard {
+                            let hyg = model.hygieneReport
+                            let flaggedTotal = hyg.noiseCandidates.count + hyg.duplicateClusters.reduce(0) { $0 + max(0, $1.count - 1) }
+                            HStack {
+                                Text("Memory Hygiene & Quarantine").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                                Spacer()
+                                FerroCategoryTag(flaggedTotal > 0 ? "\(flaggedTotal) flagged" : "Clean", tint: flaggedTotal > 0 ? theme.warning : theme.success)
+                            }
+                            Text("Healthy \(hyg.healthyCount)/\(hyg.totalAtoms) · Duplicates \(hyg.duplicateClusters.count) · Stale \(hyg.staleCandidates.count) · Quarantined \(model.quarantinedAtoms.count)")
+                                .font(theme.monoFont(10.5))
+                                .foregroundStyle(theme.textMuted)
+                                .lineLimit(1)
+                            HStack(spacing: 8) {
+                                FerroQuietButton(title: "Quarantine Noise") { model.runHygieneQuarantineNoise() }
+                                FerroQuietButton(title: "Merge Duplicates") { model.runHygieneMergeDuplicates() }
+                                if !model.quarantinedAtoms.isEmpty {
+                                    FerroQuietButton(title: "Prune All") { model.pruneAllQuarantined() }
+                                }
+                                Spacer()
+                            }
+                            if model.quarantinedAtoms.isEmpty {
+                                Text("Quarantine is empty. Flagged noise moves here reversibly before pruning.")
+                                    .font(theme.monoFont(11))
+                                    .foregroundStyle(theme.textMuted)
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(theme.elevated)
+                                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                            } else {
+                                VStack(spacing: 6) {
+                                    ForEach(model.quarantinedAtoms.prefix(4)) { rec in
+                                        HStack(spacing: 8) {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(rec.atom.title)
+                                                    .font(.system(size: 11.5, weight: .semibold))
+                                                    .foregroundStyle(theme.textPrimary)
+                                                    .lineLimit(1)
+                                                Text(rec.reason)
+                                                    .font(theme.monoFont(10))
+                                                    .foregroundStyle(theme.textMuted)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            FerroQuietButton(title: "Restore") { model.restoreQuarantinedAtom(id: rec.atom.id) }
+                                            FerroQuietButton(title: "Prune") { model.pruneQuarantinedAtom(id: rec.atom.id) }
+                                        }
+                                        .padding(8)
+                                        .background(theme.elevated)
+                                        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                                    }
+                                }
                             }
                         }
                         .frame(maxWidth: .infinity)
