@@ -52,15 +52,17 @@ Known upstream `ferro-ui` v0.3.0 gaps / bugs recorded from read-only audit (`#7`
 | **Trap 5 — Secret, Vault & Ring-0 Isolation** | Zero secret bytes, isolated vault isolation, `E_RING_VIOLATION`, `vector_bytes_omitted: true` | **PASS** (`fm_05`, `fm_07`) | **PASS** (`test_trap5...`, raw `.db` byte scan) |
 | **Trust Plasticity & Rulebook `graduate`** | Trust hierarchy, pinning, canonical `.rules/` YAML frontmatter | **PASS** (`fm_06`) | **PASS** (`graduate` verb wired in CLI/MCP) |
 
-## 5. Operationalization, Signing & Pre-Release Gate (`2026-12-30`)
+## 5. Operationalization, Signing, Notarization & Release Gate (`2026-12-30`)
 
 | Artifact / Gate | Status | Measured Evidence |
 | :--- | :---: | :--- |
-| `dist/FerroMemories-0.1.0-arm64.dmg` | **SIGNED (Notary Pending)** | **`3.8 MB`**, `Developer ID Application: RYAN MATTHEW HELMS (VARU69VXYA)`, SHA-256 in `dist/SHA256SUMS.txt` (`ed87aaf4...`). Script ready: [package-dmg.sh](../scripts/package-dmg.sh) |
-| Shared-DR Keychain Access (App + CLI) | **PASS (0 Prompts)** | Both `ai.helms.ferromemories` and `ai.helms.ferromemories.cli` share Developer ID DR (`subject.OU = VARU69VXYA`); `hasSecret()` uses `kSecReturnAttributes` only; `XCTest` auto-guards to in-memory |
-| `swift test --package-path hosts/macos-swiftui` | **PASS** | **`34/34` tests passed** (`FerroMemoriesKitTests`: 7, `IntelAndSynapseTests`: 10, `ProductionStorageTests`: 12, `FerroMemoriesCliTests`: 5) |
+| `dist/FerroMemories-0.1.0-arm64.dmg` | **NOTARIZED & SIGNED** | **`3.8 MB`**, `Developer ID Application: RYAN MATTHEW HELMS (VARU69VXYA)`, contains Xcode-notarized & stapled `FerroMemories.app` (`spctl --assess`: `accepted`, `source=Notarized Developer ID`; `xcrun stapler validate`: worked). SHA-256 in `dist/SHA256SUMS.txt` (`59548e8a...`). Script: [package-dmg.sh](../scripts/package-dmg.sh) |
+| Release Checksums (`dist/SHA256SUMS.txt`) | **VERIFIED** | DMG `59548e8a...`, macOS core `5e22305d...`, Linux aarch64 core `3f2d0733...`, Windows x86_64 core `e579f6f5...`, macOS CLI/MCP `0b8c2ed3...` |
+| Shared-DR Keychain Access (App + CLI) | **PASS (0 Prompts)** | Both `ai.helms.ferromemories` and `ai.helms.ferromemories.cli` share Developer ID team `VARU69VXYA` DR; `hasSecret()` uses `kSecReturnAttributes` only; `XCTest` auto-guards to in-memory; notarized app matches existing DR |
+| `scripts/verify-crossplatform-ci.sh` | **PASS (6/6)** | `11` plugin JSONs (`5/5` at `0.1.0`), `help --llms` `1092 B`, `help --json` `schema_version=1`, MCP `20` tools, Swift **`34/34`**, Linux **`7/7`**, Windows XML/C# valid (`2` XML, `11` `.cs`), cross-target builds `169K` / `163K` |
+| `claude plugin validate --strict plugin` & `agy plugin validate plugin` | **PASS** | Claude directory checks: **0 issues** (`plugin/assets/icon.png` + expanded `plugin/README.md`); Antigravity: `0` tool-length or logo warnings; `forge_audit` `ok: true` |
 | `ferro-ui` `HEAD` (`53eeb7d`, PR #68) Compatibility | **PASS** | `ferro check --json .` `ok: true`, `ferro test .` **`8/8`**, 3-target builds `133K` / `169K` / `163K` |
-| Local Install & Harnesses | **LIVE** | `/Applications/FerroMemories.app` + `~/.local/bin/ferro-memories` installed & verified; Antigravity, Claude Code, Codex CLI wired with `.ferro-backup-*.bak`; MCP stdio `20` tools OK |
-| LaunchAgent `ai.helms.ferromemories.watch` | **RUNNING** | `state = running`, PID `55462`, `last exit code = (never exited)`, `0` `<SYSTEM_MESSAGE>` wrapper atoms |
+| Local Install & Harnesses | **LIVE** | Notarized `/Applications/FerroMemories.app` (`0.0%` CPU) + atomically installed `~/.local/bin/ferro-memories`; Antigravity, Claude Code, Codex CLI wired with `.ferro-backup-*.bak`; MCP stdio `20` tools OK |
+| LaunchAgent `ai.helms.ferromemories.watch` | **RUNNING** | `0.0%` idle CPU, `0` `<SYSTEM_MESSAGE>` wrapper atoms |
 | 2-Node Git Synapse Roundtrip | **PASS** | `push` (1 envelope, `vector_bytes_omitted: true`) -> `pull` (1 envelope verified) + Ring-0 blocked (`E_RING_VIOLATION`) |
-| Multi-OS CI & Release Workflows | **READY** | `.github/workflows/ci.yml` (`macos-15`, `ubuntu-24.04-arm`, `windows-latest`) & `.github/workflows/release.yml` valid YAML |
+| Centralized CI & Marketplace Vendoring | **READY** | Thin caller `.github/workflows/ferro.yml` -> `Helms-AI/ferro-workflows/.github/workflows/ferro-ci-plugin.yml@v1.0.3` (`workflow-policy-guard`: `ok: true`) -> `Helms-AI/ferro-marketplace` (`ferro-memories@ferro`) |
