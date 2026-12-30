@@ -237,6 +237,7 @@ public enum HarnessWatcherService {
         var pendingFailure: PendingFailure?
         var runningOffset = startOffset
         var sessionRepoSlug = repoSlug
+        var lastToolName = ""
 
         for (idx, rawLine) in lines.enumerated() {
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -271,12 +272,17 @@ public enum HarnessWatcherService {
             if parsed.skipRecord {
                 continue
             }
+            if !parsed.title.isEmpty && !parsed.isToolResult {
+                lastToolName = parsed.title.lowercased()
+            }
             let effectiveRepo = sessionRepoSlug
             let cleanedText = stripWrapperNoise(parsed.text)
             let wasWrapperOnly = !parsed.text.isEmpty && cleanedText.isEmpty
             let errSig = parsed.errorSig.isEmpty ? extractErrorSig(from: cleanedText) : parsed.errorSig
             let cited = parsed.citedPath.isEmpty ? extractCitedPath(from: cleanedText) : parsed.citedPath
             let folded = foldLargeOutput(cleanedText)
+            let isReadOnlyResult = parsed.isToolResult && MemoryAdmissionClassifier.readOnlyInspectionTools.contains(lastToolName)
+            let isDumpNoise = MemoryAdmissionClassifier.isToolDumpOrWrapper(cleanedText)
 
             // Capture command/path metadata from tool-call invocations even when there is no stdout yet.
             if !parsed.command.isEmpty && parsed.exitCode == nil && !parsed.isToolResult && !parsed.isError {
@@ -327,7 +333,7 @@ public enum HarnessWatcherService {
                         byteOffset: runningOffset
                     ))
                     continue
-                } else if let prev = pendingFailure {
+                } else if let prev = pendingFailure, !isReadOnlyResult, !isDumpNoise {
                     let fixErr = prev.errorSig
                     let fixPath = cited.isEmpty ? prev.citedPath : cited
                     let cmdLabel = (parsed.command.isEmpty ? prev.command : parsed.command).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -342,15 +348,24 @@ public enum HarnessWatcherService {
                     let summary = cmdLabel.isEmpty
                         ? "Resolved \(fixErr) after \(prev.retries) failing attempt(s). Result: \(String(folded.prefix(180)))"
                         : "Resolved \(fixErr) after \(prev.retries) failing attempt(s). Command: \(cmdLabel). Result: \(String(folded.prefix(180)))"
+                    let adm = MemoryAdmissionClassifier.evaluate(
+                        title: title,
+                        summary: summary,
+                        body: folded,
+                        kind: .fixPlaybook,
+                        repoSlug: effectiveRepo,
+                        errorSig: fixErr,
+                        citedPaths: fixPath.isEmpty ? [] : [fixPath]
+                    )
                     turns.append(EpisodicTurn(
-                        id: "\(harnessId)_fix_\(runningOffset)_\(idx)",
+                        id: "\(harnessId)_\(adm.admitted ? "fix" : "rej")_\(runningOffset)_\(idx)",
                         harnessId: harnessId,
                         repoSlug: effectiveRepo,
                         title: title,
                         rawOutput: summary,
-                        verifiedFix: true,
+                        verifiedFix: adm.admitted,
                         errorSig: fixErr,
-                        citedPath: fixPath,
+                        citedPath: MemoryAdmissionClassifier.isCleanCitedPath(fixPath) ? fixPath : "",
                         byteOffset: runningOffset
                     ))
                     continue
@@ -368,7 +383,7 @@ public enum HarnessWatcherService {
                         retries: (pendingFailure?.retries ?? 0) + 1
                     )
                 }
-            } else if (parsed.verifiedHint || (parsed.isToolResult && pendingFailure != nil && parsed.succeeded)) && !folded.isEmpty {
+            } else if (parsed.verifiedHint || (parsed.isToolResult && pendingFailure != nil && parsed.succeeded && !isReadOnlyResult)) && !folded.isEmpty && !isDumpNoise {
                 let prev = pendingFailure
                 pendingFailure = nil
                 let fixErr = prev?.errorSig ?? errSig
@@ -381,15 +396,24 @@ public enum HarnessWatcherService {
                 } else {
                     title = "VERIFIED FIX (\(fixErr)): \(String(folded.prefix(64)))"
                 }
+                let adm = MemoryAdmissionClassifier.evaluate(
+                    title: title,
+                    summary: folded,
+                    body: folded,
+                    kind: .fixPlaybook,
+                    repoSlug: effectiveRepo,
+                    errorSig: fixErr,
+                    citedPaths: fixPath.isEmpty ? [] : [fixPath]
+                )
                 turns.append(EpisodicTurn(
-                    id: "\(harnessId)_fix_\(runningOffset)_\(idx)",
+                    id: "\(harnessId)_\(adm.admitted ? "fix" : "rej")_\(runningOffset)_\(idx)",
                     harnessId: harnessId,
                     repoSlug: effectiveRepo,
                     title: title,
                     rawOutput: folded,
-                    verifiedFix: true,
+                    verifiedFix: adm.admitted,
                     errorSig: fixErr,
-                    citedPath: fixPath,
+                    citedPath: MemoryAdmissionClassifier.isCleanCitedPath(fixPath) ? fixPath : "",
                     byteOffset: runningOffset
                 ))
                 continue
@@ -634,13 +658,16 @@ public enum HarnessWatcherService {
     }
 
     private static func extractCitedPath(from text: String) -> String {
-        guard let rx = citedPathRegex,
-              let m = rx.firstMatch(in: text, options: [], range: NSRange(text.startIndex..<text.endIndex, in: text)),
-              m.numberOfRanges >= 2,
-              let r = Range(m.range(at: 1), in: text) else {
-            return ""
+        guard let rx = citedPathRegex else { return "" }
+        let matches = rx.matches(in: text, options: [], range: NSRange(text.startIndex..<text.endIndex, in: text))
+        for m in matches where m.numberOfRanges >= 2 {
+            guard let r = Range(m.range(at: 1), in: text) else { continue }
+            let candidate = String(text[r])
+            if MemoryAdmissionClassifier.isCleanCitedPath(candidate) {
+                return candidate
+            }
         }
-        return String(text[r])
+        return ""
     }
 
     private static func isUserCorrection(_ text: String) -> Bool {
