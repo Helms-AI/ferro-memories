@@ -76,10 +76,21 @@ public struct AppPreferences: Codable, Sendable, Equatable {
     public var activeLens: ContextLens
     public var activeEmbedderId: String
 
+    public static let defaultPinnedPillars: [String] = [
+        "brain_overview",
+        "knowledge_graph",
+        "search_debugger",
+        "brain_activity_sleep",
+        "synapse_mesh",
+        "vaults_routing",
+        "harness_embedder",
+        "settings_cli_mcp",
+    ]
+
     public init(
         themeId: String = "system",
-        defaultLanding: String = "overview",
-        pinnedPillars: [String] = ["overview", "search", "inbox"],
+        defaultLanding: String = "brain_overview",
+        pinnedPillars: [String] = AppPreferences.defaultPinnedPillars,
         trayOnlyMode: Bool = false,
         sleepSchedule: String = "Idle on AC (Recommended)",
         selectedSleepLlmId: String = "apple-foundation-models",
