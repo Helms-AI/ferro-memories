@@ -112,7 +112,7 @@ struct KnowledgeGraph3DView: View {
                         }
                     }
                     .padding(.horizontal, 9)
-                    .frame(width: 248, height: 28)
+                    .frame(width: 224, height: 28)
                     .background(theme.surface)
                     .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(hasSearch ? theme.accent : theme.borderStrong, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
@@ -122,7 +122,7 @@ struct KnowledgeGraph3DView: View {
                         options: GraphTopologyMode.allCases,
                         label: { $0.rawValue },
                         prefix: "3D",
-                        minWidth: 146,
+                        minWidth: 136,
                         height: 28
                     )
 
@@ -131,15 +131,16 @@ struct KnowledgeGraph3DView: View {
                         options: ["All", "Atoms", "Code & Git", "Drifted"],
                         label: { $0 },
                         prefix: "Show",
-                        minWidth: 112,
+                        minWidth: 102,
                         height: 28
                     )
 
                     FerroSegmentedControl(
                         selection: $model.graphHopDepth,
                         options: [0, 1, 2],
-                        label: { $0 == 0 ? "Focus" : "\($0)-Hop" }
+                        label: { $0 == 0 ? "Focus" : "\($0)H" }
                     )
+                    .fixedSize(horizontal: true, vertical: false)
                 }
             } trailing: {
                 HStack(spacing: 8) {
@@ -927,9 +928,13 @@ struct KnowledgeGraph3DView: View {
             )
         }
 
+        let suppressDenseEdgeLabels = highDensityLOD || edges.count > 30
+        var placedEdgePills = 0
         for edge in edges {
+            guard placedEdgePills < 6 else { break }
             guard let a = projMap[edge.fromId], let b = projMap[edge.toId] else { continue }
             let isPathEdge = pathEdgePairs.contains("\(edge.fromId)->\(edge.toId)")
+            if suppressDenseEdgeLabels && !isPathEdge { continue }
             let isActive = isPathEdge || (activeIds.contains(edge.fromId) && activeIds.contains(edge.toId))
             guard isActive && (isPathEdge || a.id == selectedId || b.id == selectedId) else { continue }
 
@@ -949,6 +954,7 @@ struct KnowledgeGraph3DView: View {
             let expanded = pillRect.insetBy(dx: -3, dy: -3)
             guard bounds.contains(pillRect), !placedRects.contains(where: { $0.intersects(expanded) }) else { continue }
             placedRects.append(pillRect)
+            placedEdgePills += 1
 
             ctx.fill(Path(roundedRect: pillRect, cornerRadius: 3), with: .color(theme.canvas.opacity(0.92)))
             ctx.stroke(Path(roundedRect: pillRect, cornerRadius: 3), with: .color(isPathEdge ? theme.accent : theme.borderSubtle), lineWidth: 0.75)

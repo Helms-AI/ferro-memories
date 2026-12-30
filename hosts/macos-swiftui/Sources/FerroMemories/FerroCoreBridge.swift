@@ -385,7 +385,7 @@ final class FerroMemoriesAppModel {
 
         launchCoreBridge()
         syncCoreState()
-        sendCoreCommand(["op": "sys_controls", "platform": "macos"])
+        sendCoreCommand(["op": "sys_controls", "os": "macos"])
         observeCrossProcessChanges()
     }
 
@@ -418,6 +418,12 @@ final class FerroMemoriesAppModel {
     var averageIngestLatencyMs: Double? {
         guard !liveIngestEvents.isEmpty else { return nil }
         return liveIngestEvents.reduce(0.0) { $0 + $1.latencyMs } / Double(liveIngestEvents.count)
+    }
+
+    var repoDisplayName: String {
+        let slug = workingContext.repoSlug.trimmingCharacters(in: .whitespacesAndNewlines)
+        if slug.isEmpty || slug == "/" { return "No repo open" }
+        return slug
     }
 
     var isTrayActive: Bool {

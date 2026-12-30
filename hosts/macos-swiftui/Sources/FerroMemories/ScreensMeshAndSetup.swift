@@ -434,7 +434,7 @@ struct VaultsRoutingView: View {
                                 HStack {
                                     Text("Layer 2 · In-Repo .ferro-memories.toml").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
                                     Spacer()
-                                    Text(model.workingContext.repoSlug).font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
+                                    Text(model.repoDisplayName).font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
                                 }
                                 if let file = model.repoPolicyFile {
                                     Text("default_vault = \"\(file.policy.defaultVault)\" · max_ring = \(file.policy.maxRing.rawValue) · ignore_globs = \(file.ignoreGlobs.count) · rules = \(file.rules.count)")
@@ -527,7 +527,7 @@ struct VaultsRoutingView: View {
                 Spacer()
                 FerroCategoryTag(tag, tint: tint)
             }
-            Text("\(count) \(count == 1 ? "atom" : "atoms")").font(theme.displayFont(20)).foregroundStyle(theme.textPrimary)
+            Text("\(count) \(count == 1 ? "atom" : "atoms")").font(theme.metricFont(19)).foregroundStyle(theme.textPrimary)
             HStack {
                 Text(subtitle).font(.system(size: 11)).foregroundStyle(theme.textMuted).lineLimit(1)
                 Spacer()
@@ -802,7 +802,7 @@ struct SettingsCliMcpView: View {
             FerroSubbar {
                 HStack(spacing: 10) {
                     FerroStatusDot(label: model.pluginLockstepLabel, color: theme.success)
-                    Text("1:1 GUI == CLI == stdio MCP · core audit_ok: \(model.coreAuditOk ? "true" : "false")")
+                    Text("1:1 GUI == CLI == stdio MCP · \(model.coreAuditOk ? "Core audit verified" : "Core audit warning")")
                         .font(theme.monoFont(11))
                         .foregroundStyle(theme.textMuted)
                 }
@@ -888,7 +888,7 @@ struct SettingsCliMcpView: View {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text("Tray-Only / Headless Mode").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                        Text("Runs silently in menu bar (NSApplication .accessory policy)").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
+                                        Text("Runs silently in the menu bar with window hidden").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
                                     }
                                     Spacer()
                                     FerroToggleSwitch(isOn: model.trayOnlyMode) { model.trayOnlyMode.toggle() }
