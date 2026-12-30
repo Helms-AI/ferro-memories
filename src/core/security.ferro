@@ -105,13 +105,73 @@ priv fn skip_pem_block(s: str, start: u64) -> u64 {
     n
 }
 
+priv fn skip_db_uri_creds(s: str, start: u64) -> u64 {
+    let n: u64 = s.len()
+    let i: u64 = start
+    while i < n && s.byte(i) != 64u8 && s.byte(i) > 32u8 && s.byte(i) != 34u8 && s.byte(i) != 39u8 {
+        i = i + 1u64
+    }
+    i
+}
+
+priv fn db_uri_scheme_len(s: str, pos: u64) -> u64 {
+    if fm_match_at(s, pos, "postgresql://") { return 13u64 }
+    if fm_match_at(s, pos, "mongodb+srv://") { return 14u64 }
+    if fm_match_at(s, pos, "postgres://") { return 11u64 }
+    if fm_match_at(s, pos, "mongodb://") { return 10u64 }
+    if fm_match_at(s, pos, "mysql://") { return 8u64 }
+    if fm_match_at(s, pos, "redis://") { return 8u64 }
+    0u64
+}
+
+priv fn has_unredacted_db_uri_creds(s: str) -> bool {
+    let n: u64 = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        let slen: u64 = db_uri_scheme_len(s, i)
+        if slen > 0u64 {
+            let after: u64 = skip_db_uri_creds(s, i + slen)
+            if after < n && s.byte(after) == 64u8 {
+                if !fm_match_at(s, i + slen, "[REDACTED:DB_CREDS]@") {
+                    return true
+                }
+            }
+            i = i + slen
+        } else {
+            i = i + 1u64
+        }
+    }
+    false
+}
+
+priv fn has_unredacted_gcp_private_key(s: str) -> bool {
+    let n: u64 = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        if fm_match_at(s, i, "\"private_key\":") {
+            let p: u64 = i + 14u64
+            while p < n && (s.byte(p) == 32u8 || s.byte(p) == 9u8) { p = p + 1u64 }
+            if !fm_match_at(s, p, "\"[REDACTED:GCP_KEY]\"") {
+                return true
+            }
+            i = p + 20u64
+        } else {
+            i = i + 1u64
+        }
+    }
+    false
+}
+
 pub fn has_secret_pattern(s: str) -> bool {
     if s.contains("AKIA") || s.contains("ASIA") { return true }
     if s.contains("ghp_") || s.contains("gho_") || s.contains("github_pat_") { return true }
-    if s.contains("sk-ant-") || s.contains("sk-") { return true }
+    if s.contains("sk-ant-") || s.contains("sk_") || s.contains("rk_live_") || s.contains("whsec_") || s.contains("sk-") { return true }
+    if s.contains("xoxb-") || s.contains("xoxp-") || s.contains("xoxa-") || s.contains("xoxr-") || s.contains("xoxs-") { return true }
+    if has_unredacted_gcp_private_key(s) { return true }
+    if has_unredacted_db_uri_creds(s) { return true }
     if s.contains("eyJ") { return true }
     if s.contains("-----BEGIN ") { return true }
-    if s.contains("Bearer ") { return true }
+    if s.contains("Bearer ") && !s.contains("Bearer [REDACTED:TOKEN]") { return true }
     false
 }
 
@@ -124,7 +184,40 @@ pub fn redact_secrets_full(s: str) -> RedactionOutcome {
     let n: u64 = s.len()
     let i: u64 = 0u64
     while i < n {
-        if fm_match_at(s, i, "-----BEGIN ") {
+        let slen: u64 = db_uri_scheme_len(s, i)
+        if slen > 0u64 {
+            let after: u64 = skip_db_uri_creds(s, i + slen)
+            if after < n && s.byte(after) == 64u8 {
+                let k: u64 = i
+                while k < i + slen {
+                    out.push_byte(s.byte(k))
+                    k = k + 1u64
+                }
+                out.push("[REDACTED:DB_CREDS]@")
+                count = count + 1u64
+                i = after + 1u64
+            } else {
+                let k2: u64 = i
+                while k2 < i + slen {
+                    out.push_byte(s.byte(k2))
+                    k2 = k2 + 1u64
+                }
+                i = i + slen
+            }
+        } else if fm_match_at(s, i, "\"private_key\":") {
+            out.push("\"private_key\":\"[REDACTED:GCP_KEY]\"")
+            count = count + 1u64
+            let p: u64 = i + 14u64
+            while p < n && (s.byte(p) == 32u8 || s.byte(p) == 9u8) { p = p + 1u64 }
+            if p < n && s.byte(p) == 34u8 {
+                p = p + 1u64
+                while p < n && s.byte(p) != 34u8 { p = p + 1u64 }
+                if p < n { p = p + 1u64 }
+                i = p
+            } else {
+                i = skip_tok(s, p)
+            }
+        } else if fm_match_at(s, i, "-----BEGIN ") {
             out.push("[REDACTED:PEM_KEY]")
             count = count + 1u64
             i = skip_pem_block(s, i + 11u64)
@@ -140,11 +233,23 @@ pub fn redact_secrets_full(s: str) -> RedactionOutcome {
             out.push("[REDACTED:GH_TOKEN]")
             count = count + 1u64
             i = skip_tok(s, i + 4u64)
+        } else if fm_match_at(s, i, "xoxb-") || fm_match_at(s, i, "xoxp-") || fm_match_at(s, i, "xoxa-") || fm_match_at(s, i, "xoxr-") || fm_match_at(s, i, "xoxs-") {
+            out.push("[REDACTED:SLACK_TOKEN]")
+            count = count + 1u64
+            i = skip_tok(s, i + 5u64)
+        } else if fm_match_at(s, i, "sk_live_") || fm_match_at(s, i, "rk_live_") {
+            out.push("[REDACTED:STRIPE_KEY]")
+            count = count + 1u64
+            i = skip_tok(s, i + 8u64)
+        } else if fm_match_at(s, i, "whsec_") {
+            out.push("[REDACTED:STRIPE_WEBHOOK]")
+            count = count + 1u64
+            i = skip_tok(s, i + 6u64)
         } else if fm_match_at(s, i, "sk-ant-") {
             out.push("[REDACTED:API_KEY]")
             count = count + 1u64
             i = skip_tok(s, i + 7u64)
-        } else if fm_match_at(s, i, "sk-") {
+        } else if fm_match_at(s, i, "sk_") || fm_match_at(s, i, "sk-") {
             out.push("[REDACTED:API_KEY]")
             count = count + 1u64
             i = skip_tok(s, i + 3u64)

@@ -420,3 +420,20 @@ test "fm_06_trust_hierarchy_plasticity_and_rulebook_graduation" {
     assert md.contains("mode:")
     assert md.contains("pub fn name() -> str")
 }
+
+test "fm_07_expanded_redactor_and_excluded_paths" {
+    assert is_hard_excluded_path("/Users/dev/.netrc")
+    assert is_hard_excluded_path("/home/dev/.aws/credentials")
+    assert is_hard_excluded_path("/home/dev/.kube/config")
+    assert is_hard_excluded_path("configs/service-account-prod.json")
+
+    let sample: str = "stripe=sk_live_TEST1234567890ABCD slack=xoxb-12345-67890-ABCDE db=postgres://admin:supersecret@db.internal/app redis=redis://:pw123@cache.local:6379 gcp=\"private_key\":\"MIIEvgIBADAN\""
+    let out: RedactionOutcome = redact_secrets_full(sample)
+    assert out.count >= 5u64
+    assert !out.text.contains("sk_live_TEST")
+    assert !out.text.contains("xoxb-12345")
+    assert !out.text.contains("supersecret")
+    assert !out.text.contains("pw123")
+    assert !out.text.contains("MIIEvgIBADAN")
+    assert !has_secret_pattern(out.text)
+}

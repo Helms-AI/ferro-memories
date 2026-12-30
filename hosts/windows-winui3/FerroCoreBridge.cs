@@ -28,6 +28,8 @@ public sealed record CoreIrEnvelope(
     string Screen,
     string Theme,
     string Lens,
+    int AtomsCount,
+    int AirlockPending,
     bool AuditOk
 );
 
@@ -48,7 +50,6 @@ public sealed class FerroCoreBridge : IDisposable
 
     public static readonly IReadOnlyList<string> OfficialScreens =
     [
-        "tray_hud",
         "brain_overview",
         "knowledge_graph",
         "search_debugger",
@@ -77,6 +78,20 @@ public sealed class FerroCoreBridge : IDisposable
         _process = Process.Start(psi);
     }
 
+    public Task<CoreIrEnvelope?> SyncStoreCountsAsync(SQLiteBrainStore store, string activeLens, CancellationToken ct = default)
+    {
+        var c = store.GetCounts();
+        return SendCommandAsync(new
+        {
+            op = "sync_state",
+            atoms_count = c.AtomsCount,
+            airlock_pending = c.AirlockPending,
+            episodes_count = c.EpisodesCount,
+            redactions_applied = c.RedactionsApplied,
+            active_lens = activeLens,
+        }, ct);
+    }
+
     public async Task<CoreIrEnvelope?> SendCommandAsync(object payload, CancellationToken ct = default)
     {
         if (_process is null || _process.HasExited) return null;
@@ -89,10 +104,12 @@ public sealed class FerroCoreBridge : IDisposable
         var root = doc.RootElement;
         return new CoreIrEnvelope(
             Kind: root.TryGetProperty("kind", out var k) ? k.GetString() ?? "" : "",
-            Version: root.TryGetProperty("version", out var v) ? v.GetString() ?? "0.1.0" : "0.1.0",
+            Version: root.TryGetProperty("version", out var v) ? v.GetString() ?? SQLiteBrainStore.Version : SQLiteBrainStore.Version,
             Screen: root.TryGetProperty("screen", out var s) ? s.GetString() ?? "brain_overview" : "brain_overview",
             Theme: root.TryGetProperty("theme", out var th) ? th.GetString() ?? "ferro" : "ferro",
             Lens: root.TryGetProperty("lens", out var ln) ? ln.GetString() ?? "auto" : "auto",
+            AtomsCount: root.TryGetProperty("atoms_count", out var ac) ? ac.GetInt32() : 0,
+            AirlockPending: root.TryGetProperty("airlock_pending", out var ap) ? ap.GetInt32() : 0,
             AuditOk: root.TryGetProperty("audit_ok", out var a) && a.GetBoolean()
         );
     }

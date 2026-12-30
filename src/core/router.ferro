@@ -49,6 +49,7 @@ pub fn is_hard_excluded_path(path: str) -> bool {
     if path.contains(".pem") || path.contains(".key") || path.contains("id_rsa") || path.contains("id_ed25519") { return true }
     if path.contains("/.git/") || path.starts_with(".git/") { return true }
     if path.contains("credentials.json") || path.contains(".npmrc") { return true }
+    if path.contains(".netrc") || path.contains(".aws/credentials") || path.contains(".kube/config") || path.contains("service-account") { return true }
     if path == "AGENTS.md" || path == "CLAUDE.md" || path.contains("/.claude/rules/") || path.contains("/.agents/rules/") { return true }
     false
 }

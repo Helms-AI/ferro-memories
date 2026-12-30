@@ -5,7 +5,6 @@
     Title="FerroMemories">
     <Grid x:Name="RootShell" Background="#0b0d12">
         <Grid.Resources>
-            <!-- Official @ferro/theme@1 tokens (ferro). Hot-swapped across all 6 themes by FerroCoreBridge. -->
             <SolidColorBrush x:Key="FerroBgCanvas" Color="#0b0d12"/>
             <SolidColorBrush x:Key="FerroBgSurface" Color="#131720"/>
             <SolidColorBrush x:Key="FerroBgElevated" Color="#1c212e"/>
@@ -38,28 +37,28 @@
                     <Border Width="22" Height="22" CornerRadius="5" Background="{StaticResource FerroAccent}">
                         <TextBlock Text="F" Foreground="{StaticResource FerroAccentFg}" FontWeight="Bold" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
-                    <TextBlock Text="FERROMEMORIES" Foreground="{StaticResource FerroTextPrimary}" FontWeight="Bold" FontSize="13" CharacterSpacing="50" VerticalAlignment="Center"/>
+                    <TextBlock Text="FerroMemories" Foreground="{StaticResource FerroTextPrimary}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <Button x:Name="NavOverviewBtn" Content="Overview" Background="{StaticResource FerroBgElevated}" Foreground="{StaticResource FerroTextPrimary}" BorderBrush="{StaticResource FerroBorderStrong}" CornerRadius="4"/>
-                    <Button x:Name="NavGraphBtn" Content="Graph" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
-                    <Button x:Name="NavSearchBtn" Content="Search" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
-                    <Button x:Name="NavSleepBtn" Content="Activity &amp; Sleep" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
-                    <Button x:Name="NavSynapseBtn" Content="Synapse" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
-                    <Button x:Name="NavVaultsBtn" Content="Vaults" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
-                    <Button x:Name="NavHarnessesBtn" Content="Harnesses" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
-                    <Button x:Name="NavSettingsBtn" Content="Settings" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
+                    <Button x:Name="NavOverviewBtn" Content="Overview" Click="OnNavClicked" Tag="brain_overview" Background="{StaticResource FerroBgElevated}" Foreground="{StaticResource FerroTextPrimary}" BorderBrush="{StaticResource FerroBorderStrong}" CornerRadius="4"/>
+                    <Button x:Name="NavGraphBtn" Content="Graph" Click="OnNavClicked" Tag="knowledge_graph" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
+                    <Button x:Name="NavSearchBtn" Content="Search" Click="OnNavClicked" Tag="search_debugger" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
+                    <Button x:Name="NavSleepBtn" Content="Activity &amp; Sleep" Click="OnNavClicked" Tag="brain_activity_sleep" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
+                    <Button x:Name="NavSynapseBtn" Content="Synapse" Click="OnNavClicked" Tag="synapse_mesh" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
+                    <Button x:Name="NavVaultsBtn" Content="Vaults" Click="OnNavClicked" Tag="vaults_routing" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
+                    <Button x:Name="NavHarnessesBtn" Content="Harnesses" Click="OnNavClicked" Tag="harness_embedder" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
+                    <Button x:Name="NavSettingsBtn" Content="Settings" Click="OnNavClicked" Tag="settings_cli_mcp" Background="Transparent" Foreground="{StaticResource FerroTextSecondary}" BorderThickness="0" CornerRadius="4"/>
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <Ellipse Width="7" Height="7" Fill="{StaticResource FerroSuccess}"/>
-                    <TextBlock Text="Brain Ready" FontSize="11.5" Foreground="{StaticResource FerroTextSecondary}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="BrainStatusText" Text="Brain Empty" FontSize="11.5" Foreground="{StaticResource FerroTextSecondary}" VerticalAlignment="Center"/>
                 </StackPanel>
             </Grid>
         </Border>
 
-        <!-- Bar 2: Context Lens & Primary CTA (Chrome ceiling <= 2 horizontal bars) -->
+        <!-- Bar 2: Context Lens & Primary CTA -->
         <Border Grid.Row="1" Background="{StaticResource FerroBgCanvas}" BorderBrush="{StaticResource FerroBorderSubtle}" BorderThickness="0,0,0,1" Padding="20,0">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -68,13 +67,13 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                     <TextBlock x:Name="LensIndicatorText" Text="Lens: Auto (Repo + Global)" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource FerroTextPrimary}" VerticalAlignment="Center"/>
-                    <TextBlock Text="DirectML / ONNX · Credential Locker · Ring 0 Protected · 0 Raw Vectors" FontSize="11.5" Foreground="{StaticResource FerroTextMuted}" VerticalAlignment="Center"/>
+                    <TextBlock Text="SQLite WAL · Credential Locker · Ring 0 Protected · 0 Raw Vectors" FontSize="11.5" Foreground="{StaticResource FerroTextMuted}" VerticalAlignment="Center"/>
                 </StackPanel>
-                <Button Grid.Column="1" x:Name="RunRemSleepCta" Content="Run REM Sleep" Background="{StaticResource FerroAccent}" Foreground="{StaticResource FerroAccentFg}" BorderThickness="0" CornerRadius="4" Padding="12,5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" x:Name="RunRemSleepCta" Content="Run Sync" Click="OnSyncClicked" Background="{StaticResource FerroAccent}" Foreground="{StaticResource FerroAccentFg}" BorderThickness="0" CornerRadius="4" Padding="12,5" FontWeight="SemiBold" VerticalAlignment="Center"/>
             </Grid>
         </Border>
 
-        <!-- Main Cognitive Surface Host (hydrated from ferro-memories-core stdio_ndjson) -->
+        <!-- Main Cognitive Surface Host -->
         <ScrollViewer Grid.Row="2" Padding="20">
             <StackPanel x:Name="SurfaceContainer" Spacing="14"/>
         </ScrollViewer>

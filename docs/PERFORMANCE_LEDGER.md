@@ -1,37 +1,53 @@
 # FerroMemories — Performance & Verification Ledger (`v0.1.0`)
 
-Measured on Apple Silicon (`arm64-apple-macos14.0+`, Swift 6 toolchain, external read-only `ferro 0.2.0` self-hosted pure-Ferro compiler).
+Measured on Apple Silicon (`arm64-apple-macos14.0+`, external read-only `ferro 0.2.0` self-hosted pure-Ferro compiler, `ferro-ui` v0.3.0 via `plugger.lock`).
 
 ## 1. Binary & Cross-Target Compilation Ledger (Live Verified)
 
 | Artifact | Target | Budget | Measured Size | Compile Time | Format / Notes |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| `.build/ferro-memories-core` | `macos-arm64` | `< 250 KB` | **`116.5 KB`** (`119,312 B`) | **`541–599 ms`** | Mach-O 64-bit arm64 executable; `61/61` `stdio_ndjson` envelopes `audit_ok: true` across all 9 views × 6 `@ferro/theme@1` themes |
-| `.build/ferro-memories-core-linux.o` | `linux-aarch64` | `< 250 KB` | **`129.8 KB`** (`132,928 B`) | **`540 ms`** | ELF 64-bit LSB relocatable, ARM aarch64 |
-| `.build/ferro-memories-core-win64.obj` | `windows-x86_64` | `< 250 KB` | **`131.2 KB`** (`134,303 B`) | **`521 ms`** | Intel amd64 COFF object (link via WinUI 3 MSVC/LLD) |
-| `dist/FerroMemories.app/Contents/MacOS/FerroMemories` | `macos-arm64` | Native SwiftUI 6 | **`2.18 MB`** (`2,290,992 B`) | **`11.26 s`** (release) | Frameless SwiftUI 6 desktop app + `NSStatusItem` Brain HUD; zero WebView, zero Electron; ad-hoc signed |
-| `dist/FerroMemories.app/Contents/Resources/ferro-memories-core` | `macos-arm64` | Bundled Core | **`116.5 KB`** (`119,312 B`) | bundled | Exact match with `.build/ferro-memories-core` |
+| `.build/ferro-memories-core` | `macos-arm64` | `< 250 KB` | **`133.5 KB`** (`136,688 B`) | **`610.6 ms`** | Mach-O 64-bit arm64 executable; `ferro-ui` v0.3.0 (`genui`, `sys_controls`, `sys_routing`, `layout_tokens`, `bridge_contract`); `69` `nav`/`theme` `stdio_ndjson` envelopes `audit_ok: true` + `sync_state`, `route_explain`, `redact`, `synapse_validate`, `sys_controls` |
+| `.build/ferro-memories-core-linux.o` | `linux-aarch64` | `< 250 KB` | **`169.2 KB`** (`173,256 B`) | **`654.1 ms`** | ELF 64-bit LSB relocatable, ARM aarch64 |
+| `.build/ferro-memories-core-win64.obj` | `windows-x86_64` | `< 250 KB` | **`163.3 KB`** (`167,171 B`) | **`618.1 ms`** | Intel amd64 COFF object (link via WinUI 3 MSVC/LLD) |
+| `dist/FerroMemories.app/Contents/MacOS/FerroMemories` | `macos-arm64` | Native SwiftUI 6 | **`2.18 MB`** (`2,290,992 B`) | **`11.26 s`** (previous release) | Frameless SwiftUI 6 desktop app + `NSStatusItem` Brain HUD; hardened-runtime Developer ID signed (`VARU69VXYA`) |
 | `plugin/runtime/ferro-memories-macos-arm64` | `macos-arm64` | Unified CLI + MCP | **`914.0 KB`** (`935,904 B`) | included in release | 1:1 AI-native CLI == stdio JSON-RPC 2.0 MCP server (`20` verbs, `v0.1.0`) |
 
-## 2. Phase Verification Gates
+> **Delta vs. prior `ferro-ui` v0.2.x baseline:** `macos-arm64` grew `+17.0 KB` (`116.5 KB -> 133.5 KB`), `linux-aarch64` grew `+39.4 KB` (`129.8 KB -> 169.2 KB`), `windows-x86_64` grew `+32.1 KB` (`131.2 KB -> 163.3 KB`) while adopting `ferro-ui` v0.3.0 system controls, expanded secret redaction, and full `stdio_ndjson` cognitive RPC (`sync_state`, `redact`, `synapse_validate`, `sys_controls`). All 3 targets remain comfortably inside the `< 250 KB` budget.
 
-| Phase | Gate Command / Artifact | Status | Measured Evidence |
+## 2. `ferro-ui` v0.3.0 Adoption Notes & Upstream Gaps
+
+Adopted in `plugger.lock.example` (strict Ferro v0.2.0 single-pass ordering):
+- `genui.ferro` (required by `layout_tokens.ferro:225`)
+- `sys_controls.ferro` (`WindowChrome`, `TitlebarStyle.Frameless`, `SafeAreaTokens.macos()`/`.windows()`/`.linux()`, `SystemTray`, `SystemTrayItem`)
+- `sys_routing.ferro` (`SysEnvelope`, `sys_chrome_to_json`, `sys_safe_area_to_json`, `sys_tray_to_json`, `sys_envelope_to_json`)
+- `layout_tokens.ferro`
+- `bridge_contract.ferro`
+
+Known upstream `ferro-ui` v0.3.0 gaps / bugs recorded from read-only audit (`#7`):
+- **Avoid `containers/desktop_frames.ferro`** until `${ln}` interpolation bug at line 36 is fixed upstream (same pattern in `pro_layouts.ferro:54` and `workspace_grids.ferro:92,94,105`).
+- **`SwiftUiIrRenderer`** does not yet emit `UiDocument.chrome`/`safe_area`, `SystemTray`, or `shell.modal`; FerroMemories emits `@ferro/sys-controls@1` envelopes via the new `sys_controls` NDJSON RPC op.
+- **Summary-only `render_ir_json`** in `Slider`, `Checkbox`, `DiffViewer`, `EmptyState`, `SheetModal`, and `TextField` drops detail fields; hosts render native controls for full fidelity.
+- **Missing primitives** (kept host-native): multi-series score breakdown bars, 3D spatial viewport, QR peer pairing panel, and ordered routing rule-chain reorder editor.
+
+## 3. Phase Verification Gates
+
+| Gate | Command / Artifact | Status | Measured Evidence |
 | :--- | :--- | :---: | :--- |
-| **Phase 0 — Bootstrap** | `node .rules/sync.mjs --check`, `ferro check --json .`, `ferro test .` | **PASS** | `inSync: true`, `diagnostics: []`, local GitFlow (`main` + `develop`), zero public remote created |
-| **Phase 1 — Spec Docs** | `PLAN.md`, `ARCHITECTURE.md`, `SYNAPSE_PROTOCOL.md`, `AI_AND_MCP.md`, `PERFORMANCE_LEDGER.md` | **PASS** | All 5 architecture & protocol specifications authored and committed |
-| **Phase 2 — Branding** | 4 concepts in `branding/concepts/`, `AppIcon.icns`, `1024`/`512` PNGs, tray SVGs, dark/light wordmarks, `docs/BRANDING.md` | **PASS** | Concept A (`Neural Core`) promoted; `AppIcon.icns` (`1.2 MB`, `ic12`), `1024×1024` & `512×512` PNGs verified |
-| **Phase 3 — Mockups** | `mockups/index.html` (9 views + 6 themes), `1440×900` dark + `ferro-light` screenshots, `docs/MOCKUPS.md` | **PASS** | All 10 `1440×900` audit frames rendered & visually verified (Knowledge Graph edge-label overlap caught & fixed) |
-| **Phase 4 M1 — Pure-Ferro Core** | `ferro check --json .`, `ferro test .`, 3-target builds, 61-envelope `UiAuditVisitor`, `plugin/` JSON lockstep | **PASS** | **`7/7` pure-Ferro tests pass in `590 ms`**; **`61/61` `audit_ok: true`**; **`12/12` JSON manifests in `0.1.0` lockstep** |
-| **Phase 4 M2 — macOS App & CLI/MCP** | `swift test`, `swift build -c release`, `scripts/bundle-macos.sh`, live CLI/MCP smoke | **PASS** | **`9/9` Swift 6 tests pass (`0` errors, `0` warnings)**; `FerroMemories.app` bundled & signed; `help --llms` `1,067 B`; `help --json` `20` verbs; MCP `tools/list` `20` tools |
-| **Phase 4 M3 — Cross-Platform Parity** | `py_compile` + self-check on Linux GTK4 host, XML parse on WinUI 3 host | **PASS** | `ferro_memories_gtk4.py` self-check (`6` themes, `9` screens, `env_blocked: true`); `FerroMemories.csproj` & `MainWindow.xaml` valid XML (native Windows/Linux runtime builds pending target OS hosts) |
+| **Pure-Ferro Check** | `ferro check --json .` | **PASS** | `{"schema_version":1,"ok":true,"diagnostics":[]}` |
+| **Pure-Ferro 5-Trap + Expanded Security TDD** | `ferro test .` | **PASS** | **`8/8` passed in `501 ms`** (`504.7 ms` wall) — includes `fm_07_expanded_redactor_and_excluded_paths` (Stripe, Slack, GCP, DB URIs, `.netrc`, `.aws/credentials`, `.kube/config`, `service-account*`) |
+| **Core 3-Target Cross-Compile** | `ferro build --plugger plugger.lock --target <t>` | **PASS** | `macos-arm64` `133.5 KB` (`610.6 ms`), `linux-aarch64` `169.2 KB` (`654.1 ms`), `windows-x86_64` `163.3 KB` (`618.1 ms`) |
+| **Live Core `stdio_ndjson` RPC** | `.build/ferro-memories-core --stdio` | **PASS** | Initial state strictly `0` atoms / `0` airlock / `0` episodes / `0` redactions; `sync_state`, `route_explain`, `redact` (`has_residual_secret: false`), `synapse_validate` (`E_RING_VIOLATION`, `E_ISOLATED_VAULT_EGRESS`, `vector_bytes_omitted: true`), `sys_controls` (`macos`/`windows`/`linux`), and **`69` `nav`/`theme` envelopes** all `audit_ok: true` |
+| **Linux GTK4 / Wayland Host** | `py_compile`, `unittest discover`, `ferro_memories_gtk4.py`, `ferro_memories_cli.py help --json` | **PASS** | **`7/7` tests passed in `0.251 s`** (SQLite WAL + FTS5 14 tables, zero seeded data, incremental JSONL `< 50 ms`, real Git drift & `refs/ferro/memories`, `.ferro-memories.toml`/`.memoriesignore`, raw `.db` zero secret scan, `libsecret` fail-closed, 3D Cairo graph, 20-verb CLI == MCP) |
+| **Windows WinUI 3 Host** | Strict XML parse (`ElementTree`) + C# static audit | **PASS (static)** | `FerroMemories.csproj` & `MainWindow.xaml` valid XML; `11/11` `.cs` files brace-balanced, zero stubs, matching `14`-table SQLite WAL schema, `Click`/`x:Name` bindings verified (native `dotnet build -r win-x64` runs on Windows CI) |
+| **Plugin Manifests & Launcher** | `plugin/` JSON validation + `plugin/runtime/ferro-memories` | **PASS** | All `11` JSON manifests valid & in `0.1.0` version lockstep; Linux launcher falls back cleanly to `ferro_memories_cli.py` |
 
-## 3. 5-Trap Adversarial Red-Team TDD & Runtime Budgets
+## 4. 5-Trap Adversarial Red-Team TDD Summary
 
-| Invariant / Benchmark | Target | Pure-Ferro Result | Swift 6 Kit/CLI Result |
+| Invariant | Target | Pure-Ferro Result | Linux Python Host Result |
 | :--- | :---: | :---: | :---: |
-| **Trap 1 — Transcript Soup** | Ingest 4 failed retries + 400 stdout lines + 1 working fix -> top-1 `FixPlaybook` | **PASS** (`fm_01`, `>= 400` noise lines stripped, `>= 3` retries folded) | **PASS** (`testTrap1...`, `5 ms`) |
-| **Trap 2 — Zombie / Stale Facts** | Modified/deleted cited file tagged `drifted(1)`/`orphaned`; superseding atom ranks `#1` | **PASS** (`fm_02`, `drifted(1)` -> `orphaned`, newer `#1`) | **PASS** (`testTrap2...`, `2 ms`) |
-| **Trap 3 — Hybrid Code + Semantic (`< 10 ms`)** | Exact token (`G004` / `src/core/router.ferro`) AND conceptual paraphrase both hit `#1` `< 10 ms` on 1,000 atoms | **PASS** (`fm_03`, `< 10 ms` local ceiling verified) | **PASS** (`testTrap3...`, pre-tokenized O(1) term-set + 128-bit n-gram index `< 10 ms` even in Debug `-Onone`) |
-| **Trap 4 — Context-Window Tax** | 1,000 large atoms, `--budget-tokens 500` -> valid `schema_version: 1` JSON, `<= 500` tok, `0` truncated cards + `<= 150`-tok priming | **PASS** (`fm_04`, verified via Node `JSON.parse`) | **PASS** (`testTrap4...` + live `briefing --budget-tokens 150` -> `128 / 150` tok) |
-| **Trap 5 — Secret, Cross-Vault & Ring-0 Leak (`must_fail`)** | AWS/GitHub/Anthropic/JWT/PEM/`.env` -> `0` secret bytes; `isolated` vault -> `0` cross-vault hits; Ring-0 Synapse egress -> `E_RING_VIOLATION` | **PASS** (`fm_05`, `10` redactions, `E_SECRET_PATH_EXCLUDED`, `0` cross-vault hits, `E_RING_VIOLATION`, `vector_bytes_omitted: true`) | **PASS** (`testTrap5...` + live CLI `route-explain .env.production` + MCP `tools/call memories_synapse` `E_RING_VIOLATION`) |
-| **Byte-Offset JSONL Sync & Rulebook `graduate`** | `< 50 ms` incremental cursor ingest + valid `.rules/` YAML frontmatter | **PASS** (`fm_06`) | **PASS** (`testByteOffsetJsonlSyncAndRulebookGraduation`, `11 ms`) |
+| **Trap 1 — Transcript Soup** | 4 failed retries + 400 stdout lines + 1 fix -> top-1 `FixPlaybook` | **PASS** (`fm_01`) | **PASS** (`test_trap1_and_incremental_jsonl_watcher`, `< 50 ms` cursor) |
+| **Trap 2 — Zombie / Stale Facts** | Modified/deleted cited file -> `drifted(1)` / `orphaned`; supersede ranks `#1` | **PASS** (`fm_02`) | **PASS** (`test_trap2_git_freshness_and_supersede`, real temp Git repo) |
+| **Trap 3 — Hybrid Code + Semantic** | Exact token + conceptual paraphrase both hit `#1` fast | **PASS** (`fm_03`, `< 10 ms`) | **PASS** (`test_trap3_and_trap4...`, FTS5 BM25F + 128-d n-gram cosine) |
+| **Trap 4 — Context-Window Tax** | Strict `--budget-tokens` whole-card packing, `0` truncated cards | **PASS** (`fm_04`) | **PASS** (`used_tokens <= 160`, `truncated_cards == 0`) |
+| **Trap 5 — Secret, Vault & Ring-0 Isolation** | Zero secret bytes, isolated vault isolation, `E_RING_VIOLATION`, `vector_bytes_omitted: true` | **PASS** (`fm_05`, `fm_07`) | **PASS** (`test_trap5...`, raw `.db` byte scan) |
+| **Trust Plasticity & Rulebook `graduate`** | Trust hierarchy, pinning, canonical `.rules/` YAML frontmatter | **PASS** (`fm_06`) | **PASS** (`graduate` verb wired in CLI/MCP) |
