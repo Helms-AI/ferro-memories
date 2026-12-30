@@ -11,7 +11,12 @@ VER="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 echo "==> [1/4] Compiling pure-Ferro MVU + cognitive core (ferro-memories-core)..."
 mkdir -p "$ROOT/.build" "$ROOT/dist" "$ROOT/plugin/runtime"
 if [ ! -f "$ROOT/plugger.lock" ]; then
-  sed 's|<FERRO_UI_ROOT>|/Users/ryan/GitHub/helms-ai/ferro-ui|g' "$ROOT/plugger.lock.example" > "$ROOT/plugger.lock"
+  if [ ! -f "$ROOT/plugger.lock.example" ]; then
+    echo "ERROR: missing $ROOT/plugger.lock and $ROOT/plugger.lock.example" >&2
+    exit 1
+  fi
+  FERRO_UI_ROOT="${FERRO_UI_ROOT:-/Users/ryan/GitHub/helms-ai/ferro-ui}"
+  sed "s|<FERRO_UI_ROOT>|${FERRO_UI_ROOT}|g" "$ROOT/plugger.lock.example" > "$ROOT/plugger.lock"
 fi
 "$FERRO_COMPILER" build --plugger "$ROOT/plugger.lock" --target macos-arm64 "$ROOT/src/app/main.ferro" -o "$ROOT/.build/ferro-memories-core"
 
@@ -68,7 +73,74 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "==> [4/4] Ad-hoc signing dist/FerroMemories.app..."
-codesign --force --deep --sign - "$APP" >/dev/null
+echo "==> [4/4] Code signing dist/FerroMemories.app and plugin runtime..."
+DEFAULT_SIGN_ID="Developer ID Application: RYAN MATTHEW HELMS (VARU69VXYA)"
+EXPECTED_TEAM_ID="VARU69VXYA"
+ENTITLEMENTS="$ROOT/hosts/macos-swiftui/FerroMemories.entitlements"
+CLI_RUNTIME="$ROOT/plugin/runtime/ferro-memories-macos-arm64"
+CORE_BIN="$CONTENTS/Resources/ferro-memories-core"
+
+if [ ! -f "$ENTITLEMENTS" ]; then
+  echo "ERROR: missing entitlements file: $ENTITLEMENTS" >&2
+  exit 1
+fi
+
+if [ -n "${FERRO_SIGN_IDENTITY:-}" ]; then
+  SIGN_ID="$FERRO_SIGN_IDENTITY"
+else
+  IDENTITIES="$(security find-identity -v -p codesigning 2>&1 || true)"
+  if printf '%s\n' "$IDENTITIES" | grep -Fq "\"$DEFAULT_SIGN_ID\""; then
+    SIGN_ID="$DEFAULT_SIGN_ID"
+  else
+    SIGN_ID="$(printf '%s\n' "$IDENTITIES" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)"
+  fi
+  if [ -z "$SIGN_ID" ]; then
+    echo "ERROR: no valid Developer ID Application signing identity found in keychain." >&2
+    echo "Install \"$DEFAULT_SIGN_ID\" or explicitly set FERRO_SIGN_IDENTITY=- for headless CI." >&2
+    exit 1
+  fi
+fi
+
+echo "    Signing identity: $SIGN_ID"
+if [ "$SIGN_ID" = "-" ]; then
+  echo "    WARNING: explicit ad-hoc signing requested (headless CI mode); skipping timestamp and Developer ID assertions."
+  codesign --force --options runtime --timestamp=none --sign "$SIGN_ID" "$CORE_BIN"
+  codesign --force --options runtime --timestamp=none --sign "$SIGN_ID" "$CLI_RUNTIME"
+  codesign --force --options runtime --timestamp=none --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$APP"
+else
+  codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$CORE_BIN"
+  codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$CLI_RUNTIME"
+  codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$APP"
+fi
+
+echo "    Verifying signatures..."
+codesign --verify --deep --strict --verbose=2 "$APP"
+codesign --verify --strict --verbose=2 "$CLI_RUNTIME"
+
+SIGN_INFO="$(codesign -dvv "$APP" 2>&1)"
+printf '%s\n' "$SIGN_INFO"
+
+if [ "$SIGN_ID" != "-" ]; then
+  if [ "$SIGN_ID" = "$DEFAULT_SIGN_ID" ]; then
+    if ! printf '%s\n' "$SIGN_INFO" | grep -Fxq "Authority=$DEFAULT_SIGN_ID"; then
+      echo "ERROR: expected Authority=$DEFAULT_SIGN_ID in codesign metadata" >&2
+      exit 1
+    fi
+    if ! printf '%s\n' "$SIGN_INFO" | grep -Fxq "TeamIdentifier=$EXPECTED_TEAM_ID"; then
+      echo "ERROR: expected TeamIdentifier=$EXPECTED_TEAM_ID in codesign metadata" >&2
+      exit 1
+    fi
+  else
+    if ! printf '%s\n' "$SIGN_INFO" | grep -Eq "^Authority=Developer ID Application:"; then
+      echo "ERROR: expected Developer ID Application Authority in codesign metadata" >&2
+      exit 1
+    fi
+    if printf '%s\n' "$SIGN_INFO" | grep -Fxq "TeamIdentifier=not set"; then
+      echo "ERROR: TeamIdentifier is not set in codesign metadata" >&2
+      exit 1
+    fi
+  fi
+fi
+
 echo "BUNDLED OK: $APP"
-ls -lh "$CONTENTS/MacOS/FerroMemories" "$CONTENTS/Resources/ferro-memories-core" "$ROOT/plugin/runtime/ferro-memories-macos-arm64"
+ls -lh "$CONTENTS/MacOS/FerroMemories" "$CORE_BIN" "$CLI_RUNTIME"
