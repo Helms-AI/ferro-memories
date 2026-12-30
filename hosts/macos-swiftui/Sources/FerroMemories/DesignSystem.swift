@@ -621,6 +621,41 @@ struct FerroSubbar<Leading: View, Trailing: View>: View {
     }
 }
 
+struct FerroSubbarTabs<T: Hashable & Identifiable>: View {
+    @Environment(\.uiTheme) private var theme
+    @Binding var selection: T
+    let options: [T]
+    let label: (T) -> String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { tab in
+                let active = selection == tab
+                let corner = max(2, theme.radiusSm - 1)
+                Button { selection = tab } label: {
+                    Text(label(tab))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(RoundedRectangle(cornerRadius: corner).fill(active ? theme.elevated : .clear))
+                        .overlay(alignment: .bottom) {
+                            if active {
+                                Rectangle().fill(theme.accent).frame(height: 2)
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: corner))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+    }
+}
+
 struct FerroScoreBar: View {
     @Environment(\.uiTheme) private var theme
     let label: String

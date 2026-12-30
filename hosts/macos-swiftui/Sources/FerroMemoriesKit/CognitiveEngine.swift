@@ -78,22 +78,41 @@ public enum CodeTokenizer {
         }
     }
 
-    /// Dual 64-bit (128-bit) char 3-gram binary vector signature for fast zero-download dense similarity.
-    public static func ngramSignature(_ text: String, maxChars: Int = 96) -> (UInt64, UInt64) {
+    /// Quad 64-bit (256-bit) char 3-gram binary vector signature for non-saturating fast similarity.
+    public static func ngramSignature(_ text: String, maxChars: Int = 96) -> (UInt64, UInt64, UInt64, UInt64) {
         let bytes = Array(text.lowercased().utf8.prefix(maxChars))
-        guard bytes.count >= 3 else { return (0, 0) }
+        guard bytes.count >= 3 else { return (0, 0, 0, 0) }
+        var m0: UInt64 = 0
         var m1: UInt64 = 0
         var m2: UInt64 = 0
+        var m3: UInt64 = 0
         for i in 0..<(bytes.count - 2) {
             let a = UInt64(bytes[i])
             let b = UInt64(bytes[i + 1])
             let c = UInt64(bytes[i + 2])
-            let h1 = (a &* 31 ^ b &* 131 ^ c &* 257) & 63
-            let h2 = (a &* 59 ^ b &* 193 ^ c &* 311) & 63
-            m1 |= (1 << h1)
-            m2 |= (1 << h2)
+            let h = (a &* 31 ^ b &* 131 ^ c &* 257) & 255
+            let bit: UInt64 = 1 << (h & 63)
+            switch h >> 6 {
+            case 0: m0 |= bit
+            case 1: m1 |= bit
+            case 2: m2 |= bit
+            default: m3 |= bit
+            }
         }
-        return (m1, m2)
+        return (m0, m1, m2, m3)
+    }
+
+    public static func jaccard256(_ a: (UInt64, UInt64, UInt64, UInt64), _ b: (UInt64, UInt64, UInt64, UInt64)) -> Double {
+        let inter = (a.0 & b.0).nonzeroBitCount
+            + (a.1 & b.1).nonzeroBitCount
+            + (a.2 & b.2).nonzeroBitCount
+            + (a.3 & b.3).nonzeroBitCount
+        let uni = (a.0 | b.0).nonzeroBitCount
+            + (a.1 | b.1).nonzeroBitCount
+            + (a.2 | b.2).nonzeroBitCount
+            + (a.3 | b.3).nonzeroBitCount
+        guard uni > 0 else { return 0.0 }
+        return Double(inter) / Double(uni)
     }
 
     public static func jaccard128(_ a: (UInt64, UInt64), _ b: (UInt64, UInt64)) -> Double {
@@ -112,7 +131,7 @@ public final class BrainStore: @unchecked Sendable {
         let pathTerms: Set<String>
         let normTokenSet: Set<String>
         let cardTokens: Int
-        let ngramSig: (UInt64, UInt64)
+        let ngramSig: (UInt64, UInt64, UInt64, UInt64)
 
         init(atom: MemoryAtom) {
             self.titleTerms = Set(CodeTokenizer.tokenize(atom.title))
@@ -121,9 +140,9 @@ public final class BrainStore: @unchecked Sendable {
             self.pathTerms = Set(CodeTokenizer.tokenize(atom.citedPaths.joined(separator: " ")))
             self.normTokenSet = MemoryAdmissionClassifier.normalizedTokenSet("\(atom.title) \(atom.summary)")
             self.cardTokens = atom.compactCardTokens
-            let tSig = CodeTokenizer.ngramSignature(atom.title, maxChars: 96)
-            let sSig = CodeTokenizer.ngramSignature(atom.summary, maxChars: 96)
-            self.ngramSig = (tSig.0 | sSig.0, tSig.1 | sSig.1)
+            let tSig = CodeTokenizer.ngramSignature(atom.title, maxChars: 64)
+            let sSig = CodeTokenizer.ngramSignature(atom.summary, maxChars: 64)
+            self.ngramSig = (tSig.0 | sSig.0, tSig.1 | sSig.1, tSig.2 | sSig.2, tSig.3 | sSig.3)
         }
     }
 
@@ -1238,7 +1257,7 @@ public final class BrainStore: @unchecked Sendable {
                 }
             }
             for i in snapshotEntries.indices where !candidateFlags[i] {
-                if CodeTokenizer.jaccard128(qSig, snapshotEntries[i].ngramSig) >= 0.35 {
+                if CodeTokenizer.jaccard256(qSig, snapshotEntries[i].ngramSig) >= 0.35 {
                     candidateFlags[i] = true
                 }
             }
@@ -1363,7 +1382,7 @@ public final class BrainStore: @unchecked Sendable {
         lowActiveErr: String,
         qTokens: [String],
         qAliases: [String],
-        qSig: (UInt64, UInt64),
+        qSig: (UInt64, UInt64, UInt64, UInt64),
         quantizedQuery: (quantized: [Int8], scale: Float)?,
         atomVector: (quantized: [Int8], scale: Float)?,
         spreadBoost: Double,
@@ -1385,7 +1404,7 @@ public final class BrainStore: @unchecked Sendable {
             if entry.titleTerms.contains(alias) || entry.summaryTerms.contains(alias) { hits += fieldWeights.summary }
         }
         let bm25 = min(1.0, hits / maxHits)
-        let ngramScore = CodeTokenizer.jaccard128(qSig, entry.ngramSig)
+        let ngramScore = CodeTokenizer.jaccard256(qSig, entry.ngramSig)
         let vector: Double
         if let qv = quantizedQuery, let av = atomVector {
             let denseCos = max(0.0, SIMDVectorMath.cosineSimilarityInt8(qv.quantized, scaleA: qv.scale, av.quantized, scaleB: av.scale))

@@ -11,6 +11,36 @@ public enum OverviewTab: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
+public enum ActivitySleepTab: String, CaseIterable, Identifiable, Sendable {
+    case engineHygiene = "Engine & Hygiene"
+    case remPolicy = "REM & Policy"
+    case liveStream = "Live Stream"
+
+    public var id: String { rawValue }
+}
+
+public enum SynapseTab: String, CaseIterable, Identifiable, Sendable {
+    case airlockTrust = "Airlock & Trust"
+    case peersTransports = "Peers & Transports"
+
+    public var id: String { rawValue }
+}
+
+public enum VaultsTab: String, CaseIterable, Identifiable, Sendable {
+    case rulesPolicy = "Rules & Policy"
+    case simulator = "Rule Simulator"
+
+    public var id: String { rawValue }
+}
+
+public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
+    case workspace = "Appearance & Workspace"
+    case cliMcp = "CLI & MCP"
+    case auditLog = "Audit Log"
+
+    public var id: String { rawValue }
+}
+
 public enum AppPillar: String, CaseIterable, Identifiable, Sendable {
     case overview = "brain_overview"
     case graph = "knowledge_graph"
@@ -117,9 +147,10 @@ enum HelpCatalog {
         2. `ferro-memories search --query "<q>" --budget-tokens 600` (whole compact cards, 0 truncated)
         3. `ferro-memories get --id <atom_id>` (expand full body + Hebbian reinforce)
 
-        ## All 20 Verbs (1:1 MCP tool = `memories_<verb>`)
+        ## All 23 Verbs (1:1 MCP tool = `memories_<verb>`)
         Read:   status | briefing | search | get | why | fix | route-explain | help --json | help --llms
         Write:  sync | watch | remember | supersede | pin | forget | graduate | sleep
+        Adapt:  tune | hygiene | feedback
         Mesh:   synapse (status|airlock|stage|approve|reject|pair|peers|push|pull|ask|transports)
         Modes:  tui | mcp
 
@@ -175,6 +206,10 @@ final class FerroMemoriesAppModel {
 
     // Overview + Remember / Edit / Supersede / Forget Atom CRUD
     var overviewTab: OverviewTab = .assistant
+    var activitySleepTab: ActivitySleepTab = .engineHygiene
+    var synapseTab: SynapseTab = .airlockTrust
+    var vaultsTab: VaultsTab = .rulesPolicy
+    var settingsTab: SettingsTab = .workspace
     var memoriesPage: Int = 0
     var overviewKindFilter: String = "All" {
         didSet {
