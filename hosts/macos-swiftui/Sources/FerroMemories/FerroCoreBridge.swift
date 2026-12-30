@@ -408,7 +408,12 @@ final class FerroMemoriesAppModel {
 
     var primingCue: PrimingCue {
         _ = dataRevision
-        return store.buildPrimingCue(context: workingContext, budgetTokens: 150)
+        var ctx = workingContext
+        if ctx.repoSlug.isEmpty || ctx.repoSlug == "/" {
+            let fallback = repoDisplayName
+            if fallback != "No repo open" { ctx.repoSlug = fallback }
+        }
+        return store.buildPrimingCue(context: ctx, budgetTokens: 150)
     }
 
     var noiseStrippedTotal: Int {
@@ -417,13 +422,24 @@ final class FerroMemoriesAppModel {
 
     var averageIngestLatencyMs: Double? {
         guard !liveIngestEvents.isEmpty else { return nil }
-        return liveIngestEvents.reduce(0.0) { $0 + $1.latencyMs } / Double(liveIngestEvents.count)
+        let sample = liveIngestEvents.prefix(25).map(\.latencyMs).sorted()
+        let mid = sample.count / 2
+        if sample.count % 2 == 0 {
+            return (sample[mid - 1] + sample[mid]) / 2.0
+        }
+        return sample[mid]
     }
 
     var repoDisplayName: String {
         let slug = workingContext.repoSlug.trimmingCharacters(in: .whitespacesAndNewlines)
-        if slug.isEmpty || slug == "/" { return "No repo open" }
-        return slug
+        if !slug.isEmpty && slug != "/" { return slug }
+        if let recentIngest = liveIngestEvents.first(where: { !$0.repoSlug.isEmpty && $0.repoSlug != "/" })?.repoSlug {
+            return recentIngest
+        }
+        if let recentAtom = atoms.first(where: { !$0.repoSlug.isEmpty && $0.repoSlug != "/" })?.repoSlug {
+            return recentAtom
+        }
+        return "No repo open"
     }
 
     var isTrayActive: Bool {

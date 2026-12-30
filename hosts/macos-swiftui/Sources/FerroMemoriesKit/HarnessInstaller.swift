@@ -202,8 +202,13 @@ public enum HarnessInstaller {
                 }
             } else {
                 if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    if let servers = root[lay.jsonRootKey] as? [String: Any], servers[serverKey] != nil {
-                        return true
+                    if let servers = root[lay.jsonRootKey] as? [String: Any] {
+                        if servers[serverKey] != nil { return true }
+                        if lay.jsonRootKey == "mcp",
+                           let nested = servers["servers"] as? [String: Any],
+                           nested[serverKey] != nil {
+                            return true
+                        }
                     }
                     if let servers = root["mcpServers"] as? [String: Any], servers[serverKey] != nil {
                         return true
@@ -275,11 +280,13 @@ public enum HarnessInstaller {
                 if options.includeMcp {
                     var servers = (root[lay.jsonRootKey] as? [String: Any]) ?? [:]
                     if lay.jsonRootKey == "mcp" {
-                        servers[serverKey] = [
+                        // OpenCode v2.2.5 reads MCP servers from mcp.servers.<name>
+                        var nested = (servers["servers"] as? [String: Any]) ?? [:]
+                        nested[serverKey] = [
                             "type": "local",
                             "command": [options.serverCommand] + options.serverArgs,
-                            "enabled": true,
                         ]
+                        servers["servers"] = nested
                     } else {
                         servers[serverKey] = [
                             "command": options.serverCommand,
@@ -321,6 +328,43 @@ public enum HarnessInstaller {
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hookFile.path)
             hookInstalled = hookFile.path
             changed.append(hookFile.path)
+
+            if lay.id == "claude" {
+                let settingsURL = options.homeDirectory.appendingPathComponent(".claude/settings.json")
+                _ = try createBackupIfExists(for: settingsURL)
+                var settingsObj: [String: Any] = [:]
+                if fm.fileExists(atPath: settingsURL.path) {
+                    let raw = try Data(contentsOf: settingsURL)
+                    guard let parsed = try JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
+                        throw HarnessInstallerError.malformedConfig(settingsURL.path)
+                    }
+                    settingsObj = parsed
+                }
+                var hooksObj = (settingsObj["hooks"] as? [String: Any]) ?? [:]
+                var sessionStart = (hooksObj["SessionStart"] as? [[String: Any]]) ?? []
+                let alreadyRegistered = sessionStart.contains { entry in
+                    guard let inner = entry["hooks"] as? [[String: Any]] else { return false }
+                    return inner.contains { ($0["command"] as? String)?.contains("ferro-memories-session-start.sh") == true }
+                }
+                if !alreadyRegistered {
+                    sessionStart.append([
+                        "hooks": [
+                            [
+                                "type": "command",
+                                "command": hookFile.path,
+                                "timeout": 10,
+                                "statusMessage": "Priming FerroMemories context...",
+                            ]
+                        ]
+                    ])
+                    hooksObj["SessionStart"] = sessionStart
+                    settingsObj["hooks"] = hooksObj
+                    let out = try JSONSerialization.data(withJSONObject: settingsObj, options: [.prettyPrinted, .sortedKeys])
+                    try fm.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try out.write(to: settingsURL, options: .atomic)
+                    changed.append(settingsURL.path)
+                }
+            }
         }
 
         let diff = SmartAutoDetect.diffPreviewFor(
@@ -362,6 +406,10 @@ public enum HarnessInstaller {
                 if var root = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] {
                     if var servers = root[lay.jsonRootKey] as? [String: Any] {
                         servers.removeValue(forKey: serverKey)
+                        if lay.jsonRootKey == "mcp", var nested = servers["servers"] as? [String: Any] {
+                            nested.removeValue(forKey: serverKey)
+                            servers["servers"] = nested
+                        }
                         root[lay.jsonRootKey] = servers
                     }
                     let outData = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
@@ -369,6 +417,28 @@ public enum HarnessInstaller {
                 }
             }
             changed.append(lay.configURL.path)
+        }
+
+        if lay.id == "claude" {
+            let settingsURL = homeDirectory.appendingPathComponent(".claude/settings.json")
+            if fm.fileExists(atPath: settingsURL.path),
+               let raw = try? Data(contentsOf: settingsURL),
+               var settingsObj = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
+               var hooksObj = settingsObj["hooks"] as? [String: Any],
+               let sessionStart = hooksObj["SessionStart"] as? [[String: Any]] {
+                let filtered = sessionStart.filter { entry in
+                    guard let inner = entry["hooks"] as? [[String: Any]] else { return true }
+                    return !inner.contains { ($0["command"] as? String)?.contains("ferro-memories-session-start.sh") == true }
+                }
+                if filtered.count != sessionStart.count {
+                    _ = try createBackupIfExists(for: settingsURL)
+                    hooksObj["SessionStart"] = filtered
+                    settingsObj["hooks"] = hooksObj
+                    let out = try JSONSerialization.data(withJSONObject: settingsObj, options: [.prettyPrinted, .sortedKeys])
+                    try out.write(to: settingsURL, options: .atomic)
+                    changed.append(settingsURL.path)
+                }
+            }
         }
 
         if fm.fileExists(atPath: lay.skillsDirURL.path) {

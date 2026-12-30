@@ -692,4 +692,80 @@ final class ProductionStorageTests: XCTestCase {
         store.deleteSecret(account: acct)
         XCTAssertFalse(store.hasSecret(account: acct))
     }
+
+    func testCodexV180PayloadUnwrappingAndRepoSlugExtraction() {
+        let lines = [
+            #"{"type":"session_meta","payload":{"cwd":"/Users/dev/GitHub/Helms-AI/ferro-memories","git":{"repository_url":"https://github.com/Helms-AI/ferro-memories.git","branch":"develop"}}}"#,
+            #"{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"System instruction developer noise"}]}}"#,
+            #"{"type":"response_item","payload":{"type":"reasoning","summary":[{"text":"internal thought"}]}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"command\":\"swift test --package-path hosts/macos-swiftui\"}"}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call_output","output":[{"type":"input_text","text":"Process exited with code 1\nerror: G004 digest mismatch in plugger.lock"}]}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call_output","output":[{"type":"input_text","text":"Process exited with code 0\nExecuted 34 tests, with 0 failures"}]}}"#,
+        ]
+        let turns = HarnessWatcherService.extractTurns(fromLines: lines, harnessId: "codex", repoSlug: "")
+        let fixes = turns.filter(\.verifiedFix)
+        XCTAssertEqual(fixes.count, 1)
+        XCTAssertEqual(fixes[0].repoSlug, "Helms-AI/ferro-memories")
+        XCTAssertEqual(fixes[0].errorSig, "G004")
+        XCTAssertEqual(fixes[0].citedPath, "plugger.lock")
+        XCTAssertFalse(turns.contains(where: { $0.rawOutput.contains("System instruction developer noise") }))
+        XCTAssertFalse(turns.contains(where: { $0.rawOutput.contains("internal thought") }))
+
+        // Codex exec_command boilerplate must be stripped from promoted FixPlaybooks
+        let noisyCodex = [
+            #"{"type":"session_meta","payload":{"cwd":"/Users/dev/GitHub/Helms-AI/workshop"}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call_output","output":[{"type":"input_text","text":"Script completed Wall time 5.1 seconds Output: {\"chunk_id\":\"aa05\",\"output\":\"Process exited with code 1\nFAIL internal/mcp/resources.go\"}"}]}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call_output","output":[{"type":"input_text","text":"Script completed Wall time 1.2 seconds Output: Warning: truncated output (original token count: 826) Total output lines: 87\nPASS internal/mcp/resources.go"}]}}"#,
+        ]
+        let cleanTurns = HarnessWatcherService.extractTurns(fromLines: noisyCodex, harnessId: "codex", repoSlug: "")
+        let cleanFixes = cleanTurns.filter(\.verifiedFix)
+        XCTAssertEqual(cleanFixes.count, 1)
+        XCTAssertFalse(cleanFixes[0].title.contains("Script completed"))
+        XCTAssertFalse(cleanFixes[0].title.contains("chunk_id"))
+        XCTAssertTrue(cleanFixes[0].title.contains("internal/mcp/resources.go"))
+    }
+
+    func testClaudeSettingsHookAndOpenCodeServersV2InstallUninstall() throws {
+        let tmpHome = try makeTempDir("fm_harness_hooks")
+        defer { try? FileManager.default.removeItem(at: tmpHome) }
+
+        // Pre-seed Claude settings.json with an existing SessionStart hook
+        let claudeDir = tmpHome.appendingPathComponent(".claude")
+        try FileManager.default.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+        let settingsURL = claudeDir.appendingPathComponent("settings.json")
+        let initialSettings = #"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo existing-hook"}]}]}}"#
+        try Data(initialSettings.utf8).write(to: settingsURL)
+
+        let opts = HarnessInstallOptions(
+            includeMcp: true,
+            includeSkill: true,
+            includePrimingHook: true,
+            serverCommand: "/Users/test/.local/bin/ferro-memories",
+            homeDirectory: tmpHome
+        )
+        _ = try HarnessInstaller.install(harnessId: "claude", options: opts)
+        _ = try HarnessInstaller.install(harnessId: "claude", options: opts) // idempotent
+
+        let settingsAfter = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any])
+        let hooks = try XCTUnwrap(settingsAfter["hooks"] as? [String: Any])
+        let sessionStart = try XCTUnwrap(hooks["SessionStart"] as? [[String: Any]])
+        XCTAssertEqual(sessionStart.count, 2) // existing + ferro-memories (not duplicated!)
+
+        // Uninstall removes ferro-memories hook while preserving existing hook
+        _ = try HarnessInstaller.uninstall(harnessId: "claude", homeDirectory: tmpHome)
+        let settingsUninstalled = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any])
+        let sessionAfterUninstall = try XCTUnwrap((settingsUninstalled["hooks"] as? [String: Any])?["SessionStart"] as? [[String: Any]])
+        XCTAssertEqual(sessionAfterUninstall.count, 1)
+
+        // OpenCode v2.2.5 writes under mcp.servers.<name>
+        _ = try HarnessInstaller.install(harnessId: "opencode", options: opts)
+        XCTAssertTrue(HarnessInstaller.isInstalled(harnessId: "opencode", homeDirectory: tmpHome))
+        let ocURL = tmpHome.appendingPathComponent(".config/opencode/opencode.json")
+        let ocObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: ocURL)) as? [String: Any])
+        let ocMcp = try XCTUnwrap(ocObj["mcp"] as? [String: Any])
+        let ocServers = try XCTUnwrap(ocMcp["servers"] as? [String: Any])
+        XCTAssertNotNil(ocServers["ferro-memories"])
+        _ = try HarnessInstaller.uninstall(harnessId: "opencode", homeDirectory: tmpHome)
+        XCTAssertFalse(HarnessInstaller.isInstalled(harnessId: "opencode", homeDirectory: tmpHome))
+    }
 }

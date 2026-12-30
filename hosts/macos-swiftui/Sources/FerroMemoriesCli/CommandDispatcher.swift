@@ -347,9 +347,10 @@ public final class CommandDispatcher: @unchecked Sendable {
             let path = args["path"] ?? ""
             let routerWithRepo = MemoryRouter.loadWithRepoPolicy(repoRoot: repoURL, base: store.router)
             let liveCtx = GitFreshnessEngine.detectLiveWorkingContext(repoRoot: repoURL)
+            let inferredOrg = liveCtx.repoSlug.split(separator: "/").first.map(String.init) ?? ""
             let trace = routerWithRepo.routeExplain(
                 path: path,
-                gitOrg: args["git_org"] ?? "",
+                gitOrg: args["git_org"] ?? inferredOrg,
                 branch: args["branch"] ?? liveCtx.branch,
                 harness: args["harness"] ?? harness.lowercased(),
                 kind: AtomKind(rawValue: args["kind"] ?? "FixPlaybook") ?? .fixPlaybook

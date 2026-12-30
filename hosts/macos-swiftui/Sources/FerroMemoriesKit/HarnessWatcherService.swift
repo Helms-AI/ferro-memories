@@ -44,6 +44,18 @@ public enum HarnessWatcherService {
         pattern: "(?m)^\\s*(?:Created At|Completed At|Updated At|Timestamp):\\s*[^\\n]+$",
         options: [.caseInsensitive]
     )
+    private static let codexScriptHeaderRegex = try? NSRegularExpression(
+        pattern: "(?i)Script completed\\s+Wall time\\s+[0-9.]+\\s+seconds\\s+Output:\\s*",
+        options: []
+    )
+    private static let codexTruncatedWarningRegex = try? NSRegularExpression(
+        pattern: "(?i)Warning:\\s*truncated output\\s*\\([^)]*\\)\\s*Total output lines:\\s*[0-9]+\\s*",
+        options: []
+    )
+    private static let codexChunkJsonRegex = try? NSRegularExpression(
+        pattern: "^\\{\\s*\"chunk_id\"\\s*:[\\s\\S]*?\"output\"\\s*:\\s*\"?",
+        options: []
+    )
     private static let uuidRegex = try? NSRegularExpression(
         pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
         options: []
@@ -161,11 +173,45 @@ public enum HarnessWatcherService {
             let range = NSRange(current.startIndex..<current.endIndex, in: current)
             current = rx.stringByReplacingMatches(in: current, options: [], range: range, withTemplate: "")
         }
+        if let rx = codexScriptHeaderRegex {
+            let range = NSRange(current.startIndex..<current.endIndex, in: current)
+            current = rx.stringByReplacingMatches(in: current, options: [], range: range, withTemplate: "")
+        }
+        if let rx = codexChunkJsonRegex {
+            let range = NSRange(current.startIndex..<current.endIndex, in: current)
+            current = rx.stringByReplacingMatches(in: current, options: [], range: range, withTemplate: "")
+        }
+        if let rx = codexTruncatedWarningRegex {
+            let range = NSRange(current.startIndex..<current.endIndex, in: current)
+            current = rx.stringByReplacingMatches(in: current, options: [], range: range, withTemplate: "")
+        }
         // Collapse repeated whitespace left by stripped wrapper blocks
         let lines = current.split(separator: "\n", omittingEmptySubsequences: true)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.hasPrefix("<SYSTEM_MESSAGE") && !$0.hasPrefix("</SYSTEM_MESSAGE") }
         return lines.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Reads line 1 (`session_meta`) of a Codex rollout JSONL to recover `org/repo` on incremental chunks.
+    public static func inferRepoSlugFromSessionHeader(at url: URL, harnessId: String) -> String {
+        guard harnessId == "codex" || harnessId == "claude",
+              let handle = try? FileHandle(forReadingFrom: url) else {
+            return ""
+        }
+        defer { try? handle.close() }
+        guard let headData = try? handle.read(upToCount: 16 * 1024), !headData.isEmpty else {
+            return ""
+        }
+        let text = String(decoding: headData, as: UTF8.self)
+        for rawLine in text.split(separator: "\n").prefix(5) {
+            guard let d = rawLine.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else {
+                continue
+            }
+            let rec = parseStructuredRecord(obj, harnessId: harnessId)
+            if !rec.inferredRepoSlug.isEmpty { return rec.inferredRepoSlug }
+        }
+        return ""
     }
 
     /// Parses structured Claude Code, Codex CLI, Antigravity, OpenCode, and Cursor JSONL lines
@@ -187,6 +233,7 @@ public enum HarnessWatcherService {
         var turns: [EpisodicTurn] = []
         var pendingFailure: PendingFailure?
         var runningOffset = startOffset
+        var sessionRepoSlug = repoSlug
 
         for (idx, rawLine) in lines.enumerated() {
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -203,7 +250,7 @@ public enum HarnessWatcherService {
                 turns.append(EpisodicTurn(
                     id: "\(harnessId)_\(runningOffset)_\(idx)",
                     harnessId: harnessId,
-                    repoSlug: repoSlug,
+                    repoSlug: sessionRepoSlug,
                     title: String(folded.prefix(90)),
                     rawOutput: folded,
                     verifiedFix: verified,
@@ -215,11 +262,31 @@ public enum HarnessWatcherService {
             }
 
             let parsed = parseStructuredRecord(obj, harnessId: harnessId)
+            if !parsed.inferredRepoSlug.isEmpty {
+                sessionRepoSlug = parsed.inferredRepoSlug
+            }
+            if parsed.skipRecord {
+                continue
+            }
+            let effectiveRepo = sessionRepoSlug
             let cleanedText = stripWrapperNoise(parsed.text)
             let wasWrapperOnly = !parsed.text.isEmpty && cleanedText.isEmpty
             let errSig = parsed.errorSig.isEmpty ? extractErrorSig(from: cleanedText) : parsed.errorSig
             let cited = parsed.citedPath.isEmpty ? extractCitedPath(from: cleanedText) : parsed.citedPath
             let folded = foldLargeOutput(cleanedText)
+
+            // Capture command/path metadata from tool-call invocations even when there is no stdout yet.
+            if !parsed.command.isEmpty && parsed.exitCode == nil && !parsed.isToolResult && !parsed.isError {
+                if let prev = pendingFailure {
+                    pendingFailure = PendingFailure(
+                        command: parsed.command,
+                        errorSig: prev.errorSig,
+                        citedPath: cited.isEmpty ? prev.citedPath : cited,
+                        summary: prev.summary,
+                        retries: prev.retries
+                    )
+                }
+            }
 
             // Never promote empty wrapper noise (`<SYSTEM_MESSAGE>` / timestamps) as a FixPlaybook.
             if wasWrapperOnly && parsed.command.isEmpty && parsed.exitCode == nil {
@@ -248,7 +315,7 @@ public enum HarnessWatcherService {
                     turns.append(EpisodicTurn(
                         id: "\(harnessId)_\(runningOffset)_\(idx)",
                         harnessId: harnessId,
-                        repoSlug: repoSlug,
+                        repoSlug: effectiveRepo,
                         title: parsed.command.isEmpty ? "Failed command (exit \(exitCode))" : "Failed: \(String(parsed.command.prefix(64)))",
                         rawOutput: folded,
                         verifiedFix: false,
@@ -275,7 +342,7 @@ public enum HarnessWatcherService {
                     turns.append(EpisodicTurn(
                         id: "\(harnessId)_fix_\(runningOffset)_\(idx)",
                         harnessId: harnessId,
-                        repoSlug: repoSlug,
+                        repoSlug: effectiveRepo,
                         title: title,
                         rawOutput: summary,
                         verifiedFix: true,
@@ -303,13 +370,18 @@ public enum HarnessWatcherService {
                 pendingFailure = nil
                 let fixErr = prev?.errorSig ?? errSig
                 let fixPath = cited.isEmpty ? (prev?.citedPath ?? "") : cited
-                let title = parsed.title.isEmpty
-                    ? "VERIFIED FIX (\(fixErr)): \(String(folded.prefix(64)))"
-                    : parsed.title
+                let title: String
+                if !parsed.title.isEmpty {
+                    title = parsed.title
+                } else if !fixPath.isEmpty {
+                    title = "VERIFIED FIX (\(fixErr)): resolved in \(fixPath)"
+                } else {
+                    title = "VERIFIED FIX (\(fixErr)): \(String(folded.prefix(64)))"
+                }
                 turns.append(EpisodicTurn(
                     id: "\(harnessId)_fix_\(runningOffset)_\(idx)",
                     harnessId: harnessId,
-                    repoSlug: repoSlug,
+                    repoSlug: effectiveRepo,
                     title: title,
                     rawOutput: folded,
                     verifiedFix: true,
@@ -325,7 +397,7 @@ public enum HarnessWatcherService {
                 turns.append(EpisodicTurn(
                     id: "\(harnessId)_corr_\(runningOffset)_\(idx)",
                     harnessId: harnessId,
-                    repoSlug: repoSlug,
+                    repoSlug: effectiveRepo,
                     title: "Correction: \(String(folded.prefix(72)))",
                     rawOutput: folded,
                     verifiedFix: false,
@@ -341,7 +413,7 @@ public enum HarnessWatcherService {
                 turns.append(EpisodicTurn(
                     id: "\(harnessId)_\(runningOffset)_\(idx)",
                     harnessId: harnessId,
-                    repoSlug: repoSlug,
+                    repoSlug: effectiveRepo,
                     title: parsed.title.isEmpty ? String(folded.prefix(90)) : parsed.title,
                     rawOutput: folded,
                     verifiedFix: false,
@@ -367,12 +439,77 @@ public enum HarnessWatcherService {
         var verifiedHint: Bool = false
         var errorSig: String = ""
         var citedPath: String = ""
+        var inferredRepoSlug: String = ""
+        var skipRecord: Bool = false
     }
 
-    private static func parseStructuredRecord(_ obj: [String: Any], harnessId: String) -> ParsedRecord {
+    private static let ignoredEventTypes: Set<String> = [
+        "world_state", "compacted", "reasoning",
+        "api-request", "api-request-blob", "api-request-shape", "api-request-route",
+        "file-history-snapshot", "last-prompt", "atis-latch", "queue-operation",
+        "attachment", "tools-used", "custom-title", "agent-name",
+    ]
+
+    private static func repoSlugFromGitOrCwd(gitURL: String?, cwd: String?) -> String {
+        if let raw = gitURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let stripped = raw
+                .replacingOccurrences(of: ".git", with: "")
+                .replacingOccurrences(of: "git@github.com:", with: "")
+            let comps = stripped.split(separator: "/").map(String.init)
+            if comps.count >= 2 {
+                return "\(comps[comps.count - 2])/\(comps[comps.count - 1])"
+            }
+        }
+        if let rawCwd = cwd?.trimmingCharacters(in: .whitespacesAndNewlines), !rawCwd.isEmpty {
+            let comps = rawCwd.split(separator: "/").map(String.init)
+            if comps.count >= 2 {
+                let candidate = "\(comps[comps.count - 2])/\(comps[comps.count - 1])"
+                return isNoisePathComponent(String(comps.last ?? "")) ? "" : candidate
+            }
+        }
+        return ""
+    }
+
+    private static func parseStructuredRecord(_ rawObj: [String: Any], harnessId: String) -> ParsedRecord {
         var rec = ParsedRecord()
-        let type = (obj["type"] as? String ?? "").lowercased()
+        let outerType = (rawObj["type"] as? String ?? "").lowercased()
+        if ignoredEventTypes.contains(outerType) {
+            rec.skipRecord = true
+            return rec
+        }
+
+        // Codex v0.180.0 wraps session records inside `payload`
+        let obj: [String: Any]
+        if (outerType == "response_item" || outerType == "session_meta" || outerType == "turn_context"),
+           let payload = rawObj["payload"] as? [String: Any] {
+            obj = payload
+            if outerType == "session_meta" || outerType == "turn_context" {
+                let gitURL = (payload["git"] as? [String: Any])?["repository_url"] as? String
+                let cwd = payload["cwd"] as? String
+                rec.inferredRepoSlug = repoSlugFromGitOrCwd(gitURL: gitURL, cwd: cwd)
+                rec.skipRecord = true
+                return rec
+            }
+        } else {
+            obj = rawObj
+        }
+
+        if let cwd = obj["cwd"] as? String ?? rawObj["cwd"] as? String, rec.inferredRepoSlug.isEmpty {
+            let slug = repoSlugFromGitOrCwd(gitURL: nil, cwd: cwd)
+            if !slug.isEmpty { rec.inferredRepoSlug = slug }
+        }
+
+        let type = (obj["type"] as? String ?? outerType).lowercased()
+        if ignoredEventTypes.contains(type) {
+            rec.skipRecord = true
+            return rec
+        }
+
         let role = (obj["role"] as? String ?? (obj["message"] as? [String: Any])?["role"] as? String ?? "").lowercased()
+        if role == "developer" || role == "system" {
+            rec.skipRecord = true
+            return rec
+        }
         rec.role = role
 
         if let exit = obj["exit_code"] as? Int {
@@ -429,7 +566,7 @@ public enum HarnessWatcherService {
             }
         }
 
-        if type == "function_call_output" || type == "tool_result" {
+        if type == "function_call_output" || type == "custom_tool_call_output" || type == "tool_result" {
             rec.isToolResult = true
             if let ec = rec.exitCode {
                 rec.isError = (ec != 0)
@@ -439,9 +576,9 @@ public enum HarnessWatcherService {
             }
         }
 
-        if type == "function_call" {
+        if type == "function_call" || type == "custom_tool_call" {
             if let name = obj["name"] as? String { rec.title = name }
-            if let argsStr = obj["arguments"] as? String,
+            if let argsStr = (obj["arguments"] as? String) ?? (obj["input"] as? String),
                let argsData = argsStr.data(using: .utf8),
                let argsObj = try? JSONSerialization.jsonObject(with: argsData) as? [String: Any] {
                 if let cmd = argsObj["command"] as? String { rec.command = cmd }

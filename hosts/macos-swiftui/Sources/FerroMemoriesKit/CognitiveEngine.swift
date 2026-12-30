@@ -755,19 +755,22 @@ public final class BrainStore: @unchecked Sendable {
             guard !text.isEmpty else { return 0 }
             let newOffset = cursor + UInt64(usableChunk.count)
             let lines = text.split(separator: "\n").map(String.init)
+            let effectiveRepo = repoSlug.isEmpty
+                ? HarnessWatcherService.inferRepoSlugFromSessionHeader(at: canonicalURL, harnessId: harnessId)
+                : repoSlug
             let turns = HarnessWatcherService.extractTurns(
                 fromLines: lines,
                 harnessId: harnessId,
-                repoSlug: repoSlug,
+                repoSlug: effectiveRepo,
                 startOffset: cursor
             )
             let report = ingestSession(turns, notify: false)
-            try? sqlite.setCursor(path: key, offset: newOffset, harnessId: harnessId, repoSlug: repoSlug, notify: false)
+            try? sqlite.setCursor(path: key, offset: newOffset, harnessId: harnessId, repoSlug: effectiveRepo, notify: false)
             let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
             try? sqlite.recordIngestEvent(IngestEvent(
                 harnessId: harnessId,
                 sourcePath: key,
-                repoSlug: repoSlug,
+                repoSlug: effectiveRepo,
                 linesRead: lines.count,
                 bytesRead: usableChunk.count,
                 episodesCount: turns.count,

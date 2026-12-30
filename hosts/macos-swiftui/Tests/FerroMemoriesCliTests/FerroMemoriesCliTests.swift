@@ -146,6 +146,14 @@ final class FerroMemoriesCliTests: XCTestCase {
         let routeEnv = dispatcher.dispatch(command: "route-explain", args: ["path": "/repo/.env.production"])
         XCTAssertTrue(routeEnv.ok)
         XCTAssertTrue(routeEnv.json.contains("E_SECRET_PATH_EXCLUDED"))
+
+        // Auto-infer git_org from remote URL when omitted
+        _ = GitFreshnessEngine.runGit(["init"], in: tmpRepo)
+        _ = GitFreshnessEngine.runGit(["remote", "add", "origin", "https://github.com/Helms-AI/ferro-memories.git"], in: tmpRepo)
+        let repoRoute = dispatcher.dispatch(command: "route-explain", args: ["path": "src/core/router.ferro", "repo": tmpRepo.path])
+        XCTAssertTrue(repoRoute.ok)
+        XCTAssertTrue(repoRoute.json.contains("\"vault_id\":\"helms-ai\""), "Unexpected route: \(repoRoute.json)")
+        XCTAssertTrue(repoRoute.json.contains("\"ring\":2"), "Unexpected route: \(repoRoute.json)")
     }
 
     func testMcpJsonRpcInitializeToolsListAnd1To1Calls() throws {
@@ -189,5 +197,51 @@ final class FerroMemoriesCliTests: XCTestCase {
         let gradResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"memories_graduate","arguments":{"id":"atom_g004_live"}}}"#))
         XCTAssertTrue(gradResp.contains("rulebook_markdown"))
         XCTAssertTrue(gradResp.contains("graduated-atom_g004_live.md"))
+    }
+
+    func testMcpProtocolNegotiationTypedSchemasClientAttributionAndLists() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("fm-mcp-proto-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let auditURL = tmpDir.appendingPathComponent("audit.jsonl")
+        let store = BrainStore(persistenceURL: tmpDir.appendingPathComponent("brain.db"), seedDemoData: false)
+        let dispatcher = CommandDispatcher(store: store, auditURL: auditURL)
+        let mcp = McpServer(dispatcher: dispatcher)
+
+        // Echo supported newer protocolVersion and capture clientInfo.name
+        let initResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"claude-code","version":"2.1.358"}}}"#))
+        let initObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(initResp.utf8)) as? [String: Any])
+        let initRes = try XCTUnwrap(initObj["result"] as? [String: Any])
+        XCTAssertEqual(initRes["protocolVersion"] as? String, "2025-06-18")
+
+        // Support resources/list and prompts/list cleanly
+        let resResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":2,"method":"resources/list","params":{}}"#))
+        XCTAssertTrue(resResp.contains("\"resources\":[]"))
+        let promptResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":3,"method":"prompts/list","params":{}}"#))
+        XCTAssertTrue(promptResp.contains("\"prompts\":[]"))
+
+        // Typed JSON Schema properties + required arrays in tools/list
+        let listResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}}"#))
+        let listObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(listResp.utf8)) as? [String: Any])
+        let tools = try XCTUnwrap((listObj["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        let searchTool = try XCTUnwrap(tools.first(where: { ($0["name"] as? String) == "memories_search" }))
+        let searchSchema = try XCTUnwrap(searchTool["inputSchema"] as? [String: Any])
+        let searchProps = try XCTUnwrap(searchSchema["properties"] as? [String: [String: Any]])
+        XCTAssertEqual(searchProps["budget_tokens"]?["type"] as? String, "integer")
+        XCTAssertEqual(searchSchema["required"] as? [String], ["query"])
+        let remTool = try XCTUnwrap(tools.first(where: { ($0["name"] as? String) == "memories_remember" }))
+        let remSchema = try XCTUnwrap(remTool["inputSchema"] as? [String: Any])
+        let remProps = try XCTUnwrap(remSchema["properties"] as? [String: [String: Any]])
+        XCTAssertEqual(remProps["ring"]?["type"] as? String, "integer")
+        XCTAssertEqual(remSchema["required"] as? [String], ["title"])
+        let pinTool = try XCTUnwrap(tools.first(where: { ($0["name"] as? String) == "memories_pin" }))
+        let pinProps = try XCTUnwrap((pinTool["inputSchema"] as? [String: Any])?["properties"] as? [String: [String: Any]])
+        XCTAssertEqual(pinProps["pinned"]?["type"] as? String, "boolean")
+
+        // Audit attribution records clientInfo.name instead of generic "MCP"
+        _ = mcp.handleLine(#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memories_status","arguments":{}}}"#)
+        let events = AuditLogStore(fileURL: auditURL).allEvents()
+        XCTAssertEqual(events.last?.harness, "claude-code")
     }
 }
