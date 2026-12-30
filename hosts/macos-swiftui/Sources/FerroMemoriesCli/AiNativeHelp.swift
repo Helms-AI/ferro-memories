@@ -19,8 +19,8 @@ public struct CommandSpec: Codable, Sendable {
 public enum AiNativeHelp {
     public static let commandSpecs: [CommandSpec] = [
         CommandSpec(cli: "status", mcpTool: "memories_status", sideEffects: "read_only", summary: "Brain 4-strata counts, freshness summary, active lens, embedder tier, and Ring 0-3 health.", argsSchema: [:]),
-        CommandSpec(cli: "sync", mcpTool: "memories_sync", sideEffects: "local_write", summary: "Incremental <50ms byte-offset JSONL ingestion across detected harnesses.", argsSchema: ["jsonl_path": "Optional JSONL transcript path", "harness": "Harness ID (claude|codex|antigravity)"]),
-        CommandSpec(cli: "watch", mcpTool: "memories_watch", sideEffects: "local_write", summary: "Inspect or trigger live Hippocampus byte-offset watcher status.", argsSchema: [:]),
+        CommandSpec(cli: "sync", mcpTool: "memories_sync", sideEffects: "local_write", summary: "Multi-harness discovery & incremental <50ms byte-offset JSONL ingestion.", argsSchema: ["jsonl_path": "Optional JSONL transcript path", "harness": "Harness ID (claude|codex|antigravity)"]),
+        CommandSpec(cli: "watch", mcpTool: "memories_watch", sideEffects: "local_write", summary: "Run foreground watcher + REM sleep scheduler, or install/uninstall LaunchAgent.", argsSchema: ["install_launch_agent": "true|false", "uninstall_launch_agent": "true|false", "status": "true|false"]),
         CommandSpec(cli: "briefing", mcpTool: "memories_briefing", sideEffects: "read_only", summary: "Build <=150-token 1-hop spreading-activation priming cue for active repo/file/error.", argsSchema: ["repo": "Repo slug", "file": "Active file path", "error_sig": "Active error signature", "budget_tokens": "Max tokens (<=150)"]),
         CommandSpec(cli: "search", mcpTool: "memories_search", sideEffects: "read_only", summary: "Hybrid BM25F + dense + 1-hop graph RRF search returning whole compact cards within budget.", argsSchema: ["query": "Code token, path, or semantic query", "lens": "auto|repo|all_work|vault|isolated", "vault": "Target vault ID", "budget_tokens": "Hard whole-card token budget (default 600)"]),
         CommandSpec(cli: "get", mcpTool: "memories_get", sideEffects: "read_only", summary: "Step-2 progressive disclosure: expand full atom body, citations, and reinforce Hebbian weight.", argsSchema: ["id": "Memory atom ID"]),
@@ -30,11 +30,11 @@ public enum AiNativeHelp {
         CommandSpec(cli: "supersede", mcpTool: "memories_supersede", sideEffects: "local_write", summary: "Replace an obsolete atom via causal supersedes edge (marks old atom orphaned/demoted).", argsSchema: ["old_id": "Obsolete atom ID", "title": "Updated title", "summary": "Updated summary"]),
         CommandSpec(cli: "pin", mcpTool: "memories_pin", sideEffects: "local_write", summary: "Pin or unpin an atom so it resists exponential synaptic decay.", argsSchema: ["id": "Atom ID", "pinned": "true|false"]),
         CommandSpec(cli: "forget", mcpTool: "memories_forget", sideEffects: "local_write", summary: "Delete a local atom by ID.", argsSchema: ["id": "Atom ID"]),
-        CommandSpec(cli: "graduate", mcpTool: "memories_graduate", sideEffects: "local_write", summary: "Promote a recurring Gotcha/Preference atom into canonical Rulebook .rules/<slug>.md markdown.", argsSchema: ["id": "Atom ID"]),
+        CommandSpec(cli: "graduate", mcpTool: "memories_graduate", sideEffects: "local_write", summary: "Draft or write (--write --repo) canonical Rulebook .rules/graduated-<slug>.md.", argsSchema: ["id": "Atom ID", "write": "true|false", "repo": "Repository root path", "slug": "Optional rule slug"]),
         CommandSpec(cli: "route-explain", mcpTool: "memories_route_explain", sideEffects: "read_only", summary: "Run deterministic 4-layer MemoryRouter dry-run and return step-by-step RouteTrace.", argsSchema: ["path": "File or repo path", "git_org": "Git org name", "branch": "Git branch", "harness": "Harness ID"]),
         CommandSpec(cli: "sleep", mcpTool: "memories_sleep", sideEffects: "local_write", summary: "Run REM Sleep Consolidation: dedupe, decay/prune unpinned orphans, stage Ring 2 airlock.", argsSchema: ["elapsed_days": "Simulated decay horizon in days (default 30)"]),
-        CommandSpec(cli: "synapse", mcpTool: "memories_synapse", sideEffects: "network_opt_in", summary: "Inspect/stage/approve Ring 1-3 Synapse Merkle-DAG envelopes (blocks Ring 0 with E_RING_VIOLATION).", argsSchema: ["action": "status|airlock|stage|approve|reject|transports", "id": "Atom ID (for stage) or atom_hash (for approve/reject)", "channel": "Synapse channel"]),
-        CommandSpec(cli: "tui", mcpTool: "memories_tui", sideEffects: "ui_overlay", summary: "Render compact ANSI Brain Inspector snapshot for terminal workflows.", argsSchema: [:]),
+        CommandSpec(cli: "synapse", mcpTool: "memories_synapse", sideEffects: "network_opt_in", summary: "Manage Ring 1-3 Synapse Merkle-DAG, pairing, Airlock, and transports (blocks Ring 0).", argsSchema: ["action": "status|airlock|stage|approve|reject|pair|peers|push|pull|ask|transports", "id": "Atom ID or atom_hash", "channel": "Synapse channel", "token": "Pairing invite URL", "transport": "Transport kind", "query": "Federated query"]),
+        CommandSpec(cli: "tui", mcpTool: "memories_tui", sideEffects: "ui_overlay", summary: "Launch interactive raw-termios ANSI Brain Inspector (JSON summary if non-TTY).", argsSchema: [:]),
         CommandSpec(cli: "mcp", mcpTool: "memories_mcp", sideEffects: "stdio_rpc", summary: "Start stdio JSON-RPC 2.0 MCP server exposing all 1:1 FerroMemories verbs.", argsSchema: [:]),
         CommandSpec(cli: "help --json", mcpTool: "memories_help_json", sideEffects: "read_only", summary: "Emit RFC 8259 self-teaching JSON capability, schema, and policy catalog.", argsSchema: [:]),
         CommandSpec(cli: "help --llms", mcpTool: "memories_help_llms", sideEffects: "read_only", summary: "Emit compact <2 KB agent cheat sheet for one-shot context priming.", argsSchema: [:]),
@@ -83,7 +83,7 @@ public enum AiNativeHelp {
         ## All 20 Verbs (1:1 MCP tool = `memories_<verb>`)
         Read:   status | briefing | search | get | why | fix | route-explain | help --json | help --llms
         Write:  sync | watch | remember | supersede | pin | forget | graduate | sleep
-        Mesh:   synapse (status|airlock|stage|approve|reject|transports)
+        Mesh:   synapse (status|airlock|stage|approve|reject|pair|peers|push|pull|ask|transports)
         Modes:  tui | mcp
 
         ## Hard Safety Invariants

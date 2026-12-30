@@ -9,7 +9,6 @@ struct FerroMemoriesApp: App {
 
     init() {
         ThemeFonts.registerBundledFonts()
-        NSApplication.shared.setActivationPolicy(.regular)
     }
 
     var body: some Scene {
@@ -20,16 +19,35 @@ struct FerroMemoriesApp: App {
                 .frame(minWidth: 1180, minHeight: 720)
                 .onAppear {
                     if trayHud == nil {
-                        let hud = TrayBrainHudController(model: model) {
-                            NSApp.activate(ignoringOtherApps: true)
-                            NSApp.windows.first?.makeKeyAndOrderFront(nil)
-                        }
+                        let hud = TrayBrainHudController(
+                            model: model,
+                            openApp: {
+                                NSApp.setActivationPolicy(.regular)
+                                NSApp.activate(ignoringOtherApps: true)
+                                for win in NSApp.windows where win.canBecomeKey {
+                                    win.makeKeyAndOrderFront(nil)
+                                }
+                            },
+                            hideApp: {
+                                for win in NSApp.windows where win.canBecomeKey {
+                                    win.orderOut(nil)
+                                }
+                                if model.trayOnlyMode {
+                                    NSApp.setActivationPolicy(.accessory)
+                                }
+                            }
+                        )
                         trayHud = hud
                         model.onTrayChanged = { [weak hud] in
                             hud?.rebuildMenu()
                         }
+                        model.startLiveServices()
                     }
-                    NSApp.activate(ignoringOtherApps: true)
+                    model.applyActivationPolicy(hideWindowWhenAccessory: true)
+                }
+                .onChange(of: model.trayOnlyMode) { _, _ in
+                    model.applyActivationPolicy(hideWindowWhenAccessory: false)
+                    trayHud?.rebuildMenu()
                 }
                 .onDisappear {
                     if !model.trayOnlyMode {
@@ -78,7 +96,7 @@ struct FerroMemoriesRootShell: View {
 
                     Spacer(minLength: 12)
 
-                    // Trailing Utility Cluster: Custom FerroDropdown Lens + Brain Ready + Settings Icon
+                    // Trailing Utility Cluster: Custom FerroDropdown Lens + Live Brain State + Settings Icon
                     HStack(spacing: 8) {
                         FerroDropdown(
                             selection: lensBinding,
@@ -89,7 +107,14 @@ struct FerroMemoriesRootShell: View {
                             height: 28
                         )
 
-                        FerroStatusDot(label: "Brain Ready", color: theme.success)
+                        let statusLabel: String = model.isSyncing
+                            ? "Syncing…"
+                            : (model.status.airlockPendingCount > 0 ? "Airlock (\(model.status.airlockPendingCount))" : "Brain Ready")
+                        let statusColor: Color = model.isSyncing
+                            ? theme.info
+                            : (model.status.airlockPendingCount > 0 ? theme.warning : theme.success)
+
+                        FerroStatusDot(label: statusLabel, color: statusColor)
                             .padding(.horizontal, 4)
 
                         Button { model.selectPillar(.settings) } label: {

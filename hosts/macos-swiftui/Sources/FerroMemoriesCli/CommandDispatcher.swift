@@ -20,13 +20,18 @@ public struct CliEnvelope: Sendable {
 
     public static func encoded<T: Encodable>(_ value: T) -> CliEnvelope {
         let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
         enc.outputFormatting = [.sortedKeys]
         if let data = try? enc.encode(value),
-           var dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-            dict["ok"] = true
-            if dict["schema_version"] == nil { dict["schema_version"] = 1 }
-            let out = (try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys])) ?? data
-            return CliEnvelope(ok: true, json: String(data: out, encoding: .utf8) ?? "{}")
+           let parsed = try? JSONSerialization.jsonObject(with: data) {
+            if var dict = parsed as? [String: Any] {
+                dict["ok"] = true
+                if dict["schema_version"] == nil { dict["schema_version"] = 1 }
+                let out = (try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys])) ?? data
+                return CliEnvelope(ok: true, json: String(data: out, encoding: .utf8) ?? "{}")
+            } else if let arr = parsed as? [Any] {
+                return CliEnvelope.success(["items": arr, "count": arr.count])
+            }
         }
         return CliEnvelope.success(["encoded": true])
     }
@@ -46,17 +51,44 @@ public struct CliEnvelope: Sendable {
     }
 }
 
+private final class SyncResultBox<T>: @unchecked Sendable {
+    var value: Result<T, Error>?
+}
+
+private func awaitSync<T: Sendable>(timeoutSeconds: TimeInterval = 15, _ operation: @escaping @Sendable () async throws -> T) throws -> T {
+    let sem = DispatchSemaphore(value: 0)
+    let box = SyncResultBox<T>()
+    Task.detached {
+        do {
+            box.value = .success(try await operation())
+        } catch {
+            box.value = .failure(error)
+        }
+        sem.signal()
+    }
+    let waitRes = sem.wait(timeout: .now() + timeoutSeconds)
+    if waitRes == .timedOut {
+        throw TransportError.networkFailure("Timed out after \(Int(timeoutSeconds))s")
+    }
+    guard let res = box.value else {
+        throw TransportError.networkFailure("Operation completed without result")
+    }
+    return try res.get()
+}
+
 public final class CommandDispatcher: @unchecked Sendable {
     public let store: BrainStore
-    private let auditURL: URL?
+    private let auditStore: AuditLogStore?
 
     public init(store: BrainStore, auditURL: URL? = nil) {
         self.store = store
-        self.auditURL = auditURL
+        self.auditStore = auditURL.map { AuditLogStore(fileURL: $0) }
     }
 
     public func dispatch(command rawCommand: String, args: [String: String], harness: String = "CLI") -> CliEnvelope {
+        let start = CFAbsoluteTimeGetCurrent()
         let cmd = normalizeCommand(rawCommand)
+        let repoURL = resolveRepoURL(from: args)
         let result: CliEnvelope
 
         switch cmd {
@@ -68,40 +100,93 @@ public final class CommandDispatcher: @unchecked Sendable {
                 let ingested = store.syncJsonlFile(
                     at: URL(fileURLWithPath: path),
                     harnessId: args["harness"] ?? harness.lowercased(),
-                    repoSlug: args["repo"] ?? "helms-ai/ferro-memories"
+                    repoSlug: args["repo"] ?? repoURL.lastPathComponent
                 )
-                result = .success(["command": "sync", "lines_ingested": ingested, "status": "ok"])
+                result = .success([
+                    "command": "sync",
+                    "mode": "single_file",
+                    "jsonl_path": path,
+                    "lines_ingested": ingested,
+                    "status": "ok",
+                ])
             } else {
-                result = .success(["command": "sync", "harnesses_scanned": SmartAutoDetect.detectHarnesses().count, "lines_ingested": 0, "status": "up_to_date"])
+                let roots = args["root"].map { [HarnessWatchRoot(harnessId: args["harness"] ?? "custom", rootURL: URL(fileURLWithPath: $0))] }
+                    ?? HarnessWatcherService.defaultWatchRoots()
+                let discovered = HarnessWatcherService.discoverSessions(roots: roots)
+                let watcher = HarnessDirectoryWatcher(store: store, roots: roots)
+                let ingested = watcher.syncNow()
+                result = .success([
+                    "command": "sync",
+                    "mode": "multi_harness",
+                    "sessions_discovered": discovered.count,
+                    "harnesses_scanned": Array(Set(discovered.map(\.harnessId))).sorted(),
+                    "lines_ingested": ingested,
+                    "ingest_events_total": store.ingestEvents(limit: 500).count,
+                    "status": ingested > 0 ? "synced" : "up_to_date",
+                ])
             }
 
         case "watch":
-            result = .success([
-                "command": "watch",
-                "mode": "byte_offset_jsonl",
-                "ring": 0,
-                "target_latency_ms": 50,
-                "harnesses": SmartAutoDetect.detectHarnesses().map { $0.id },
-            ])
+            if args["install_launch_agent"] == "true" {
+                guard let bin = args["binary_path"] ?? ProcessInfo.processInfo.arguments.first else {
+                    result = .error(code: "E_MISSING_BINARY", message: "Could not locate ferro-memories executable path.")
+                    break
+                }
+                do {
+                    let plistURL = try LaunchAgentHelper.install(binaryPath: bin)
+                    result = .success([
+                        "command": "watch",
+                        "action": "install_launch_agent",
+                        "plist_path": plistURL.path,
+                        "status": "installed",
+                    ])
+                } catch {
+                    result = .error(code: "E_LAUNCH_AGENT_FAILED", message: error.localizedDescription)
+                }
+            } else if args["uninstall_launch_agent"] == "true" {
+                do {
+                    try LaunchAgentHelper.uninstall()
+                    result = .success([
+                        "command": "watch",
+                        "action": "uninstall_launch_agent",
+                        "status": "uninstalled",
+                    ])
+                } catch {
+                    result = .error(code: "E_LAUNCH_AGENT_FAILED", message: error.localizedDescription)
+                }
+            } else {
+                let sessions = HarnessWatcherService.discoverSessions()
+                result = .success([
+                    "command": "watch",
+                    "mode": "byte_offset_jsonl",
+                    "ring": 0,
+                    "target_latency_ms": 50,
+                    "sessions_discovered": sessions.count,
+                    "harnesses": SmartAutoDetect.detectHarnesses().map(\.id),
+                    "launch_agent_installed": FileManager.default.fileExists(atPath: LaunchAgentHelper.defaultPlistURL.path),
+                ])
+            }
 
         case "briefing":
+            let liveCtx = GitFreshnessEngine.detectLiveWorkingContext(repoRoot: repoURL, activeErrorSig: args["error_sig"] ?? "")
             let ctx = WorkingContext(
-                repoSlug: args["repo"] ?? "helms-ai/ferro-memories",
-                branch: args["branch"] ?? "develop",
-                activeFile: args["file"] ?? "src/core/router.ferro",
-                activeErrorSig: args["error_sig"] ?? "G004"
+                repoSlug: args["repo"] ?? liveCtx.repoSlug,
+                branch: args["branch"] ?? liveCtx.branch,
+                activeFile: args["file"] ?? liveCtx.activeFile,
+                activeErrorSig: args["error_sig"] ?? liveCtx.activeErrorSig
             )
-            let cap = Int(args["budget_tokens"] ?? "150") ?? 150
+            let cap = min(150, max(32, Int(args["budget_tokens"] ?? "150") ?? 150))
             result = .encoded(store.buildPrimingCue(context: ctx, budgetTokens: cap))
 
         case "search":
             let q = args["query"] ?? args["q"] ?? ""
             let lens = ContextLens(rawValue: args["lens"] ?? "") ?? store.activeLens
-            let vault = args["vault"] ?? "helms-ai"
+            let vault = args["vault"] ?? (lens == .isolated ? "isolated-client" : "helms-ai")
             let budget = Int(args["budget_tokens"] ?? "600") ?? 600
+            let liveCtx = GitFreshnessEngine.detectLiveWorkingContext(repoRoot: repoURL)
             let ctx = WorkingContext(
-                repoSlug: args["repo"] ?? "helms-ai/ferro-memories",
-                branch: args["branch"] ?? "develop",
+                repoSlug: args["repo"] ?? liveCtx.repoSlug,
+                branch: args["branch"] ?? liveCtx.branch,
                 activeFile: args["file"] ?? "",
                 activeErrorSig: args["error_sig"] ?? ""
             )
@@ -139,6 +224,8 @@ public final class CommandDispatcher: @unchecked Sendable {
             let ring = TrustRing(rawValue: ringVal) ?? .ring2Team
             let vault = args["vault"] ?? "helms-ai"
             let path = args["path"] ?? ""
+            let liveHead = args["commit"] ?? GitFreshnessEngine.currentHeadCommit(repoRoot: repoURL) ?? ""
+            let liveCtx = GitFreshnessEngine.detectLiveWorkingContext(repoRoot: repoURL)
             let atom = MemoryAtom(
                 id: args["id"] ?? "atom_\(UUID().uuidString.prefix(8).lowercased())",
                 kind: kind,
@@ -148,13 +235,13 @@ public final class CommandDispatcher: @unchecked Sendable {
                 vaultId: vault,
                 ring: ring,
                 harnessId: harness.lowercased(),
-                repoSlug: args["repo"] ?? "helms-ai/ferro-memories",
-                validAsOfCommit: args["commit"] ?? "8233b1b",
+                repoSlug: args["repo"] ?? liveCtx.repoSlug,
+                validAsOfCommit: liveHead,
                 citedPaths: path.isEmpty ? [] : [path],
                 errorSig: args["error_sig"] ?? ""
             )
             do {
-                let stored = try store.remember(atom)
+                let stored = try store.remember(atom, repoRoot: repoURL)
                 result = .encoded(stored)
             } catch let err as GuardedPipelineError {
                 result = .error(code: err.code, message: err.localizedDescription)
@@ -168,16 +255,19 @@ public final class CommandDispatcher: @unchecked Sendable {
                 result = .error(code: "E_MISSING_ARGS", message: "supersede requires --old-id and --title.")
                 break
             }
+            let liveHead = args["commit"] ?? GitFreshnessEngine.currentHeadCommit(repoRoot: repoURL) ?? ""
             let newAtom = MemoryAtom(
                 kind: AtomKind(rawValue: args["kind"] ?? "Architecture") ?? .architecture,
                 title: title,
                 summary: args["summary"] ?? title,
                 vaultId: args["vault"] ?? "helms-ai",
                 ring: .ring2Team,
-                harnessId: harness.lowercased()
+                harnessId: harness.lowercased(),
+                validAsOfCommit: liveHead
             )
             do {
                 let stored = try store.supersede(oldId: oldId, with: newAtom)
+                try? store.upsertGraphEdge(GraphEdge(fromId: stored.id, toId: oldId, relation: "supersedes"))
                 result = .success(["superseded_id": oldId, "new_atom_id": stored.id, "new_hash": stored.contentHash])
             } catch let err as GuardedPipelineError {
                 result = .error(code: err.code, message: err.localizedDescription)
@@ -212,22 +302,55 @@ public final class CommandDispatcher: @unchecked Sendable {
                 result = .error(code: "E_MISSING_ID", message: "graduate requires --id.")
                 break
             }
-            if let md = store.graduateToRulebookMarkdown(atomId: id) {
+            guard let atom = store.getAtom(id: id), let md = store.graduateToRulebookMarkdown(atomId: id) else {
+                result = .error(code: "E_NOT_FOUND", message: "Atom not found: \(id)")
+                break
+            }
+            let slug = args["slug"].map { RulebookGraduator.slugify($0) } ?? RulebookGraduator.slugify(atom.id)
+            if args["write"] == "true" {
+                let targetRepo = args["repo"].map { URL(fileURLWithPath: $0) } ?? repoURL
+                let req = RulebookGraduationRequest(
+                    repoRoot: targetRepo,
+                    slug: slug,
+                    description: atom.summary,
+                    title: atom.title,
+                    body: atom.body,
+                    globs: atom.citedPaths,
+                    runSync: args["no_sync"] != "true"
+                )
+                do {
+                    let grad = try RulebookGraduator.graduate(req)
+                    result = .success([
+                        "atom_id": id,
+                        "written": true,
+                        "rule_file": grad.ruleFileURL,
+                        "slug": grad.slug,
+                        "sync_ran": grad.syncRan,
+                        "sync_command": grad.syncCommand,
+                        "sync_exit_code": Int(grad.syncExitCode),
+                        "suggested_path": ".rules/graduated-\(grad.slug).md",
+                        "rulebook_markdown": md,
+                    ])
+                } catch {
+                    result = .error(code: "E_GRADUATE_FAILED", message: error.localizedDescription)
+                }
+            } else {
                 result = .success([
                     "atom_id": id,
+                    "written": false,
                     "suggested_path": ".rules/graduated-\(id).md",
                     "rulebook_markdown": md,
                 ])
-            } else {
-                result = .error(code: "E_NOT_FOUND", message: "Atom not found: \(id)")
             }
 
         case "route-explain":
-            let path = args["path"] ?? "src/core/router.ferro"
-            let trace = store.router.routeExplain(
+            let path = args["path"] ?? ""
+            let routerWithRepo = MemoryRouter.loadWithRepoPolicy(repoRoot: repoURL, base: store.router)
+            let liveCtx = GitFreshnessEngine.detectLiveWorkingContext(repoRoot: repoURL)
+            let trace = routerWithRepo.routeExplain(
                 path: path,
-                gitOrg: args["git_org"] ?? "Helms-AI",
-                branch: args["branch"] ?? "develop",
+                gitOrg: args["git_org"] ?? "",
+                branch: args["branch"] ?? liveCtx.branch,
                 harness: args["harness"] ?? harness.lowercased(),
                 kind: AtomKind(rawValue: args["kind"] ?? "FixPlaybook") ?? .fixPlaybook
             )
@@ -238,49 +361,17 @@ public final class CommandDispatcher: @unchecked Sendable {
             result = .encoded(store.runRemSleep(elapsedDays: days))
 
         case "synapse":
-            let action = args["action"] ?? "status"
-            switch action {
-            case "transports":
-                let list = SynapseTransportKind.allCases.map { ["id": $0.rawValue, "name": $0.displayName, "status": $0.defaultStatus, "detail": $0.detail] }
-                result = .success(["contract_id": FerroMemoriesConstants.synapseContractId, "vector_bytes_omitted": true, "transports": list])
-            case "airlock":
-                result = .encoded(store.airlockQueue)
-            case "stage":
-                guard let id = args["id"], !id.isEmpty else {
-                    result = .error(code: "E_MISSING_ID", message: "synapse stage requires --id.")
-                    break
-                }
-                do {
-                    let env = try store.stageSynapseEnvelope(atomId: id, channel: args["channel"] ?? "helms-ai/ferro-memories")
-                    result = .encoded(env)
-                } catch let err as GuardedPipelineError {
-                    result = .error(code: err.code, message: err.localizedDescription)
-                } catch {
-                    result = .error(code: "E_SYNAPSE_FAILED", message: error.localizedDescription)
-                }
-            case "approve":
-                let hash = args["id"] ?? args["hash"] ?? ""
-                result = store.approveAirlock(atomHash: hash)
-                    ? .success(["atom_hash": hash, "approved": true])
-                    : .error(code: "E_NOT_FOUND", message: "Airlock entry not found: \(hash)")
-            case "reject":
-                let hash = args["id"] ?? args["hash"] ?? ""
-                store.rejectAirlock(atomHash: hash)
-                result = .success(["atom_hash": hash, "rejected": true])
-            default:
-                result = .success([
-                    "contract_id": FerroMemoriesConstants.synapseContractId,
-                    "ring0_protected": true,
-                    "vector_bytes_omitted": true,
-                    "airlock_pending": store.airlockQueue.filter { !$0.approved }.count,
-                    "transports_count": SynapseTransportKind.allCases.count,
-                ])
-            }
+            result = handleSynapse(args: args, repoURL: repoURL)
 
         case "tui":
             let st = store.statusSnapshot()
             let tuiText = "FerroMemories v\(st.version) | Atoms: \(st.atomsCount) (\(st.freshCount) fresh) | Lens: \(st.activeLens) | Embedder: \(st.activeEmbedder) | Airlock: \(st.airlockPendingCount) pending"
-            result = .success(["tui_summary": tuiText, "atoms_count": st.atomsCount])
+            result = .success([
+                "tui_summary": tuiText,
+                "atoms_count": st.atomsCount,
+                "airlock_pending": st.airlockPendingCount,
+                "interactive": false,
+            ])
 
         case "help_json":
             result = CliEnvelope(ok: true, json: AiNativeHelp.helpJsonString())
@@ -292,8 +383,240 @@ public final class CommandDispatcher: @unchecked Sendable {
             result = .error(code: "E_UNKNOWN_COMMAND", message: "Unknown command: \(rawCommand)")
         }
 
-        appendAudit(harness: harness, command: cmd, ok: result.ok)
+        let latencyMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        appendAudit(harness: harness, command: cmd, atomId: args["id"] ?? args["old_id"] ?? "", ok: result.ok, latencyMs: latencyMs)
         return result
+    }
+
+    private func handleSynapse(args: [String: String], repoURL: URL) -> CliEnvelope {
+        let action = (args["action"] ?? "status").lowercased()
+        let channel = args["channel"] ?? GitFreshnessEngine.detectLiveWorkingContext(repoRoot: repoURL).repoSlug
+
+        switch action {
+        case "transports":
+            let list = SynapseTransportKind.allCases.map {
+                ["id": $0.rawValue, "name": $0.displayName, "status": $0.defaultStatus, "detail": $0.detail]
+            }
+            return .success([
+                "contract_id": FerroMemoriesConstants.synapseContractId,
+                "vector_bytes_omitted": true,
+                "transports": list,
+            ])
+
+        case "peers":
+            let stored = store.peers()
+            return .encoded(stored)
+
+        case "airlock":
+            return .encoded(store.airlockQueue)
+
+        case "stage":
+            guard let id = args["id"], !id.isEmpty else {
+                return .error(code: "E_MISSING_ID", message: "synapse stage requires --id.")
+            }
+            do {
+                let env = try store.stageSynapseEnvelope(atomId: id, channel: channel)
+                return .encoded(env)
+            } catch let err as GuardedPipelineError {
+                return .error(code: err.code, message: err.localizedDescription)
+            } catch {
+                return .error(code: "E_SYNAPSE_FAILED", message: error.localizedDescription)
+            }
+
+        case "approve":
+            let hash = args["id"] ?? args["hash"] ?? ""
+            return store.approveAirlock(atomHash: hash)
+                ? .success(["atom_hash": hash, "approved": true])
+                : .error(code: "E_NOT_FOUND", message: "Airlock entry not found: \(hash)")
+
+        case "reject":
+            let hash = args["id"] ?? args["hash"] ?? ""
+            store.rejectAirlock(atomHash: hash)
+            return .success(["atom_hash": hash, "rejected": true])
+
+        case "pair":
+            if let token = args["token"], !token.isEmpty {
+                do {
+                    let peer = try SynapsePairing.completeHandshake(tokenURL: token)
+                    let rec = StoredPeerRecord(
+                        id: peer.id,
+                        displayName: peer.displayName,
+                        publicKeyHex: peer.signingPublicKeyHex,
+                        fingerprint: peer.fingerprintSha256,
+                        transport: args["transport"] ?? "git-ref",
+                        endpoint: peer.endpoint ?? "",
+                        trustedRings: peer.allowedRings,
+                        verified: true,
+                        addedAt: peer.addedAt,
+                        lastSeenAt: peer.verifiedAt
+                    )
+                    try store.upsertPeer(rec)
+                    return .success([
+                        "paired": true,
+                        "peer_id": rec.id,
+                        "display_name": rec.displayName,
+                        "fingerprint": rec.fingerprint,
+                    ])
+                } catch {
+                    return .error(code: "E_PAIRING_FAILED", message: error.localizedDescription)
+                }
+            } else {
+                do {
+                    let identity = try NodeIdentity.loadOrCreate()
+                    let name = args["name"] ?? Host.current().localizedName ?? "ferro-node"
+                    let token = try SynapsePairing.createPairingToken(
+                        identity: identity,
+                        displayName: name,
+                        channel: channel,
+                        endpoint: args["endpoint"]
+                    )
+                    return .success([
+                        "action": "pair",
+                        "node_id": identity.shortFingerprint,
+                        "fingerprint": identity.fingerprintSha256,
+                        "channel": channel,
+                        "pairing_token": token,
+                    ])
+                } catch {
+                    return .error(code: "E_IDENTITY_FAILED", message: error.localizedDescription)
+                }
+            }
+
+        case "push":
+            let approved = store.airlockQueue.filter(\.approved)
+            guard !approved.isEmpty else {
+                return .success([
+                    "action": "push",
+                    "published": 0,
+                    "detail": "No approved envelopes in Outbound Airlock.",
+                ])
+            }
+            let transportKind = SynapseTransportKind(rawValue: args["transport"] ?? "git-ref") ?? .gitRef
+            do {
+                let published: [String]
+                switch transportKind {
+                case .gitRef:
+                    let transport = GitRefSynapseTransport(repoURL: repoURL, remoteName: args["remote"] ?? "origin")
+                    published = try awaitSync {
+                        var ids: [String] = []
+                        for env in approved {
+                            let res = try await transport.publish(env)
+                            ids.append(res.envelopeHash)
+                        }
+                        return ids
+                    }
+                case .natsAgentBus:
+                    let identity = try NodeIdentity.loadOrCreate()
+                    let key = SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
+                    let transport = NatsAgentBusTransport(channel: channel, channelKey: key)
+                    published = try awaitSync {
+                        var ids: [String] = []
+                        for env in approved {
+                            let res = try await transport.publish(env)
+                            ids.append(res.envelopeHash)
+                        }
+                        return ids
+                    }
+                case .byoCloud:
+                    let folder = args["cloud_dir"].map { URL(fileURLWithPath: $0) }
+                        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ferro-memories/cloud-sync", isDirectory: true)
+                    let identity = try NodeIdentity.loadOrCreate()
+                    let key = SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
+                    let transport = ByoCloudSyncTransport(backend: .localFolder(folder), channel: channel, channelKey: key)
+                    published = try awaitSync {
+                        var ids: [String] = []
+                        for env in approved {
+                            let res = try await transport.publish(env)
+                            ids.append(res.envelopeHash)
+                        }
+                        return ids
+                    }
+                case .directP2P, .federatedAsk:
+                    return .error(code: "E_TRANSPORT_UNSUPPORTED", message: "Use git-ref, nats-agent-bus, or byo-e2ee-cloud for CLI push.")
+                }
+                return .success([
+                    "action": "push",
+                    "transport": transportKind.rawValue,
+                    "published": published.count,
+                    "envelope_hashes": published,
+                ])
+            } catch {
+                return .error(code: "E_SYNAPSE_PUSH_FAILED", message: error.localizedDescription)
+            }
+
+        case "pull":
+            let transportKind = SynapseTransportKind(rawValue: args["transport"] ?? "git-ref") ?? .gitRef
+            do {
+                let pullResult: TransportPullResult
+                switch transportKind {
+                case .gitRef:
+                    let transport = GitRefSynapseTransport(repoURL: repoURL, remoteName: args["remote"] ?? "origin")
+                    pullResult = try awaitSync { try await transport.pull(since: args["since"]) }
+                case .natsAgentBus:
+                    let identity = try NodeIdentity.loadOrCreate()
+                    let key = SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
+                    let transport = NatsAgentBusTransport(channel: channel, channelKey: key)
+                    pullResult = try awaitSync { try await transport.pull(since: args["since"]) }
+                case .byoCloud:
+                    let folder = args["cloud_dir"].map { URL(fileURLWithPath: $0) }
+                        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ferro-memories/cloud-sync", isDirectory: true)
+                    let identity = try NodeIdentity.loadOrCreate()
+                    let key = SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
+                    let transport = ByoCloudSyncTransport(backend: .localFolder(folder), channel: channel, channelKey: key)
+                    pullResult = try awaitSync { try await transport.pull(since: args["since"]) }
+                case .directP2P, .federatedAsk:
+                    return .error(code: "E_TRANSPORT_UNSUPPORTED", message: "Use git-ref, nats-agent-bus, or byo-e2ee-cloud for CLI pull.")
+                }
+                return .success([
+                    "action": "pull",
+                    "transport": transportKind.rawValue,
+                    "pulled_count": pullResult.envelopes.count,
+                    "next_cursor": pullResult.nextCursor ?? "",
+                    "envelopes": pullResult.envelopes.map { ["atom_hash": $0.atomHash, "title": $0.title, "ring": $0.ring] },
+                ])
+            } catch {
+                return .error(code: "E_SYNAPSE_PULL_FAILED", message: error.localizedDescription)
+            }
+
+        case "ask":
+            let q = args["query"] ?? args["q"] ?? ""
+            guard !q.isEmpty else {
+                return .error(code: "E_MISSING_QUERY", message: "synapse ask requires --query.")
+            }
+            do {
+                let identity = try NodeIdentity.loadOrCreate()
+                let req = try FederatedQueryRequest(query: q, channel: channel).signed(with: identity)
+                let gitTransport = GitRefSynapseTransport(repoURL: repoURL, remoteName: args["remote"] ?? "origin")
+                let hits = try awaitSync { try await gitTransport.askMesh(query: req) }
+                return .success([
+                    "action": "ask",
+                    "query": q,
+                    "matches": hits.count,
+                    "results": hits.map { ["atom_hash": $0.atomHash, "title": $0.title, "generalized_path": $0.generalizedPath] },
+                ])
+            } catch {
+                return .error(code: "E_SYNAPSE_ASK_FAILED", message: error.localizedDescription)
+            }
+
+        default:
+            let fingerprint = (try? NodeIdentity.loadOrCreate().shortFingerprint) ?? "unavailable"
+            return .success([
+                "contract_id": FerroMemoriesConstants.synapseContractId,
+                "node_id": fingerprint,
+                "ring0_protected": true,
+                "vector_bytes_omitted": true,
+                "airlock_pending": store.airlockQueue.filter { !$0.approved }.count,
+                "peers_count": store.peers().count,
+                "transports_count": SynapseTransportKind.allCases.count,
+            ])
+        }
+    }
+
+    private func resolveRepoURL(from args: [String: String]) -> URL {
+        if let repo = args["repo"], !repo.isEmpty, repo.hasPrefix("/") {
+            return URL(fileURLWithPath: repo)
+        }
+        return URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     }
 
     private func normalizeCommand(_ raw: String) -> String {
@@ -305,26 +628,16 @@ public final class CommandDispatcher: @unchecked Sendable {
         return s
     }
 
-    private func appendAudit(harness: String, command: String, ok: Bool) {
-        guard let url = auditURL else { return }
-        let dir = url.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let entry: [String: Any] = [
-            "ts": ISO8601DateFormatter().string(from: Date()),
-            "harness": harness,
-            "tool": "memories_\(command.replacingOccurrences(of: "-", with: "_"))",
-            "status": ok ? "Allowed" : "Blocked",
-        ]
-        if let data = try? JSONSerialization.data(withJSONObject: entry),
-           var line = String(data: data, encoding: .utf8) {
-            line.append("\n")
-            if let fd = FileHandle(forWritingAtPath: url.path) {
-                defer { try? fd.close() }
-                _ = try? fd.seekToEnd()
-                try? fd.write(contentsOf: Data(line.utf8))
-            } else {
-                try? Data(line.utf8).write(to: url)
-            }
-        }
+    private func appendAudit(harness: String, command: String, atomId: String, ok: Bool, latencyMs: Double) {
+        guard let auditStore else { return }
+        auditStore.append(AuditEvent(
+            command: "memories_\(command.replacingOccurrences(of: "-", with: "_"))",
+            harness: harness,
+            atomId: atomId,
+            detail: ok ? "Completed" : "Rejected",
+            ok: ok,
+            errorCode: ok ? "" : "E_COMMAND_ERROR",
+            latencyMs: latencyMs
+        ))
     }
 }
