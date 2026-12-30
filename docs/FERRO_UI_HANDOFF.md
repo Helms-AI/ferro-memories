@@ -2,7 +2,7 @@
 
 **From:** `Helms-AI/ferro-memories` (`develop` @ `424608f`)  
 **Target Session:** `"Ferro: Full Blood Codebase Analysis & Minimal-LOC Blueprint"` (`777065e1-fa4a-4c19-94dd-511ee92a0e32`) / `Helms-AI/ferro-ui` maintainers  
-**Original `agent-bus` Room / Envelope:** `ferro-build` · `c64233ed-7b0e-4c9f-8977-cf0eb0518bb0` (`nats_unavailable` at send time — `tls://agent-bus.dev.adaggroup.dev:4222` unreachable)  
+**Original `agent-bus` Room / Envelope:** `ferro-build` · delivered **`9be42d2c-18a3-4762-bba6-9ea7997c7d97`** (`nats:bus/9be42d2c-18a3-4762-bba6-9ea7997c7d97`, superseding earlier `c64233ed-7b0e-4c9f-8977-cf0eb0518bb0` which hit transient `nats_unavailable`)  
 **Verified Compatibility Baseline:** `Helms-AI/ferro-ui` `develop` @ `53eeb7d` (PR #68) — `ferro build --plugger plugger.lock --target macos-arm64` succeeds cleanly (`133 KB` `ferro-memories-core`).
 
 ---
