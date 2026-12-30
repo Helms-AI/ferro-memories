@@ -414,7 +414,8 @@ public actor RemSleepScheduler {
         modeProvider: @escaping @Sendable () -> SleepScheduleMode,
         llmIdProvider: @escaping @Sendable () -> String,
         autoPruneProvider: @escaping @Sendable () -> Bool,
-        stageAirlockProvider: @escaping @Sendable () -> Bool
+        stageAirlockProvider: @escaping @Sendable () -> Bool,
+        onRunComplete: (@Sendable (SleepRunRecord) -> Void)? = nil
     ) {
         stop()
         isRunning = true
@@ -430,7 +431,7 @@ public actor RemSleepScheduler {
                     idleThresholdSeconds: await self.idleThresholdSeconds,
                     lastRunDate: last
                 ) {
-                    _ = await self.runOnce(
+                    let rec = await self.runOnce(
                         store: store,
                         mode: mode,
                         selectedLlmId: llmIdProvider(),
@@ -438,6 +439,7 @@ public actor RemSleepScheduler {
                         stageAirlockEnabled: stageAirlockProvider(),
                         powerState: state
                     )
+                    onRunComplete?(rec)
                 }
                 let nanos = UInt64(max(5.0, await self.pollIntervalSeconds) * 1_000_000_000)
                 try? await Task.sleep(nanoseconds: nanos)

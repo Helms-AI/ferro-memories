@@ -1,3 +1,6 @@
+#if canImport(CoreServices)
+import CoreServices
+#endif
 import Darwin
 import Foundation
 
@@ -656,23 +659,43 @@ public enum HarnessWatcherService {
     }
 }
 
-// MARK: - Live DispatchSource Background Watcher
+// MARK: - Live Recursive FSEvents (+ DispatchSource Fallback) Background Watcher
+
+#if canImport(CoreServices)
+private final class FSEventStreamBox: @unchecked Sendable {
+    weak var owner: HarnessDirectoryWatcher?
+    init(owner: HarnessDirectoryWatcher) { self.owner = owner }
+}
+#endif
 
 public final class HarnessDirectoryWatcher: @unchecked Sendable {
+    private struct ResolvedRoot: Sendable {
+        let harnessId: String
+        let canonicalRootPath: String
+        let filenameFilter: String?
+    }
+
     private let store: BrainStore
     private let roots: [HarnessWatchRoot]
+    private let resolvedRoots: [ResolvedRoot]
     private let maxFilesPerPass: Int
     private let maxBytesPerFile: Int
     private let maxAgeSeconds: TimeInterval?
     private let maxEnumerateEntries: Int
     private let maxWatchedDirs: Int
-    private let onSyncComplete: (@Sendable (Int) -> Void)?
+    private var onSyncComplete: (@Sendable (Int) -> Void)?
     private let queue = DispatchQueue(label: "ai.helms.ferromemories.watcher", qos: .utility)
     private let lock = NSLock()
     private var watching = false
     private var syncing = false
     private var sources: [DispatchSourceFileSystemObject] = []
+    #if canImport(CoreServices)
+    private var eventStream: FSEventStreamRef?
+    #endif
     private var pendingWork: DispatchWorkItem?
+    private var pendingFiles: [String: (harnessId: String, fileURL: URL)] = [:]
+    private var pendingFullScan = false
+    private var needsFollowUpSync = false
 
     public init(
         store: BrainStore,
@@ -686,6 +709,13 @@ public final class HarnessDirectoryWatcher: @unchecked Sendable {
     ) {
         self.store = store
         self.roots = roots
+        self.resolvedRoots = roots.map { root in
+            ResolvedRoot(
+                harnessId: root.harnessId,
+                canonicalRootPath: Self.canonicalPath(for: root.rootURL),
+                filenameFilter: root.filenameFilter
+            )
+        }
         self.maxFilesPerPass = max(1, maxFilesPerPass)
         self.maxBytesPerFile = max(4096, maxBytesPerFile)
         self.maxAgeSeconds = maxAgeSeconds
@@ -698,10 +728,40 @@ public final class HarnessDirectoryWatcher: @unchecked Sendable {
         stopWatching()
     }
 
+    public func setOnSyncComplete(_ callback: (@Sendable (Int) -> Void)?) {
+        lock.lock()
+        onSyncComplete = callback
+        lock.unlock()
+    }
+
     public var isWatching: Bool {
         lock.lock()
         defer { lock.unlock() }
         return watching
+    }
+
+    private static func canonicalPath(for url: URL) -> String {
+        let fm = FileManager.default
+        let standardized = url.standardizedFileURL
+        func posixRealpath(_ path: String) -> String {
+            guard let resolved = Darwin.realpath(path, nil) else { return path }
+            defer { Darwin.free(resolved) }
+            return String(cString: resolved)
+        }
+        if fm.fileExists(atPath: standardized.path) {
+            return posixRealpath(standardized.path)
+        }
+        var current = standardized
+        var missingTail: [String] = []
+        while current.path != "/" && !fm.fileExists(atPath: current.path) {
+            missingTail.append(current.lastPathComponent)
+            current = current.deletingLastPathComponent()
+        }
+        var resolved = URL(fileURLWithPath: posixRealpath(current.path))
+        for component in missingTail.reversed() {
+            resolved.appendPathComponent(component)
+        }
+        return resolved.path
     }
 
     /// Bounded incremental sync across discovered sessions (safe for large 10k+ file histories).
@@ -709,41 +769,93 @@ public final class HarnessDirectoryWatcher: @unchecked Sendable {
     public func syncNow() -> Int {
         lock.lock()
         if syncing {
+            needsFollowUpSync = true
             lock.unlock()
             return 0
         }
         syncing = true
         lock.unlock()
-        defer {
-            lock.lock()
-            syncing = false
-            lock.unlock()
+
+        var total = 0
+        do {
+            let sessions = HarnessWatcherService.discoverSessions(
+                roots: roots,
+                maxResults: maxFilesPerPass,
+                maxAgeSeconds: maxAgeSeconds,
+                maxEnumerateEntries: maxEnumerateEntries
+            )
+            for session in sessions {
+                total += store.syncJsonlFile(
+                    at: session.fileURL,
+                    harnessId: session.harnessId,
+                    repoSlug: session.inferredRepoSlug,
+                    maxBytes: maxBytesPerFile,
+                    notify: false
+                )
+            }
         }
 
-        let sessions = HarnessWatcherService.discoverSessions(
-            roots: roots,
-            maxResults: maxFilesPerPass,
-            maxAgeSeconds: maxAgeSeconds,
-            maxEnumerateEntries: maxEnumerateEntries
-        )
-        var total = 0
-        for session in sessions {
-            total += store.syncJsonlFile(
-                at: session.fileURL,
-                harnessId: session.harnessId,
-                repoSlug: session.inferredRepoSlug,
-                maxBytes: maxBytesPerFile,
-                notify: false
-            )
-        }
+        let callback = finishSyncPass(total: total)
         if total > 0 {
             DarwinNotify.post(FerroMemoriesConstants.dbChangedNotification)
-            onSyncComplete?(total)
+            callback?(total)
         }
         return total
     }
 
-    /// Non-blocking startup: schedules directory watching and bounded catch-up strictly on a background queue.
+    private func syncSpecificFiles(_ entries: [(harnessId: String, fileURL: URL)]) {
+        lock.lock()
+        if syncing {
+            for entry in entries {
+                pendingFiles[entry.fileURL.path] = entry
+            }
+            needsFollowUpSync = true
+            lock.unlock()
+            return
+        }
+        syncing = true
+        lock.unlock()
+
+        var total = 0
+        let fm = FileManager.default
+        for entry in entries {
+            guard fm.fileExists(atPath: entry.fileURL.path) else { continue }
+            let repoSlug = HarnessWatcherService.inferRepoSlug(from: entry.fileURL, harnessId: entry.harnessId)
+            // Drain up to 4 bounded chunks per event burst without starving other files.
+            for _ in 0..<4 {
+                let n = store.syncJsonlFile(
+                    at: entry.fileURL,
+                    harnessId: entry.harnessId,
+                    repoSlug: repoSlug,
+                    maxBytes: maxBytesPerFile,
+                    notify: false
+                )
+                total += n
+                if n == 0 { break }
+            }
+        }
+
+        let callback = finishSyncPass(total: total)
+        if total > 0 {
+            DarwinNotify.post(FerroMemoriesConstants.dbChangedNotification)
+            callback?(total)
+        }
+    }
+
+    private func finishSyncPass(total: Int) -> (@Sendable (Int) -> Void)? {
+        lock.lock()
+        syncing = false
+        let callback = total > 0 ? onSyncComplete : nil
+        let shouldFollowUp = watching && (needsFollowUpSync || pendingFullScan || !pendingFiles.isEmpty)
+        needsFollowUpSync = false
+        lock.unlock()
+        if shouldFollowUp {
+            scheduleDebouncedSync()
+        }
+        return callback
+    }
+
+    /// Non-blocking startup: attaches recursive FSEvents immediately (< 5 ms) and schedules bounded catch-up asynchronously.
     public func startWatching() {
         lock.lock()
         if watching {
@@ -753,6 +865,156 @@ public final class HarnessDirectoryWatcher: @unchecked Sendable {
         watching = true
         lock.unlock()
 
+        #if canImport(CoreServices)
+        if startFSEventStream() {
+            queue.async { [weak self] in
+                guard let self, self.isWatching else { return }
+                _ = self.syncNow()
+            }
+            return
+        }
+        #endif
+
+        startDispatchSourceFallback()
+    }
+
+    #if canImport(CoreServices)
+    private func startFSEventStream() -> Bool {
+        var uniquePaths: [String] = []
+        var seen = Set<String>()
+        for r in resolvedRoots {
+            if seen.insert(r.canonicalRootPath).inserted {
+                uniquePaths.append(r.canonicalRootPath)
+            }
+        }
+        guard !uniquePaths.isEmpty else { return false }
+
+        let box = FSEventStreamBox(owner: self)
+        let stream: FSEventStreamRef? = withExtendedLifetime(box) {
+            var context = FSEventStreamContext(
+                version: 0,
+                info: Unmanaged.passUnretained(box).toOpaque(),
+                retain: { ptr in
+                    guard let ptr else { return nil }
+                    _ = Unmanaged<FSEventStreamBox>.fromOpaque(ptr).retain()
+                    return UnsafeRawPointer(ptr)
+                },
+                release: { ptr in
+                    guard let ptr else { return }
+                    Unmanaged<FSEventStreamBox>.fromOpaque(ptr).release()
+                },
+                copyDescription: nil
+            )
+            let flags = FSEventStreamCreateFlags(
+                kFSEventStreamCreateFlagUseCFTypes
+                    | kFSEventStreamCreateFlagFileEvents
+                    | kFSEventStreamCreateFlagNoDefer
+            )
+            let callback: FSEventStreamCallback = { _, info, numEvents, eventPaths, eventFlags, _ in
+                guard let info else { return }
+                let box = Unmanaged<FSEventStreamBox>.fromOpaque(info).takeUnretainedValue()
+                guard let owner = box.owner else { return }
+                let cfPaths = Unmanaged<CFArray>.fromOpaque(eventPaths).takeUnretainedValue()
+                guard let paths = cfPaths as? [String] else { return }
+                let count = min(numEvents, paths.count)
+                var flagsCopy: [UInt32] = []
+                flagsCopy.reserveCapacity(count)
+                for i in 0..<count {
+                    flagsCopy.append(eventFlags[i])
+                }
+                owner.handleFSEvents(paths: Array(paths.prefix(count)), flags: flagsCopy)
+            }
+            return FSEventStreamCreate(
+                kCFAllocatorDefault,
+                callback,
+                &context,
+                uniquePaths as CFArray,
+                FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
+                0.15,
+                flags
+            )
+        }
+
+        guard let stream else { return false }
+        FSEventStreamSetDispatchQueue(stream, queue)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            return false
+        }
+
+        lock.lock()
+        let stillWatching = watching
+        if stillWatching {
+            eventStream = stream
+        }
+        lock.unlock()
+
+        if !stillWatching {
+            FSEventStreamStop(stream)
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            return false
+        }
+        return true
+    }
+
+    private func handleFSEvents(paths: [String], flags: [UInt32]) {
+        var matched: [(String, (harnessId: String, fileURL: URL))] = []
+        var fullScan = false
+        let scanMask = UInt32(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged)
+        let dirFlag = UInt32(kFSEventStreamEventFlagItemIsDir)
+        let renamedFlag = UInt32(kFSEventStreamEventFlagItemRenamed)
+
+        for i in 0..<paths.count {
+            let path = paths[i]
+            let flag = flags[i]
+            if (flag & scanMask) != 0 || ((flag & dirFlag) != 0 && (flag & renamedFlag) != 0) {
+                fullScan = true
+                continue
+            }
+            guard path.lowercased().hasSuffix(".jsonl") else { continue }
+            guard let root = bestMatchingRoot(for: path) else { continue }
+            let url = URL(fileURLWithPath: path)
+            if let filter = root.filenameFilter, url.lastPathComponent != filter { continue }
+            matched.append((path, (harnessId: root.harnessId, fileURL: url)))
+        }
+
+        guard fullScan || !matched.isEmpty else { return }
+        lock.lock()
+        guard watching else {
+            lock.unlock()
+            return
+        }
+        if fullScan {
+            pendingFullScan = true
+        }
+        for (path, entry) in matched {
+            pendingFiles[path] = entry
+        }
+        lock.unlock()
+        scheduleDebouncedSync()
+    }
+
+    private func bestMatchingRoot(for path: String) -> ResolvedRoot? {
+        var best: ResolvedRoot?
+        for root in resolvedRoots {
+            let prefix = root.canonicalRootPath
+            if path == prefix || path.hasPrefix(prefix + "/") {
+                if let current = best {
+                    if prefix.count > current.canonicalRootPath.count {
+                        best = root
+                    }
+                } else {
+                    best = root
+                }
+            }
+        }
+        return best
+    }
+    #endif
+
+    private func startDispatchSourceFallback() {
         queue.async { [weak self] in
             guard let self, self.isWatching else { return }
 
@@ -806,12 +1068,26 @@ public final class HarnessDirectoryWatcher: @unchecked Sendable {
         lock.lock()
         watching = false
         let activeSources = sources
+        #if canImport(CoreServices)
+        let activeStream = eventStream
+        eventStream = nil
+        #endif
         let work = pendingWork
         sources.removeAll()
         pendingWork = nil
+        pendingFiles.removeAll()
+        pendingFullScan = false
+        needsFollowUpSync = false
         lock.unlock()
         work?.cancel()
         for src in activeSources { src.cancel() }
+        #if canImport(CoreServices)
+        if let activeStream {
+            FSEventStreamStop(activeStream)
+            FSEventStreamInvalidate(activeStream)
+            FSEventStreamRelease(activeStream)
+        }
+        #endif
     }
 
     private func makeDirSource(url: URL) -> DispatchSourceFileSystemObject? {
@@ -823,6 +1099,9 @@ public final class HarnessDirectoryWatcher: @unchecked Sendable {
             queue: queue
         )
         src.setEventHandler { [weak self] in
+            self?.lock.lock()
+            self?.pendingFullScan = true
+            self?.lock.unlock()
             self?.scheduleDebouncedSync()
         }
         src.setCancelHandler {
@@ -833,13 +1112,33 @@ public final class HarnessDirectoryWatcher: @unchecked Sendable {
 
     private func scheduleDebouncedSync() {
         let item = DispatchWorkItem { [weak self] in
-            _ = self?.syncNow()
+            self?.drainPendingEvents()
         }
         lock.lock()
         pendingWork?.cancel()
         pendingWork = item
         lock.unlock()
-        queue.asyncAfter(deadline: .now() + .milliseconds(40), execute: item)
+        queue.asyncAfter(deadline: .now() + .milliseconds(80), execute: item)
+    }
+
+    private func drainPendingEvents() {
+        lock.lock()
+        guard watching else {
+            lock.unlock()
+            return
+        }
+        let shouldFullScan = pendingFullScan
+        let files = Array(pendingFiles.values)
+        pendingFullScan = false
+        pendingFiles.removeAll()
+        lock.unlock()
+
+        if !files.isEmpty {
+            syncSpecificFiles(files)
+        }
+        if shouldFullScan {
+            _ = syncNow()
+        }
     }
 }
 

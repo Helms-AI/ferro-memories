@@ -8,6 +8,7 @@ public final class AuditLogStore: @unchecked Sendable {
     private let lock = OSAllocatedUnfairLock<Void>(initialState: ())
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    private let postsNotifications: Bool
 
     public static func defaultURL() -> URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -15,8 +16,9 @@ public final class AuditLogStore: @unchecked Sendable {
             .appendingPathComponent("audit.jsonl")
     }
 
-    public init(fileURL: URL = AuditLogStore.defaultURL()) {
+    public init(fileURL: URL = AuditLogStore.defaultURL(), postsNotifications: Bool = true) {
         self.fileURL = fileURL
+        self.postsNotifications = postsNotifications
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
         enc.outputFormatting = [.sortedKeys]
@@ -39,19 +41,26 @@ public final class AuditLogStore: @unchecked Sendable {
             errorCode: rawEvent.errorCode,
             latencyMs: rawEvent.latencyMs
         )
-        lock.withLock {
+        let didWrite = lock.withLock { () -> Bool in
             let dir = fileURL.deletingLastPathComponent()
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            guard var line = try? encoder.encode(safeEvent) else { return }
+            guard var line = try? encoder.encode(safeEvent) else { return false }
             line.append(0x0A)
             if !FileManager.default.fileExists(atPath: fileURL.path) {
                 FileManager.default.createFile(atPath: fileURL.path, contents: nil)
             }
-            if let handle = try? FileHandle(forWritingTo: fileURL) {
-                defer { try? handle.close() }
-                _ = try? handle.seekToEnd()
-                try? handle.write(contentsOf: line)
+            guard let handle = try? FileHandle(forWritingTo: fileURL) else { return false }
+            defer { try? handle.close() }
+            do {
+                try handle.seekToEnd()
+                try handle.write(contentsOf: line)
+                return true
+            } catch {
+                return false
             }
+        }
+        if didWrite && postsNotifications {
+            DarwinNotify.post(FerroMemoriesConstants.auditChangedNotification)
         }
     }
 
@@ -77,6 +86,15 @@ public final class AuditLogStore: @unchecked Sendable {
     public func clear() {
         lock.withLock {
             try? FileManager.default.removeItem(at: fileURL)
+        }
+        if postsNotifications {
+            DarwinNotify.post(FerroMemoriesConstants.auditChangedNotification)
+        }
+    }
+
+    public func observeChanges(_ handler: @escaping @Sendable () -> Void) -> DarwinNotificationToken {
+        DarwinNotify.observe(FerroMemoriesConstants.auditChangedNotification) {
+            handler()
         }
     }
 }

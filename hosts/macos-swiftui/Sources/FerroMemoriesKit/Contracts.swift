@@ -11,6 +11,7 @@ public enum FerroMemoriesConstants {
     public static let harnessDiscoveryContractId: String = "@ferro/harness-discovery@1"
     public static let dbChangedNotification: String = "ai.helms.ferromemories.dbchanged"
     public static let prefsChangedNotification: String = "ai.helms.ferromemories.prefschanged"
+    public static let auditChangedNotification: String = "ai.helms.ferromemories.auditchanged"
 }
 
 public enum AtomKind: String, Codable, Sendable, CaseIterable, Identifiable {

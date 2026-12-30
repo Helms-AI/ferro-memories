@@ -138,8 +138,10 @@ final class FerroMemoriesAppModel {
     private var sleepTask: Task<Void, Never>?
     private var watcherStartTask: Task<Void, Never>?
     private var dbReloadTask: Task<Void, Never>?
+    private var auditReloadTask: Task<Void, Never>?
     private var dbChangeToken: DarwinNotificationToken?
     private var prefsChangeToken: DarwinNotificationToken?
+    private var auditChangeToken: DarwinNotificationToken?
     private var servicesStarted = false
     private var applyingRemotePrefs = false
 
@@ -464,6 +466,11 @@ final class FerroMemoriesAppModel {
 
         // Start live JSONL directory watcher asynchronously so the main window paints immediately
         let activeWatcher = watcher
+        activeWatcher.setOnSyncComplete { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.scheduleDebouncedReload()
+            }
+        }
         watcherStartTask = Task.detached(priority: .utility) {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled else { return }
@@ -483,13 +490,21 @@ final class FerroMemoriesAppModel {
         let brain = store
         let scheduler = sleepScheduler
         let prefsStore = preferencesStore
-        sleepTask = Task {
+        sleepTask = Task { [weak self] in
             await scheduler.start(
                 store: brain,
                 modeProvider: { SleepScheduleMode(rawValue: prefsStore.current.sleepSchedule) ?? .idleOnAC },
                 llmIdProvider: { prefsStore.current.selectedSleepLlmId },
                 autoPruneProvider: { prefsStore.current.autoPruneEnabled },
-                stageAirlockProvider: { prefsStore.current.stageAirlockEnabled }
+                stageAirlockProvider: { prefsStore.current.stageAirlockEnabled },
+                onRunComplete: { [weak self] record in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.lastSleepReport = record.report
+                        self.powerState = record.powerState
+                        self.scheduleDebouncedReload()
+                    }
+                }
             )
         }
 
@@ -504,6 +519,9 @@ final class FerroMemoriesAppModel {
         watcherStartTask = nil
         dbReloadTask?.cancel()
         dbReloadTask = nil
+        auditReloadTask?.cancel()
+        auditReloadTask = nil
+        watcher.setOnSyncComplete(nil)
         watcher.stopWatching()
         sleepTask?.cancel()
         sleepTask = nil
@@ -513,6 +531,8 @@ final class FerroMemoriesAppModel {
         dbChangeToken = nil
         prefsChangeToken?.cancel()
         prefsChangeToken = nil
+        auditChangeToken?.cancel()
+        auditChangeToken = nil
         sendCoreCommand(["op": "quit"])
         coreProcess?.terminate()
         coreProcess = nil
@@ -543,6 +563,11 @@ final class FerroMemoriesAppModel {
                 self?.applyExternalPreferences()
             }
         }
+        auditChangeToken = auditLogStore.observeChanges { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.scheduleDebouncedAuditReload()
+            }
+        }
     }
 
     private func scheduleDebouncedReload() {
@@ -551,6 +576,18 @@ final class FerroMemoriesAppModel {
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled, let self else { return }
             self.refreshFromStore()
+        }
+    }
+
+    private func scheduleDebouncedAuditReload() {
+        auditReloadTask?.cancel()
+        auditReloadTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled, let self else { return }
+            let fresh = Array(self.auditLogStore.tail(limit: 100).reversed())
+            if fresh != self.liveAuditEvents {
+                self.liveAuditEvents = fresh
+            }
         }
     }
 
