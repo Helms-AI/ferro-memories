@@ -390,6 +390,12 @@ public final class SQLiteBrainStore: @unchecked Sendable {
         }
     }
 
+    /// Returns SQLite's `PRAGMA data_version`, which increments ONLY when an external
+    /// connection modifies the database (unchanged by writes on this connection).
+    public func dataVersion() -> Int {
+        scalarInt("PRAGMA data_version;") ?? 0
+    }
+
     // MARK: - Atoms & FTS5
 
     public func upsertAtom(_ atom: MemoryAtom, notify: Bool = true) throws {
