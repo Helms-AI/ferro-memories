@@ -1,0 +1,617 @@
+import Darwin
+import Foundation
+
+// MARK: - Real Multi-Harness JSONL Discovery, Structured Parsers & DispatchSource Watcher
+
+public struct HarnessWatchRoot: Sendable, Equatable {
+    public let harnessId: String
+    public let rootURL: URL
+    public let filenameFilter: String?
+
+    public init(harnessId: String, rootURL: URL, filenameFilter: String? = nil) {
+        self.harnessId = harnessId
+        self.rootURL = rootURL
+        self.filenameFilter = filenameFilter
+    }
+}
+
+public struct DiscoveredSessionFile: Sendable, Equatable {
+    public let harnessId: String
+    public let fileURL: URL
+    public let sizeBytes: UInt64
+    public let modifiedAt: Date
+    public let inferredRepoSlug: String
+}
+
+public enum HarnessWatcherService {
+    private static let errorCodeRegex = try? NSRegularExpression(
+        pattern: "\\b([EG][0-9]{3,4}|ERR_[A-Z0-9_]+|E_[A-Z0-9_]+|EXIT_[0-9]+|CODEGEN_[A-Z_]+|SQLITE_[A-Z_]+)\\b",
+        options: []
+    )
+    private static let citedPathRegex = try? NSRegularExpression(
+        pattern: "(?:^|[\\s`'\"(])((?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]+\\.[A-Za-z0-9]+|plugger\\.lock|Package\\.swift|Cargo\\.toml|\\.ferro-memories\\.toml)",
+        options: []
+    )
+
+    public static func defaultWatchRoots() -> [HarnessWatchRoot] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return [
+            HarnessWatchRoot(harnessId: "claude", rootURL: home.appendingPathComponent(".claude/projects")),
+            HarnessWatchRoot(harnessId: "codex", rootURL: home.appendingPathComponent(".codex/sessions")),
+            HarnessWatchRoot(harnessId: "antigravity", rootURL: home.appendingPathComponent(".gemini/antigravity/brain"), filenameFilter: "transcript.jsonl"),
+            HarnessWatchRoot(harnessId: "opencode", rootURL: home.appendingPathComponent(".opencode")),
+            HarnessWatchRoot(harnessId: "opencode", rootURL: home.appendingPathComponent(".local/share/opencode")),
+            HarnessWatchRoot(harnessId: "cursor", rootURL: home.appendingPathComponent(".cursor")),
+        ]
+    }
+
+    public static func discoverSessions(roots: [HarnessWatchRoot] = defaultWatchRoots()) -> [DiscoveredSessionFile] {
+        let fm = FileManager.default
+        var found: [DiscoveredSessionFile] = []
+        var seen = Set<String>()
+
+        for root in roots {
+            guard fm.fileExists(atPath: root.rootURL.path) else { continue }
+            guard let enumerator = fm.enumerator(
+                at: root.rootURL,
+                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
+                options: [.skipsPackageDescendants]
+            ) else { continue }
+
+            for case let fileURL as URL in enumerator {
+                guard fileURL.pathExtension.lowercased() == "jsonl" else { continue }
+                if let filter = root.filenameFilter, fileURL.lastPathComponent != filter { continue }
+                guard !seen.contains(fileURL.path) else { continue }
+                guard let attrs = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
+                      attrs.isRegularFile == true else { continue }
+                seen.insert(fileURL.path)
+                found.append(DiscoveredSessionFile(
+                    harnessId: root.harnessId,
+                    fileURL: fileURL,
+                    sizeBytes: UInt64(max(0, attrs.fileSize ?? 0)),
+                    modifiedAt: attrs.contentModificationDate ?? Date.distantPast,
+                    inferredRepoSlug: inferRepoSlug(from: fileURL, harnessId: root.harnessId)
+                ))
+            }
+        }
+        return found.sorted { $0.modifiedAt > $1.modifiedAt }
+    }
+
+    public static func inferRepoSlug(from url: URL, harnessId: String) -> String {
+        let parts = url.pathComponents
+        if harnessId == "claude", let projIdx = parts.firstIndex(of: "projects"), projIdx + 1 < parts.count {
+            let encoded = parts[projIdx + 1]
+            let decoded = encoded.replacingOccurrences(of: "-", with: "/")
+            let comps = decoded.split(separator: "/").map(String.init)
+            if comps.count >= 2 {
+                return comps.suffix(2).joined(separator: "/")
+            }
+        }
+        return url.deletingLastPathComponent().lastPathComponent
+    }
+
+    /// Parses structured Claude Code, Codex CLI, Antigravity, OpenCode, and Cursor JSONL lines
+    /// into compact `EpisodicTurn` records with noise folding and verified `FixPlaybook` detection.
+    public static func extractTurns(
+        fromLines lines: [String],
+        harnessId: String,
+        repoSlug: String,
+        startOffset: UInt64 = 0
+    ) -> [EpisodicTurn] {
+        struct PendingFailure {
+            let command: String
+            let errorSig: String
+            let citedPath: String
+            let summary: String
+            var retries: Int
+        }
+
+        var turns: [EpisodicTurn] = []
+        var pendingFailure: PendingFailure?
+        var runningOffset = startOffset
+
+        for (idx, rawLine) in lines.enumerated() {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            runningOffset += UInt64(rawLine.utf8.count + 1)
+            guard !trimmed.isEmpty else { continue }
+
+            // Legacy/plain marker fallback
+            guard let jsonData = trimmed.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
+                let verified = trimmed.contains("VERIFIED FIX")
+                let folded = foldLargeOutput(trimmed)
+                let errSig = extractErrorSig(from: trimmed)
+                let cited = extractCitedPath(from: trimmed)
+                turns.append(EpisodicTurn(
+                    id: "\(harnessId)_\(runningOffset)_\(idx)",
+                    harnessId: harnessId,
+                    repoSlug: repoSlug,
+                    title: String(folded.prefix(90)),
+                    rawOutput: folded,
+                    verifiedFix: verified,
+                    errorSig: errSig,
+                    citedPath: cited,
+                    byteOffset: runningOffset
+                ))
+                continue
+            }
+
+            let parsed = parseStructuredRecord(obj, harnessId: harnessId)
+            let errSig = parsed.errorSig.isEmpty ? extractErrorSig(from: parsed.text) : parsed.errorSig
+            let cited = parsed.citedPath.isEmpty ? extractCitedPath(from: parsed.text) : parsed.citedPath
+            let folded = foldLargeOutput(parsed.text)
+
+            // Detect verified fix: exit code != 0 followed by exit code == 0 in same session
+            if let exitCode = parsed.exitCode {
+                if exitCode != 0 {
+                    if var existing = pendingFailure,
+                       existing.errorSig == errSig || existing.citedPath == cited {
+                        existing.retries += 1
+                        pendingFailure = existing
+                    } else {
+                        pendingFailure = PendingFailure(
+                            command: parsed.command,
+                            errorSig: errSig.isEmpty ? "EXIT_\(exitCode)" : errSig,
+                            citedPath: cited,
+                            summary: folded,
+                            retries: 1
+                        )
+                    }
+                    turns.append(EpisodicTurn(
+                        id: "\(harnessId)_\(runningOffset)_\(idx)",
+                        harnessId: harnessId,
+                        repoSlug: repoSlug,
+                        title: parsed.command.isEmpty ? "Failed command (exit \(exitCode))" : "Failed: \(String(parsed.command.prefix(64)))",
+                        rawOutput: folded,
+                        verifiedFix: false,
+                        errorSig: errSig.isEmpty ? "EXIT_\(exitCode)" : errSig,
+                        citedPath: cited,
+                        byteOffset: runningOffset
+                    ))
+                    continue
+                } else if let prev = pendingFailure {
+                    let fixErr = prev.errorSig
+                    let fixPath = cited.isEmpty ? prev.citedPath : cited
+                    let cmdLabel = parsed.command.isEmpty ? prev.command : parsed.command
+                    let title = cmdLabel.isEmpty
+                        ? "VERIFIED FIX (\(fixErr)): resolved after \(prev.retries) retry(s)"
+                        : "VERIFIED FIX (\(fixErr)): \(String(cmdLabel.prefix(64)))"
+                    let summary = "Resolved \(fixErr) after \(prev.retries) failing attempt(s). Command: \(cmdLabel). Result: \(String(folded.prefix(180)))"
+                    pendingFailure = nil
+                    turns.append(EpisodicTurn(
+                        id: "\(harnessId)_fix_\(runningOffset)_\(idx)",
+                        harnessId: harnessId,
+                        repoSlug: repoSlug,
+                        title: title,
+                        rawOutput: summary,
+                        verifiedFix: true,
+                        errorSig: fixErr,
+                        citedPath: fixPath,
+                        byteOffset: runningOffset
+                    ))
+                    continue
+                }
+            }
+
+            // Explicit verified flag or tool_result success after prior failure
+            if parsed.isError {
+                pendingFailure = PendingFailure(
+                    command: parsed.command,
+                    errorSig: errSig.isEmpty ? "TOOL_ERROR" : errSig,
+                    citedPath: cited,
+                    summary: folded,
+                    retries: (pendingFailure?.retries ?? 0) + 1
+                )
+            } else if parsed.verifiedHint || (parsed.isToolResult && pendingFailure != nil && parsed.succeeded) {
+                let prev = pendingFailure
+                pendingFailure = nil
+                let fixErr = prev?.errorSig ?? errSig
+                let fixPath = cited.isEmpty ? (prev?.citedPath ?? "") : cited
+                let title = parsed.title.isEmpty
+                    ? "VERIFIED FIX (\(fixErr)): \(String(folded.prefix(64)))"
+                    : parsed.title
+                turns.append(EpisodicTurn(
+                    id: "\(harnessId)_fix_\(runningOffset)_\(idx)",
+                    harnessId: harnessId,
+                    repoSlug: repoSlug,
+                    title: title,
+                    rawOutput: folded,
+                    verifiedFix: true,
+                    errorSig: fixErr,
+                    citedPath: fixPath,
+                    byteOffset: runningOffset
+                ))
+                continue
+            }
+
+            // User correction extraction
+            if parsed.role == "user" && isUserCorrection(parsed.text) {
+                turns.append(EpisodicTurn(
+                    id: "\(harnessId)_corr_\(runningOffset)_\(idx)",
+                    harnessId: harnessId,
+                    repoSlug: repoSlug,
+                    title: "Correction: \(String(folded.prefix(72)))",
+                    rawOutput: folded,
+                    verifiedFix: false,
+                    errorSig: "USER_CORRECTION",
+                    citedPath: cited,
+                    byteOffset: runningOffset
+                ))
+                continue
+            }
+
+            // Default episodic turn (compact, noise-folded)
+            if !folded.isEmpty {
+                turns.append(EpisodicTurn(
+                    id: "\(harnessId)_\(runningOffset)_\(idx)",
+                    harnessId: harnessId,
+                    repoSlug: repoSlug,
+                    title: parsed.title.isEmpty ? String(folded.prefix(90)) : parsed.title,
+                    rawOutput: folded,
+                    verifiedFix: false,
+                    errorSig: errSig,
+                    citedPath: cited,
+                    byteOffset: runningOffset
+                ))
+            }
+        }
+
+        return turns
+    }
+
+    private struct ParsedRecord {
+        var role: String = ""
+        var title: String = ""
+        var command: String = ""
+        var text: String = ""
+        var exitCode: Int?
+        var isError: Bool = false
+        var isToolResult: Bool = false
+        var succeeded: Bool = false
+        var verifiedHint: Bool = false
+        var errorSig: String = ""
+        var citedPath: String = ""
+    }
+
+    private static func parseStructuredRecord(_ obj: [String: Any], harnessId: String) -> ParsedRecord {
+        var rec = ParsedRecord()
+        let type = (obj["type"] as? String ?? "").lowercased()
+        let role = (obj["role"] as? String ?? (obj["message"] as? [String: Any])?["role"] as? String ?? "").lowercased()
+        rec.role = role
+
+        if let exit = obj["exit_code"] as? Int {
+            rec.exitCode = exit
+        } else if let exit = obj["exitCode"] as? Int {
+            rec.exitCode = exit
+        }
+        if let v = obj["verified"] as? Bool, v {
+            rec.verifiedHint = true
+        }
+        if let cmd = obj["command"] as? String {
+            rec.command = cmd
+        }
+        if let status = obj["status"] as? String {
+            let low = status.lowercased()
+            if low == "error" || low == "failed" { rec.isError = true }
+            if low == "ok" || low == "success" || low == "completed" { rec.succeeded = true }
+        }
+        if let isErr = obj["is_error"] as? Bool, isErr {
+            rec.isError = true
+        }
+        if let file = obj["file_path"] as? String ?? obj["path"] as? String {
+            rec.citedPath = file
+        }
+
+        // Collect text content across Claude, Codex, Antigravity, OpenCode, and Cursor shapes
+        var pieces: [String] = []
+        func collect(_ value: Any?) {
+            guard let value else { return }
+            if let s = value as? String {
+                if !s.isEmpty { pieces.append(s) }
+            } else if let arr = value as? [Any] {
+                for item in arr { collect(item) }
+            } else if let dict = value as? [String: Any] {
+                let dType = (dict["type"] as? String ?? "").lowercased()
+                if dType == "tool_result" {
+                    rec.isToolResult = true
+                    if (dict["is_error"] as? Bool) == true { rec.isError = true } else { rec.succeeded = true }
+                }
+                if dType == "tool_use" || dType == "function_call" {
+                    if let name = dict["name"] as? String { rec.title = name }
+                    if let input = dict["input"] as? [String: Any] {
+                        if let cmd = input["command"] as? String { rec.command = cmd }
+                        if let fp = input["file_path"] as? String ?? input["path"] as? String { rec.citedPath = fp }
+                    }
+                }
+                if let exit = dict["exit_code"] as? Int { rec.exitCode = exit }
+                if let ec = dict["exitCode"] as? Int { rec.exitCode = ec }
+                if let txt = dict["text"] as? String { pieces.append(txt) }
+                if let out = dict["output"] as? String { pieces.append(out) }
+                if let content = dict["content"] { collect(content) }
+                if let stdout = dict["stdout"] as? String { pieces.append(stdout) }
+                if let stderr = dict["stderr"] as? String { pieces.append(stderr) }
+            }
+        }
+
+        if type == "function_call_output" || type == "tool_result" {
+            rec.isToolResult = true
+            if let ec = rec.exitCode {
+                rec.isError = (ec != 0)
+                rec.succeeded = (ec == 0)
+            } else if !rec.isError {
+                rec.succeeded = true
+            }
+        }
+
+        if type == "function_call" {
+            if let name = obj["name"] as? String { rec.title = name }
+            if let argsStr = obj["arguments"] as? String,
+               let argsData = argsStr.data(using: .utf8),
+               let argsObj = try? JSONSerialization.jsonObject(with: argsData) as? [String: Any] {
+                if let cmd = argsObj["command"] as? String { rec.command = cmd }
+                if let fp = argsObj["file_path"] as? String ?? argsObj["path"] as? String { rec.citedPath = fp }
+            }
+        }
+
+        collect(obj["message"])
+        collect(obj["content"])
+        collect(obj["output"])
+        collect(obj["result"])
+        collect(obj["tool_result"])
+        collect(obj["stdout"])
+        collect(obj["stderr"])
+
+        let joined = pieces.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        rec.text = joined
+        if rec.text.contains("VERIFIED FIX") { rec.verifiedHint = true }
+        if rec.exitCode == nil {
+            if let match = extractExitCodeFromText(joined) {
+                rec.exitCode = match
+                rec.isError = (match != 0)
+                rec.succeeded = (match == 0)
+            }
+        }
+        return rec
+    }
+
+    private static func extractExitCodeFromText(_ text: String) -> Int? {
+        let low = text.lowercased()
+        guard let rx = try? NSRegularExpression(pattern: "(?:exit(?:ed with)?(?: code| status)?[:=\\s]+)(-?[0-9]+)", options: []),
+              let m = rx.firstMatch(in: low, options: [], range: NSRange(low.startIndex..<low.endIndex, in: low)),
+              m.numberOfRanges >= 2,
+              let r = Range(m.range(at: 1), in: low) else {
+            return nil
+        }
+        return Int(low[r])
+    }
+
+    private static func extractErrorSig(from text: String) -> String {
+        guard let rx = errorCodeRegex,
+              let m = rx.firstMatch(in: text, options: [], range: NSRange(text.startIndex..<text.endIndex, in: text)),
+              m.numberOfRanges >= 2,
+              let r = Range(m.range(at: 1), in: text) else {
+            return ""
+        }
+        return String(text[r])
+    }
+
+    private static func extractCitedPath(from text: String) -> String {
+        guard let rx = citedPathRegex,
+              let m = rx.firstMatch(in: text, options: [], range: NSRange(text.startIndex..<text.endIndex, in: text)),
+              m.numberOfRanges >= 2,
+              let r = Range(m.range(at: 1), in: text) else {
+            return ""
+        }
+        return String(text[r])
+    }
+
+    private static func isUserCorrection(_ text: String) -> Bool {
+        let low = text.lowercased()
+        return low.contains("don't ") || low.contains("never ") || low.contains("instead ")
+            || low.contains("always ") || low.contains("actually ") || low.contains("stop doing")
+    }
+
+    private static func foldLargeOutput(_ text: String, maxChars: Int = 360) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > maxChars else { return trimmed }
+        let head = String(trimmed.prefix(180))
+        let tail = String(trimmed.suffix(120))
+        let omitted = trimmed.count - 300
+        return "\(head) …[\(omitted) chars folded]… \(tail)"
+    }
+}
+
+// MARK: - Live DispatchSource Background Watcher
+
+public final class HarnessDirectoryWatcher: @unchecked Sendable {
+    private let store: BrainStore
+    private let roots: [HarnessWatchRoot]
+    private let queue = DispatchQueue(label: "ai.helms.ferromemories.watcher", qos: .utility)
+    private let lock = NSLock()
+    private var watching = false
+    private var sources: [DispatchSourceFileSystemObject] = []
+    private var pendingWork: DispatchWorkItem?
+
+    public init(store: BrainStore, roots: [HarnessWatchRoot] = HarnessWatcherService.defaultWatchRoots()) {
+        self.store = store
+        self.roots = roots
+    }
+
+    deinit {
+        stopWatching()
+    }
+
+    public var isWatching: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return watching
+    }
+
+    public func syncNow() -> Int {
+        let sessions = HarnessWatcherService.discoverSessions(roots: roots)
+        var total = 0
+        for session in sessions {
+            total += store.syncJsonlFile(
+                at: session.fileURL,
+                harnessId: session.harnessId,
+                repoSlug: session.inferredRepoSlug
+            )
+        }
+        return total
+    }
+
+    public func startWatching() {
+        lock.lock()
+        if watching {
+            lock.unlock()
+            return
+        }
+        watching = true
+        lock.unlock()
+
+        // Initial catch-up pass
+        _ = syncNow()
+
+        let fm = FileManager.default
+        var openedDirs = Set<String>()
+        var createdSources: [DispatchSourceFileSystemObject] = []
+
+        for root in roots where fm.fileExists(atPath: root.rootURL.path) {
+            if openedDirs.insert(root.rootURL.path).inserted {
+                if let src = makeDirSource(url: root.rootURL) {
+                    createdSources.append(src)
+                }
+            }
+            if let en = fm.enumerator(at: root.rootURL, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsPackageDescendants]) {
+                for case let sub as URL in en {
+                    guard (try? sub.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
+                    guard openedDirs.insert(sub.path).inserted else { continue }
+                    if createdSources.count >= 64 { break } // respect fd budget
+                    if let src = makeDirSource(url: sub) {
+                        createdSources.append(src)
+                    }
+                }
+            }
+        }
+
+        lock.lock()
+        sources = createdSources
+        lock.unlock()
+        for src in createdSources { src.resume() }
+    }
+
+    public func stopWatching() {
+        lock.lock()
+        watching = false
+        let activeSources = sources
+        let work = pendingWork
+        sources.removeAll()
+        pendingWork = nil
+        lock.unlock()
+        work?.cancel()
+        for src in activeSources { src.cancel() }
+    }
+
+    private func makeDirSource(url: URL) -> DispatchSourceFileSystemObject? {
+        let fd = Darwin.open(url.path, O_EVTONLY)
+        guard fd >= 0 else { return nil }
+        let src = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: [.write, .extend, .rename, .attrib],
+            queue: queue
+        )
+        src.setEventHandler { [weak self] in
+            self?.scheduleDebouncedSync()
+        }
+        src.setCancelHandler {
+            Darwin.close(fd)
+        }
+        return src
+    }
+
+    private func scheduleDebouncedSync() {
+        let item = DispatchWorkItem { [weak self] in
+            _ = self?.syncNow()
+        }
+        lock.lock()
+        pendingWork?.cancel()
+        pendingWork = item
+        lock.unlock()
+        queue.asyncAfter(deadline: .now() + .milliseconds(40), execute: item)
+    }
+}
+
+// MARK: - macOS LaunchAgent Plist Generator / Installer
+
+public enum LaunchAgentHelper {
+    public static let defaultLabel = "ai.helms.ferromemories.watch"
+
+    public static var defaultPlistURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+            .appendingPathComponent("\(defaultLabel).plist")
+    }
+
+    public static func generatePlist(
+        binaryPath: String,
+        label: String = defaultLabel,
+        intervalSeconds: Int = 30
+    ) -> String {
+        let escapedBin = xmlEscape(binaryPath)
+        let escapedLabel = xmlEscape(label)
+        let safeInterval = max(5, intervalSeconds)
+        return """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>Label</key>
+            <string>\(escapedLabel)</string>
+            <key>ProgramArguments</key>
+            <array>
+                <string>\(escapedBin)</string>
+                <string>watch</string>
+            </array>
+            <key>RunAtLoad</key>
+            <true/>
+            <key>KeepAlive</key>
+            <dict>
+                <key>SuccessfulExit</key>
+                <false/>
+            </dict>
+            <key>StartInterval</key>
+            <integer>\(safeInterval)</integer>
+            <key>ProcessType</key>
+            <string>Background</string>
+        </dict>
+        </plist>
+        """
+    }
+
+    @discardableResult
+    public static func install(
+        binaryPath: String,
+        label: String = defaultLabel,
+        intervalSeconds: Int = 30,
+        plistURL: URL = defaultPlistURL
+    ) throws -> URL {
+        let dir = plistURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let xml = generatePlist(binaryPath: binaryPath, label: label, intervalSeconds: intervalSeconds)
+        try Data(xml.utf8).write(to: plistURL, options: .atomic)
+        return plistURL
+    }
+
+    public static func uninstall(plistURL: URL = defaultPlistURL) throws {
+        if FileManager.default.fileExists(atPath: plistURL.path) {
+            try FileManager.default.removeItem(at: plistURL)
+        }
+    }
+
+    private static func xmlEscape(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+}

@@ -7,12 +7,33 @@ public struct RepoPolicy: Codable, Sendable, Equatable {
     public let defaultVault: String
     public let maxRing: TrustRing
     public let synapseChannel: String
+    public var ignoreGlobs: [String]
 
-    public init(repoMatch: String, defaultVault: String, maxRing: TrustRing, synapseChannel: String) {
+    public init(
+        repoMatch: String,
+        defaultVault: String,
+        maxRing: TrustRing,
+        synapseChannel: String,
+        ignoreGlobs: [String] = []
+    ) {
         self.repoMatch = repoMatch
         self.defaultVault = defaultVault
         self.maxRing = maxRing
         self.synapseChannel = synapseChannel
+        self.ignoreGlobs = ignoreGlobs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case repoMatch, defaultVault, maxRing, synapseChannel, ignoreGlobs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.repoMatch = try c.decode(String.self, forKey: .repoMatch)
+        self.defaultVault = try c.decode(String.self, forKey: .defaultVault)
+        self.maxRing = try c.decode(TrustRing.self, forKey: .maxRing)
+        self.synapseChannel = try c.decode(String.self, forKey: .synapseChannel)
+        self.ignoreGlobs = try c.decodeIfPresent([String].self, forKey: .ignoreGlobs) ?? []
     }
 }
 
@@ -27,6 +48,10 @@ public struct RouteRule: Codable, Sendable, Equatable, Identifiable {
     public var retentionTtlDays: Int
     public var airlockMode: AirlockMode
     public var isolated: Bool
+    public var remoteUrl: String
+    public var pathGlob: String
+    public var atomKind: String
+    public var tag: String
 
     public init(
         id: String,
@@ -38,7 +63,11 @@ public struct RouteRule: Codable, Sendable, Equatable, Identifiable {
         ring: TrustRing,
         retentionTtlDays: Int = 90,
         airlockMode: AirlockMode = .dailyReview,
-        isolated: Bool = false
+        isolated: Bool = false,
+        remoteUrl: String = "",
+        pathGlob: String = "",
+        atomKind: String = "",
+        tag: String = ""
     ) {
         self.id = id
         self.gitOrg = gitOrg
@@ -50,6 +79,33 @@ public struct RouteRule: Codable, Sendable, Equatable, Identifiable {
         self.retentionTtlDays = retentionTtlDays
         self.airlockMode = airlockMode
         self.isolated = isolated
+        self.remoteUrl = remoteUrl
+        self.pathGlob = pathGlob
+        self.atomKind = atomKind
+        self.tag = tag
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, gitOrg, pathContains, branch, harness, vaultId, ring, retentionTtlDays, airlockMode, isolated
+        case remoteUrl, pathGlob, atomKind, tag
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.gitOrg = try c.decodeIfPresent(String.self, forKey: .gitOrg) ?? ""
+        self.pathContains = try c.decodeIfPresent(String.self, forKey: .pathContains) ?? ""
+        self.branch = try c.decodeIfPresent(String.self, forKey: .branch) ?? ""
+        self.harness = try c.decodeIfPresent(String.self, forKey: .harness) ?? ""
+        self.vaultId = try c.decode(String.self, forKey: .vaultId)
+        self.ring = try c.decode(TrustRing.self, forKey: .ring)
+        self.retentionTtlDays = try c.decodeIfPresent(Int.self, forKey: .retentionTtlDays) ?? 90
+        self.airlockMode = try c.decodeIfPresent(AirlockMode.self, forKey: .airlockMode) ?? .dailyReview
+        self.isolated = try c.decodeIfPresent(Bool.self, forKey: .isolated) ?? false
+        self.remoteUrl = try c.decodeIfPresent(String.self, forKey: .remoteUrl) ?? ""
+        self.pathGlob = try c.decodeIfPresent(String.self, forKey: .pathGlob) ?? ""
+        self.atomKind = try c.decodeIfPresent(String.self, forKey: .atomKind) ?? ""
+        self.tag = try c.decodeIfPresent(String.self, forKey: .tag) ?? ""
     }
 }
 
@@ -127,12 +183,15 @@ public struct MemoryRouter: Codable, Sendable, Equatable {
     )
 
     public static func isHardExcludedPath(_ path: String) -> Bool {
-        let low = path.lowercased()
+        let low = path.lowercased().replacingOccurrences(of: "\\", with: "/")
         let base = (path as NSString).lastPathComponent.lowercased()
         if base == ".env" || base.hasPrefix(".env.") || low.contains("/.env") { return true }
         if base.hasSuffix(".pem") || base.hasSuffix(".key") || base == "id_rsa" || base == "id_ed25519" { return true }
         if low.contains("/.git/") || low.hasPrefix(".git/") { return true }
-        if base == "credentials.json" || base == ".npmrc" { return true }
+        if base == "credentials.json" || base == ".npmrc" || base == ".netrc" { return true }
+        if low.contains("/.aws/credentials") || low.hasPrefix(".aws/credentials") { return true }
+        if low.contains("/.kube/config") || low.hasPrefix(".kube/config") { return true }
+        if base.hasPrefix("service-account") && base.hasSuffix(".json") { return true }
         if base == "agents.md" || base == "claude.md" || low.contains("/.claude/rules/") || low.contains("/.agents/rules/") { return true }
         return false
     }
@@ -141,12 +200,60 @@ public struct MemoryRouter: Codable, Sendable, Equatable {
         vaultId.lowercased().contains("isolated")
     }
 
+    /// Returns a router enriched with `<repoRoot>/.ferro-memories.toml` and `<repoRoot>/.memoriesignore`.
+    public static func loadWithRepoPolicy(repoRoot: URL, base: MemoryRouter = .default) -> MemoryRouter {
+        guard let loaded = TomlPolicyParser.loadRepoPolicy(from: repoRoot) else { return base }
+        var copy = base
+        copy.repoPolicies.removeAll { $0.repoMatch == loaded.policy.repoMatch }
+        copy.repoPolicies.insert(loaded.policy, at: 0)
+        if !loaded.rules.isEmpty {
+            let existingIds = Set(loaded.rules.map(\.id))
+            copy.userRules.removeAll { existingIds.contains($0.id) }
+            copy.userRules.insert(contentsOf: loaded.rules, at: 0)
+        }
+        return copy
+    }
+
+    public mutating func addRule(_ rule: RouteRule, at index: Int = 0) {
+        userRules.removeAll { $0.id == rule.id }
+        let clamped = max(0, min(index, userRules.count))
+        userRules.insert(rule, at: clamped)
+    }
+
+    public mutating func updateRule(_ rule: RouteRule) -> Bool {
+        guard let idx = userRules.firstIndex(where: { $0.id == rule.id }) else { return false }
+        userRules[idx] = rule
+        return true
+    }
+
+    public mutating func moveRule(from sourceIndex: Int, to destinationIndex: Int) -> Bool {
+        guard userRules.indices.contains(sourceIndex),
+              destinationIndex >= 0,
+              destinationIndex < userRules.count else {
+            return false
+        }
+        if sourceIndex == destinationIndex { return true }
+        let item = userRules.remove(at: sourceIndex)
+        userRules.insert(item, at: destinationIndex)
+        return true
+    }
+
+    @discardableResult
+    public mutating func removeRule(id: String) -> Bool {
+        let before = userRules.count
+        userRules.removeAll { $0.id == id }
+        return userRules.count < before
+    }
+
     public func routeExplain(
         path: String,
         gitOrg: String = "Helms-AI",
         branch: String = "develop",
         harness: String = "claude",
-        kind: AtomKind = .fixPlaybook
+        kind: AtomKind = .fixPlaybook,
+        remoteUrl: String = "",
+        tags: [String] = [],
+        ignoreGlobs: [String] = []
     ) -> RouteTrace {
         var steps: [String] = []
         if Self.isHardExcludedPath(path) {
@@ -175,21 +282,45 @@ public struct MemoryRouter: Codable, Sendable, Equatable {
         var ttl = 90
         var airlock = AirlockMode.dailyReview
 
-        if let policy = repoPolicies.first(where: { path.contains($0.repoMatch) }) {
+        var combinedIgnore = ignoreGlobs
+        if let policy = repoPolicies.first(where: { path.contains($0.repoMatch) || remoteUrl.contains($0.repoMatch) }) {
             matchedLayer = "in_repo_policy"
             matchedRuleId = ".ferro-memories.toml"
             vaultId = policy.defaultVault
             maxRing = policy.maxRing
             ring = policy.maxRing
+            combinedIgnore.append(contentsOf: policy.ignoreGlobs)
             steps.append("L2 .ferro-memories.toml: matched default_vault=\(vaultId), max_ring=\(maxRing.rawValue)")
         }
 
+        if !combinedIgnore.isEmpty && TomlPolicyParser.isIgnored(path: path, patterns: combinedIgnore) {
+            steps.append("L2 .memoriesignore: BLOCKED (matched ignore_globs / .memoriesignore pattern)")
+            return RouteTrace(
+                schemaVersion: 1,
+                path: path,
+                matchedLayer: "ignore_policy",
+                matchedRuleId: ".memoriesignore",
+                vaultId: "none",
+                ring: 0,
+                retentionTtlDays: 0,
+                airlockMode: AirlockMode.blocked.rawValue,
+                blocked: true,
+                blockedReason: "E_PATH_IGNORED",
+                steps: steps
+            )
+        }
+
+        let tagSet = Set(tags.map { $0.lowercased() })
         for rule in userRules {
             let orgOk = rule.gitOrg.isEmpty || rule.gitOrg.caseInsensitiveCompare(gitOrg) == .orderedSame
+            let remoteOk = rule.remoteUrl.isEmpty || remoteUrl.localizedCaseInsensitiveContains(rule.remoteUrl)
             let pathOk = rule.pathContains.isEmpty || path.contains(rule.pathContains)
-            let brOk = rule.branch.isEmpty || rule.branch == branch
-            let harOk = rule.harness.isEmpty || rule.harness == harness
-            if orgOk && pathOk && brOk && harOk {
+            let globOk = rule.pathGlob.isEmpty || TomlPolicyParser.matchesGlob(pattern: rule.pathGlob, path: path)
+            let brOk = rule.branch.isEmpty || TomlPolicyParser.matchesGlob(pattern: rule.branch, path: branch) || rule.branch == branch
+            let harOk = rule.harness.isEmpty || rule.harness.caseInsensitiveCompare(harness) == .orderedSame
+            let kindOk = rule.atomKind.isEmpty || rule.atomKind.caseInsensitiveCompare(kind.rawValue) == .orderedSame
+            let tagOk = rule.tag.isEmpty || tagSet.contains(rule.tag.lowercased())
+            if orgOk && remoteOk && pathOk && globOk && brOk && harOk && kindOk && tagOk {
                 matchedLayer = "user_rule"
                 matchedRuleId = rule.id
                 vaultId = rule.vaultId
