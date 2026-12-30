@@ -62,20 +62,44 @@ public final class RedactorChain: Sendable {
     }
 
     private let rules: [Rule]
+    private let assignmentRegex: NSRegularExpression?
+    private let entropyThreshold: Double = 3.4
 
     private init() {
         let patterns: [(String, String)] = [
-            ("[REDACTED:PEM_KEY]", "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"),
+            // Private keys (PEM, SSH, PGP, encrypted)
+            ("[REDACTED:PEM_KEY]", "-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\\s\\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)"),
+            // GCP service-account JSON private_key field
+            ("\"private_key\": \"[REDACTED:GCP_KEY]\"", "\"private_key\"\\s*:\\s*\"(?!\\[REDACTED:)(?:\\\\.|[^\"\\\\]){16,}\""),
+            // AWS access key IDs
             ("[REDACTED:AWS_KEY]", "(?:AKIA|ASIA)[0-9A-Z]{16}"),
-            ("[REDACTED:GH_TOKEN]", "(?:ghp_|gho_|github_pat_)[A-Za-z0-9_]{12,}"),
+            // AWS secret access key assignments
+            ("$1[REDACTED:AWS_SECRET]$3", "(?i)(aws_secret_access_key\\s*[:=]\\s*['\"]?)(?!\\[REDACTED:)([A-Za-z0-9/+=]{32,48})(['\"]?)"),
+            // GitHub tokens
+            ("[REDACTED:GH_TOKEN]", "(?:ghp_|gho_|ghu_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]{12,}"),
+            // Stripe live/restricted/webhook keys
+            ("[REDACTED:STRIPE_KEY]", "(?:sk_live_|rk_live_|whsec_)[A-Za-z0-9_]{12,}"),
+            // Slack bot/app/user/refresh/session tokens
+            ("[REDACTED:SLACK_TOKEN]", "xox[baprs]-[A-Za-z0-9-]{10,}"),
+            // OpenAI / Anthropic style API keys
             ("[REDACTED:API_KEY]", "sk-(?:ant-[A-Za-z0-9_-]{8,}|[A-Za-z0-9_-]{16,})"),
+            // JWTs
             ("[REDACTED:JWT]", "eyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{6,}"),
-            ("Bearer [REDACTED:TOKEN]", "Bearer\\s+[A-Za-z0-9._\\-]{12,}"),
+            // Bearer tokens
+            ("Bearer [REDACTED:TOKEN]", "Bearer\\s+(?!\\[REDACTED:)[A-Za-z0-9._\\-]{12,}"),
+            // Database & broker URIs with embedded passwords
+            ("$1://[REDACTED:DB_CREDENTIALS]@", "(?i)(postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis(?:s)?|amqp(?:s)?)://(?!\\[REDACTED:)[^:\\s/]+:[^@\\s/]+@"),
+            // .netrc password tokens
+            ("$1[REDACTED:NETRC_PASSWORD]", "(?i)\\b(password\\s+)(?!\\[REDACTED:)([^\\s'\"]{6,})"),
         ]
         self.rules = patterns.compactMap { label, pat in
             guard let rx = try? NSRegularExpression(pattern: pat, options: []) else { return nil }
             return Rule(label: label, regex: rx)
         }
+        self.assignmentRegex = try? NSRegularExpression(
+            pattern: "(?i)\\b((?:api_?key|access_?token|auth_?token|client_?secret|secret|token|password|passwd)\\s*[:=]\\s*['\"]?)(?!\\[REDACTED:)([^\\s'\",;]{16,})(['\"]?)",
+            options: []
+        )
     }
 
     public func redact(_ input: String) -> RedactionResult {
@@ -90,12 +114,66 @@ public final class RedactorChain: Sendable {
                 current = rule.regex.stringByReplacingMatches(in: current, options: [], range: range, withTemplate: rule.label)
             }
         }
+        if let rx = assignmentRegex {
+            let range = NSRange(current.startIndex..<current.endIndex, in: current)
+            let matches = rx.matches(in: current, options: [], range: range)
+            if !matches.isEmpty {
+                var mutable = current
+                for match in matches.reversed() {
+                    guard match.numberOfRanges >= 4,
+                          let valRange = Range(match.range(at: 2), in: mutable),
+                          let fullRange = Range(match.range, in: mutable),
+                          let prefixRange = Range(match.range(at: 1), in: mutable),
+                          let suffixRange = Range(match.range(at: 3), in: mutable) else {
+                        continue
+                    }
+                    let candidate = String(mutable[valRange])
+                    if candidate.hasPrefix("[REDACTED:") { continue }
+                    if Self.shannonEntropy(candidate) >= entropyThreshold {
+                        let replacement = "\(mutable[prefixRange])[REDACTED:HIGH_ENTROPY]\(mutable[suffixRange])"
+                        mutable.replaceSubrange(fullRange, with: replacement)
+                        total += 1
+                    }
+                }
+                current = mutable
+            }
+        }
         return RedactionResult(text: current, redactionCount: total)
     }
 
     public func containsSecret(_ input: String) -> Bool {
         let range = NSRange(input.startIndex..<input.endIndex, in: input)
-        return rules.contains { $0.regex.firstMatch(in: input, options: [], range: range) != nil }
+        if rules.contains(where: { $0.regex.firstMatch(in: input, options: [], range: range) != nil }) {
+            return true
+        }
+        if let rx = assignmentRegex {
+            let matches = rx.matches(in: input, options: [], range: range)
+            for match in matches where match.numberOfRanges >= 3 {
+                if let valRange = Range(match.range(at: 2), in: input) {
+                    let candidate = String(input[valRange])
+                    if !candidate.hasPrefix("[REDACTED:") && Self.shannonEntropy(candidate) >= entropyThreshold {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    /// Shannon entropy in bits per character for secret-assignment detection.
+    public static func shannonEntropy(_ text: String) -> Double {
+        let scalars = Array(text.utf8)
+        guard !scalars.isEmpty else { return 0.0 }
+        var counts: [UInt8: Int] = [:]
+        counts.reserveCapacity(min(scalars.count, 64))
+        for b in scalars { counts[b, default: 0] += 1 }
+        let total = Double(scalars.count)
+        var entropy = 0.0
+        for (_, count) in counts {
+            let p = Double(count) / total
+            entropy -= p * log2(p)
+        }
+        return entropy
     }
 
     /// Gate 2: Path & Username Generalizer for Synapse outbound airlock.

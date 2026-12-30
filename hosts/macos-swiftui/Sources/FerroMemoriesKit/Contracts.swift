@@ -9,6 +9,8 @@ public enum FerroMemoriesConstants {
     public static let embedderContractId: String = "@ferro/embedder@1"
     public static let synapseContractId: String = "@ferro/synapse-transport@1"
     public static let harnessDiscoveryContractId: String = "@ferro/harness-discovery@1"
+    public static let dbChangedNotification: String = "ai.helms.ferromemories.dbchanged"
+    public static let prefsChangedNotification: String = "ai.helms.ferromemories.prefschanged"
 }
 
 public enum AtomKind: String, Codable, Sendable, CaseIterable, Identifiable {
@@ -146,7 +148,7 @@ public struct MemoryAtom: Codable, Sendable, Equatable, Identifiable {
         ring: TrustRing = .ring2Team,
         harnessId: String = "claude",
         repoSlug: String = "helms-ai/ferro-memories",
-        validAsOfCommit: String = "8233b1b",
+        validAsOfCommit: String = "",
         citedPaths: [String] = [],
         errorSig: String = "",
         confidence: Double = 0.94,
@@ -343,4 +345,231 @@ public struct SleepReport: Codable, Sendable, Equatable {
     public let atomsPruned: Int
     public let airlockStaged: Int
     public let durationMs: Double
+
+    public init(
+        episodesIngested: Int,
+        noiseLinesStripped: Int,
+        duplicatesFolded: Int,
+        atomsPromoted: Int,
+        atomsPruned: Int,
+        airlockStaged: Int,
+        durationMs: Double
+    ) {
+        self.episodesIngested = episodesIngested
+        self.noiseLinesStripped = noiseLinesStripped
+        self.duplicatesFolded = duplicatesFolded
+        self.atomsPromoted = atomsPromoted
+        self.atomsPruned = atomsPruned
+        self.airlockStaged = airlockStaged
+        self.durationMs = durationMs
+    }
+}
+
+public struct GraphEdge: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let fromId: String
+    public let toId: String
+    public let relation: String
+    public let weight: Double
+    public let createdAt: Date
+
+    public init(
+        id: String = "edge_\(UUID().uuidString.prefix(8).lowercased())",
+        fromId: String,
+        toId: String,
+        relation: String,
+        weight: Double = 1.0,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.fromId = fromId
+        self.toId = toId
+        self.relation = relation
+        self.weight = weight
+        self.createdAt = createdAt
+    }
+}
+
+public struct IngestEvent: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let harnessId: String
+    public let sourcePath: String
+    public let repoSlug: String
+    public let linesRead: Int
+    public let bytesRead: Int
+    public let episodesCount: Int
+    public let fixesPromoted: Int
+    public let noiseStripped: Int
+    public let duplicatesFolded: Int
+    public let byteOffset: UInt64
+    public let latencyMs: Double
+    public let timestamp: Date
+
+    public init(
+        id: String = "ing_\(UUID().uuidString.prefix(8).lowercased())",
+        harnessId: String,
+        sourcePath: String,
+        repoSlug: String,
+        linesRead: Int,
+        bytesRead: Int,
+        episodesCount: Int,
+        fixesPromoted: Int,
+        noiseStripped: Int,
+        duplicatesFolded: Int,
+        byteOffset: UInt64,
+        latencyMs: Double,
+        timestamp: Date = Date()
+    ) {
+        self.id = id
+        self.harnessId = harnessId
+        self.sourcePath = sourcePath
+        self.repoSlug = repoSlug
+        self.linesRead = linesRead
+        self.bytesRead = bytesRead
+        self.episodesCount = episodesCount
+        self.fixesPromoted = fixesPromoted
+        self.noiseStripped = noiseStripped
+        self.duplicatesFolded = duplicatesFolded
+        self.byteOffset = byteOffset
+        self.latencyMs = latencyMs
+        self.timestamp = timestamp
+    }
+}
+
+public struct AtomVectorRecord: Codable, Sendable, Equatable {
+    public let atomId: String
+    public let embedderId: String
+    public let dims: Int
+    public let quantization: String
+    public let blob: Data
+    public let scale: Float
+    public let updatedAt: Date
+
+    public init(
+        atomId: String,
+        embedderId: String,
+        dims: Int,
+        quantization: String = "float32",
+        blob: Data,
+        scale: Float = 1.0,
+        updatedAt: Date = Date()
+    ) {
+        self.atomId = atomId
+        self.embedderId = embedderId
+        self.dims = dims
+        self.quantization = quantization
+        self.blob = blob
+        self.scale = scale
+        self.updatedAt = updatedAt
+    }
+
+    public static func fromFloats(atomId: String, embedderId: String, vector: [Float]) -> AtomVectorRecord {
+        let data = vector.withUnsafeBufferPointer { Data(buffer: $0) }
+        return AtomVectorRecord(
+            atomId: atomId,
+            embedderId: embedderId,
+            dims: vector.count,
+            quantization: "float32",
+            blob: data,
+            scale: 1.0
+        )
+    }
+
+    public static func fromInt8(atomId: String, embedderId: String, vector: [Int8], scale: Float) -> AtomVectorRecord {
+        let data = vector.withUnsafeBufferPointer { Data(buffer: $0) }
+        return AtomVectorRecord(
+            atomId: atomId,
+            embedderId: embedderId,
+            dims: vector.count,
+            quantization: "int8",
+            blob: data,
+            scale: scale
+        )
+    }
+
+    public func decodeFloats() -> [Float] {
+        guard quantization == "float32" else {
+            return decodeInt8().map { Float($0) * scale }
+        }
+        return blob.withUnsafeBytes { raw in
+            Array(raw.bindMemory(to: Float.self))
+        }
+    }
+
+    public func decodeInt8() -> [Int8] {
+        blob.withUnsafeBytes { raw in
+            Array(raw.bindMemory(to: Int8.self))
+        }
+    }
+}
+
+public struct StoredPeerRecord: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public var displayName: String
+    public var publicKeyHex: String
+    public var fingerprint: String
+    public var transport: String
+    public var endpoint: String
+    public var trustedRings: [Int]
+    public var verified: Bool
+    public var addedAt: Date
+    public var lastSeenAt: Date?
+
+    public init(
+        id: String,
+        displayName: String,
+        publicKeyHex: String,
+        fingerprint: String,
+        transport: String = "git-ref",
+        endpoint: String = "",
+        trustedRings: [Int] = [2],
+        verified: Bool = false,
+        addedAt: Date = Date(),
+        lastSeenAt: Date? = nil
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.publicKeyHex = publicKeyHex
+        self.fingerprint = fingerprint
+        self.transport = transport
+        self.endpoint = endpoint
+        self.trustedRings = trustedRings
+        self.verified = verified
+        self.addedAt = addedAt
+        self.lastSeenAt = lastSeenAt
+    }
+}
+
+public struct AuditEvent: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let timestamp: Date
+    public let command: String
+    public let harness: String
+    public let atomId: String
+    public let detail: String
+    public let ok: Bool
+    public let errorCode: String
+    public let latencyMs: Double
+
+    public init(
+        id: String = "aud_\(UUID().uuidString.prefix(8).lowercased())",
+        timestamp: Date = Date(),
+        command: String,
+        harness: String = "app",
+        atomId: String = "",
+        detail: String = "",
+        ok: Bool = true,
+        errorCode: String = "",
+        latencyMs: Double = 0
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.command = command
+        self.harness = harness
+        self.atomId = atomId
+        self.detail = detail
+        self.ok = ok
+        self.errorCode = errorCode
+        self.latencyMs = latencyMs
+    }
 }

@@ -13,7 +13,10 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "FerroMemoriesKit"
+            name: "FerroMemoriesKit",
+            linkerSettings: [
+                .linkedLibrary("sqlite3"),
+            ]
         ),
         .executableTarget(
             name: "FerroMemoriesCli",

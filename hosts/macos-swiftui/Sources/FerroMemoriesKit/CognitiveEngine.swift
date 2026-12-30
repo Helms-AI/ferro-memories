@@ -2,7 +2,7 @@ import Foundation
 import NaturalLanguage
 import os
 
-// MARK: - Hybrid Code-Aware BM25F + Dense + 1-Hop Graph RRF Retriever & Thread-Safe BrainStore
+// MARK: - Hybrid Code-Aware BM25F + Dense + 1-Hop Graph RRF Retriever & SQLite WAL BrainStore
 
 public struct BrainStatusSnapshot: Codable, Sendable, Equatable {
     public let schemaVersion: Int
@@ -47,7 +47,6 @@ public enum CodeTokenizer {
             let low = raw.lowercased()
             if low.count >= 2 { tokens.append(low) }
 
-            // Split on punctuation and camelCase transitions
             var cur = ""
             let chars = Array(raw)
             for (idx, ch) in chars.enumerated() {
@@ -124,7 +123,7 @@ public final class BrainStore: @unchecked Sendable {
         }
     }
 
-    private struct State: Codable {
+    private struct LegacyState: Codable {
         var atoms: [MemoryAtom]
         var episodes: [EpisodicTurn]
         var deadLetters: [DeadLetterEntry]
@@ -136,68 +135,183 @@ public final class BrainStore: @unchecked Sendable {
         var activeEmbedderId: String
     }
 
-    private struct RuntimeState {
-        var persisted: State
+    private struct RuntimeCache {
+        var atoms: [MemoryAtom]
+        var atomPos: [String: Int]
         var index: [String: AtomIndexEntry]
+        var deadLetters: [DeadLetterEntry]
+        var airlock: [SynapseEnvelope]
+        var episodesCount: Int
+        var redactionsApplied: Int
+        var router: MemoryRouter
+        var activeLens: ContextLens
+        var activeEmbedderId: String
     }
 
-    private let lock: OSAllocatedUnfairLock<RuntimeState>
+    private let lock: OSAllocatedUnfairLock<RuntimeCache>
+    private let sqlite: SQLiteBrainStore
     private let persistenceURL: URL?
 
+    public var databaseURL: URL? { sqlite.databaseURL }
+
     public init(persistenceURL: URL? = nil, seedDemoData: Bool = false) {
-        self.persistenceURL = persistenceURL
-        let initial: State
-        if let url = persistenceURL,
-           let data = try? Data(contentsOf: url),
-           let decoded = try? JSONDecoder().decode(State.self, from: data) {
-            initial = decoded
-        } else {
-            let seededAtoms = seedDemoData ? Self.demoAtoms() : []
-            let seededAirlock = seedDemoData ? Self.demoAirlock(from: seededAtoms) : []
-            initial = State(
-                atoms: seededAtoms,
-                episodes: [],
-                deadLetters: [],
-                airlock: seededAirlock,
-                redactionsApplied: seedDemoData ? 3 : 0,
-                jsonlCursors: [:],
-                router: .default,
-                activeLens: .auto,
-                activeEmbedderId: SmartAutoDetect.recommendedEmbedderId()
-            )
+        let resolvedDBURL = persistenceURL.map { Self.resolveDatabaseURL(from: $0) }
+        self.persistenceURL = resolvedDBURL
+
+        var openedDB: SQLiteBrainStore?
+        var lastOpenError: Error?
+        for attempt in 0..<6 {
+            do {
+                openedDB = try SQLiteBrainStore(databaseURL: resolvedDBURL)
+                break
+            } catch {
+                lastOpenError = error
+                usleep(UInt32(15_000 * (attempt + 1)))
+            }
         }
-        var idxMap: [String: AtomIndexEntry] = [:]
-        idxMap.reserveCapacity(initial.atoms.count)
-        for a in initial.atoms { idxMap[a.id] = AtomIndexEntry(atom: a) }
-        self.lock = OSAllocatedUnfairLock(initialState: RuntimeState(persisted: initial, index: idxMap))
+        let db: SQLiteBrainStore
+        if let openedDB {
+            db = openedDB
+        } else {
+            _ = lastOpenError
+            db = try! SQLiteBrainStore(databaseURL: nil, postsNotifications: false)
+        }
+        self.sqlite = db
+
+        let isFresh = db.listAtoms().isEmpty
+            && db.getMeta(key: "initialized") == nil
+
+        // One-time lossless migration if a legacy .json persistence file was passed and .db is fresh
+        if isFresh,
+           let origURL = persistenceURL,
+           origURL.pathExtension.lowercased() == "json",
+           let legacyData = try? Data(contentsOf: origURL),
+           let legacy = try? JSONDecoder().decode(LegacyState.self, from: legacyData) {
+            try? db.upsertAtoms(legacy.atoms, notify: false)
+            try? db.appendEpisodes(legacy.episodes, notify: false)
+            for dl in legacy.deadLetters { try? db.appendDeadLetter(dl, notify: false) }
+            for env in legacy.airlock { try? db.upsertAirlock(env, notify: false) }
+            for (p, off) in legacy.jsonlCursors {
+                try? db.setCursor(path: p, offset: off, harnessId: "legacy", repoSlug: "", notify: false)
+            }
+            try? db.saveRouteRules(legacy.router.userRules, notify: false)
+            for pol in legacy.router.repoPolicies { try? db.upsertRepoPolicy(pol, notify: false) }
+            try? db.setMeta(key: "redactions_applied", value: String(legacy.redactionsApplied), notify: false)
+            try? db.setMeta(key: "active_lens", value: legacy.activeLens.rawValue, notify: false)
+            try? db.setMeta(key: "active_embedder_id", value: legacy.activeEmbedderId, notify: false)
+            try? db.setMeta(key: "initialized", value: "1", notify: false)
+        } else if isFresh {
+            if seedDemoData {
+                let seededAtoms = Self.demoAtoms()
+                let seededAirlock = Self.demoAirlock(from: seededAtoms)
+                try? db.upsertAtoms(seededAtoms, notify: false)
+                for env in seededAirlock { try? db.upsertAirlock(env, notify: false) }
+                try? db.setMeta(key: "redactions_applied", value: "3", notify: false)
+            } else {
+                try? db.setMeta(key: "redactions_applied", value: "0", notify: false)
+            }
+            try? db.saveRouteRules(MemoryRouter.default.userRules, notify: false)
+            for pol in MemoryRouter.default.repoPolicies {
+                try? db.upsertRepoPolicy(pol, notify: false)
+            }
+            try? db.setMeta(key: "active_lens", value: ContextLens.auto.rawValue, notify: false)
+            try? db.setMeta(key: "active_embedder_id", value: SmartAutoDetect.recommendedEmbedderId(), notify: false)
+            try? db.setMeta(key: "initialized", value: "1", notify: false)
+        }
+
+        let initialCache = Self.buildCache(from: db)
+        self.lock = OSAllocatedUnfairLock(initialState: initialCache)
     }
 
     public static func defaultPersistenceURL() -> URL {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return home.appendingPathComponent(".config/ferro-memories/brain_store.json")
+        SQLiteBrainStore.defaultDatabaseURL()
+    }
+
+    private static func resolveDatabaseURL(from url: URL) -> URL {
+        if url.pathExtension.lowercased() == "json" {
+            return url.deletingPathExtension().appendingPathExtension("db")
+        }
+        return url
+    }
+
+    private static func buildCache(from db: SQLiteBrainStore) -> RuntimeCache {
+        let atoms = db.listAtoms()
+        var pos: [String: Int] = [:]
+        var idx: [String: AtomIndexEntry] = [:]
+        pos.reserveCapacity(atoms.count)
+        idx.reserveCapacity(atoms.count)
+        for (i, a) in atoms.enumerated() {
+            pos[a.id] = i
+            idx[a.id] = AtomIndexEntry(atom: a)
+        }
+        let storedRules = db.loadRouteRules()
+        let storedPolicies = db.loadRepoPolicies()
+        let router = MemoryRouter(
+            repoPolicies: storedPolicies.isEmpty ? MemoryRouter.default.repoPolicies : storedPolicies,
+            userRules: storedRules.isEmpty ? MemoryRouter.default.userRules : storedRules
+        )
+        let redCount = Int(db.getMeta(key: "redactions_applied") ?? "") ?? 0
+        let lensRaw = db.getMeta(key: "active_lens") ?? ContextLens.auto.rawValue
+        let lens = ContextLens(rawValue: lensRaw) ?? .auto
+        let embedder = db.getMeta(key: "active_embedder_id") ?? SmartAutoDetect.recommendedEmbedderId()
+
+        return RuntimeCache(
+            atoms: atoms,
+            atomPos: pos,
+            index: idx,
+            deadLetters: db.listDeadLetters(),
+            airlock: db.listAirlock(),
+            episodesCount: db.episodesCount(),
+            redactionsApplied: redCount,
+            router: router,
+            activeLens: lens,
+            activeEmbedderId: embedder
+        )
+    }
+
+    /// Reloads the in-memory index and cached state from SQLite WAL (safe for cross-process sync).
+    public func reloadFromStore() {
+        let fresh = Self.buildCache(from: sqlite)
+        lock.withLock { $0 = fresh }
+    }
+
+    /// Registers a Darwin notification observer that reloads from SQLite WAL on external writes.
+    public func observeDatabaseChanges(_ handler: @escaping @Sendable () -> Void) -> DarwinNotificationToken {
+        DarwinNotify.observe(FerroMemoriesConstants.dbChangedNotification) { [weak self] in
+            self?.reloadFromStore()
+            handler()
+        }
     }
 
     // MARK: - Snapshots & Mutations
 
-    public var atoms: [MemoryAtom] { lock.withLock { $0.persisted.atoms } }
-    public var deadLetters: [DeadLetterEntry] { lock.withLock { $0.persisted.deadLetters } }
-    public var airlockQueue: [SynapseEnvelope] { lock.withLock { $0.persisted.airlock } }
-    public var redactionsApplied: Int { lock.withLock { $0.persisted.redactionsApplied } }
-    public var router: MemoryRouter { lock.withLock { $0.persisted.router } }
+    public var atoms: [MemoryAtom] { lock.withLock { $0.atoms } }
+    public var episodes: [EpisodicTurn] { sqlite.listEpisodes() }
+    public var deadLetters: [DeadLetterEntry] { lock.withLock { $0.deadLetters } }
+    public var airlockQueue: [SynapseEnvelope] { lock.withLock { $0.airlock } }
+    public var redactionsApplied: Int { lock.withLock { $0.redactionsApplied } }
+    public var router: MemoryRouter { lock.withLock { $0.router } }
+
     public var activeLens: ContextLens {
-        get { lock.withLock { $0.persisted.activeLens } }
-        set { lock.withLock { $0.persisted.activeLens = newValue }; save() }
+        get { lock.withLock { $0.activeLens } }
+        set {
+            lock.withLock { $0.activeLens = newValue }
+            try? sqlite.setMeta(key: "active_lens", value: newValue.rawValue, notify: true)
+        }
     }
+
     public var activeEmbedderId: String {
-        get { lock.withLock { $0.persisted.activeEmbedderId } }
-        set { lock.withLock { $0.persisted.activeEmbedderId = newValue }; save() }
+        get { lock.withLock { $0.activeEmbedderId } }
+        set {
+            lock.withLock { $0.activeEmbedderId = newValue }
+            try? sqlite.setMeta(key: "active_embedder_id", value: newValue, notify: true)
+        }
     }
 
     public func statusSnapshot() -> BrainStatusSnapshot {
-        lock.withLock { rs in
-            let s = rs.persisted
+        lock.withLock { cache in
             var fresh = 0, aged = 0, drifted = 0, orphaned = 0
-            for a in s.atoms {
+            for a in cache.atoms {
                 switch a.freshness {
                 case .fresh: fresh += 1
                 case .aged: aged += 1
@@ -209,28 +323,27 @@ public final class BrainStore: @unchecked Sendable {
                 schemaVersion: 1,
                 contractId: FerroMemoriesConstants.contractId,
                 version: FerroMemoriesConstants.version,
-                atomsCount: s.atoms.count,
-                episodesCount: s.episodes.count,
-                redactionsApplied: s.redactionsApplied,
-                deadLettersCount: s.deadLetters.count,
-                airlockPendingCount: s.airlock.filter { !$0.approved }.count,
+                atomsCount: cache.atoms.count,
+                episodesCount: cache.episodesCount,
+                redactionsApplied: cache.redactionsApplied,
+                deadLettersCount: cache.deadLetters.count,
+                airlockPendingCount: cache.airlock.filter { !$0.approved }.count,
                 freshCount: fresh,
                 agedCount: aged,
                 driftedCount: drifted,
                 orphanedCount: orphaned,
-                activeLens: s.activeLens.rawValue,
-                activeEmbedder: s.activeEmbedderId
+                activeLens: cache.activeLens.rawValue,
+                activeEmbedder: cache.activeEmbedderId
             )
         }
     }
 
     @discardableResult
-    public func remember(_ rawAtom: MemoryAtom) throws -> MemoryAtom {
+    public func remember(_ rawAtom: MemoryAtom, repoRoot: URL? = nil) throws -> MemoryAtom {
         for p in rawAtom.citedPaths where MemoryRouter.isHardExcludedPath(p) {
-            lock.withLock {
-                $0.persisted.deadLetters.append(DeadLetterEntry(reason: "E_SECRET_PATH_EXCLUDED", atomId: rawAtom.id, detail: p))
-            }
-            save()
+            let dlq = DeadLetterEntry(reason: "E_SECRET_PATH_EXCLUDED", atomId: rawAtom.id, detail: p)
+            try? sqlite.appendDeadLetter(dlq, notify: true)
+            lock.withLock { $0.deadLetters.insert(dlq, at: 0) }
             throw GuardedPipelineError.secretPathExcluded(p)
         }
 
@@ -245,106 +358,300 @@ public final class BrainStore: @unchecked Sendable {
         clean.summary = rSummary.text
         clean.body = rBody.text
         clean.errorSig = rErr.text
+        if clean.validAsOfCommit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            clean.validAsOfCommit = GitFreshnessEngine.currentHeadCommit(repoRoot: repoRoot) ?? "HEAD"
+        }
         clean.contentHash = MemoryAtom.computeHash(kind: clean.kind, title: clean.title, summary: clean.summary)
 
         let finalClean = clean
         let entry = AtomIndexEntry(atom: finalClean)
-        lock.withLock { rs in
-            rs.persisted.redactionsApplied += totalRed
-            if let idx = rs.persisted.atoms.firstIndex(where: { $0.id == finalClean.id }) {
-                rs.persisted.atoms[idx] = finalClean
+        try sqlite.upsertAtom(finalClean, notify: true)
+
+        let newRedactions = lock.withLock { cache -> Int in
+            cache.redactionsApplied += totalRed
+            if let idx = cache.atomPos[finalClean.id] {
+                cache.atoms[idx] = finalClean
             } else {
-                rs.persisted.atoms.append(finalClean)
+                cache.atomPos[finalClean.id] = cache.atoms.count
+                cache.atoms.append(finalClean)
             }
-            rs.index[finalClean.id] = entry
+            cache.index[finalClean.id] = entry
+            return cache.redactionsApplied
         }
-        save()
+        if totalRed > 0 {
+            try? sqlite.setMeta(key: "redactions_applied", value: String(newRedactions), notify: false)
+        }
         return finalClean
     }
 
+    @discardableResult
+    public func updateAtom(_ rawAtom: MemoryAtom, repoRoot: URL? = nil) throws -> MemoryAtom {
+        try remember(rawAtom, repoRoot: repoRoot)
+    }
+
     public func getAtom(id: String) -> MemoryAtom? {
-        lock.withLock { rs in
-            guard let idx = rs.persisted.atoms.firstIndex(where: { $0.id == id }) else { return nil }
-            // Hebbian reinforcement on direct recall
-            rs.persisted.atoms[idx].recallCount += 1
-            let w = rs.persisted.atoms[idx].synapticWeight
-            rs.persisted.atoms[idx].synapticWeight = min(1.0, w + 0.12 * (1.0 - w))
-            rs.persisted.atoms[idx].lastRecalledAt = Date()
-            return rs.persisted.atoms[idx]
+        let updated: MemoryAtom? = lock.withLock { cache in
+            guard let idx = cache.atomPos[id] else { return nil }
+            cache.atoms[idx].recallCount += 1
+            let w = cache.atoms[idx].synapticWeight
+            cache.atoms[idx].synapticWeight = min(1.0, w + 0.12 * (1.0 - w))
+            cache.atoms[idx].lastRecalledAt = Date()
+            return cache.atoms[idx]
         }
+        if let updated {
+            try? sqlite.upsertAtom(updated, notify: false)
+        }
+        return updated
     }
 
     @discardableResult
     public func pin(id: String, pinned: Bool) -> MemoryAtom? {
-        let updated: MemoryAtom? = lock.withLock { rs in
-            guard let idx = rs.persisted.atoms.firstIndex(where: { $0.id == id }) else { return nil }
-            rs.persisted.atoms[idx].pinned = pinned
-            return rs.persisted.atoms[idx]
+        let updated: MemoryAtom? = lock.withLock { cache in
+            guard let idx = cache.atomPos[id] else { return nil }
+            cache.atoms[idx].pinned = pinned
+            return cache.atoms[idx]
         }
-        save()
+        if let updated {
+            try? sqlite.upsertAtom(updated, notify: true)
+        }
         return updated
     }
 
     @discardableResult
     public func forget(id: String) -> Bool {
-        let removed: Bool = lock.withLock { rs in
-            let before = rs.persisted.atoms.count
-            rs.persisted.atoms.removeAll { $0.id == id }
-            rs.index.removeValue(forKey: id)
-            return rs.persisted.atoms.count < before
+        let removed: Bool = lock.withLock { cache in
+            guard let idx = cache.atomPos.removeValue(forKey: id) else { return false }
+            cache.atoms.remove(at: idx)
+            cache.index.removeValue(forKey: id)
+            for i in idx..<cache.atoms.count {
+                cache.atomPos[cache.atoms[i].id] = i
+            }
+            return true
         }
-        save()
+        _ = try? sqlite.deleteAtom(id: id, notify: true)
         return removed
     }
 
     @discardableResult
     public func supersede(oldId: String, with newAtom: MemoryAtom) throws -> MemoryAtom {
         let storedNew = try remember(newAtom)
-        lock.withLock { rs in
-            if let idx = rs.persisted.atoms.firstIndex(where: { $0.id == oldId }) {
-                rs.persisted.atoms[idx].supersededBy = storedNew.id
-                rs.persisted.atoms[idx].freshness = .orphaned
-            }
+        let oldUpdated: MemoryAtom? = lock.withLock { cache in
+            guard let idx = cache.atomPos[oldId] else { return nil }
+            cache.atoms[idx].supersededBy = storedNew.id
+            cache.atoms[idx].freshness = .orphaned
+            return cache.atoms[idx]
         }
-        save()
+        if let oldUpdated {
+            try? sqlite.upsertAtom(oldUpdated, notify: true)
+            let edge = GraphEdge(fromId: storedNew.id, toId: oldId, relation: "supersedes", weight: 1.0)
+            try? sqlite.upsertGraphEdge(edge, notify: false)
+        }
         return storedNew
     }
 
     public func evaluateGitFreshness(headCommit: String, modifiedPaths: Set<String>, deletedPaths: Set<String>) {
-        lock.withLock { rs in
-            for idx in rs.persisted.atoms.indices {
-                if rs.persisted.atoms[idx].supersededBy != nil {
-                    rs.persisted.atoms[idx].freshness = .orphaned
+        let changed: [MemoryAtom] = lock.withLock { cache in
+            var out: [MemoryAtom] = []
+            for idx in cache.atoms.indices {
+                if cache.atoms[idx].supersededBy != nil {
+                    if cache.atoms[idx].freshness != .orphaned {
+                        cache.atoms[idx].freshness = .orphaned
+                        out.append(cache.atoms[idx])
+                    }
                     continue
                 }
-                guard rs.persisted.atoms[idx].validAsOfCommit != headCommit else { continue }
-                let cited = rs.persisted.atoms[idx].citedPaths
+                guard cache.atoms[idx].validAsOfCommit != headCommit else { continue }
+                let cited = cache.atoms[idx].citedPaths
                 if cited.contains(where: { deletedPaths.contains($0) }) {
-                    rs.persisted.atoms[idx].freshness = .orphaned
-                    rs.persisted.atoms[idx].driftedFileCount = cited.filter { deletedPaths.contains($0) }.count
+                    cache.atoms[idx].freshness = .orphaned
+                    cache.atoms[idx].driftedFileCount = cited.filter { deletedPaths.contains($0) }.count
+                    out.append(cache.atoms[idx])
                 } else {
                     let modCount = cited.filter { modifiedPaths.contains($0) }.count
                     if modCount > 0 {
-                        rs.persisted.atoms[idx].freshness = .drifted
-                        rs.persisted.atoms[idx].driftedFileCount = modCount
+                        cache.atoms[idx].freshness = .drifted
+                        cache.atoms[idx].driftedFileCount = modCount
+                        out.append(cache.atoms[idx])
                     }
                 }
             }
+            return out
         }
-        save()
+        try? sqlite.upsertAtoms(changed, notify: !changed.isEmpty)
+    }
+
+    public func applyAtomFreshness(
+        atomId: String,
+        headCommit: String,
+        modifiedPaths: Set<String>,
+        deletedPaths: Set<String>,
+        isCodeowned: Bool
+    ) {
+        let updated: MemoryAtom? = lock.withLock { cache in
+            guard let idx = cache.atomPos[atomId] else { return nil }
+            var atom = cache.atoms[idx]
+            var dirty = false
+
+            if isCodeowned && atom.trustTier == .singlePeer {
+                atom.trustTier = .codeowners
+                dirty = true
+            }
+
+            if atom.supersededBy != nil {
+                if atom.freshness != .orphaned {
+                    atom.freshness = .orphaned
+                    dirty = true
+                }
+            } else {
+                let cited = atom.citedPaths
+                let delCount = cited.filter { deletedPaths.contains($0) }.count
+                let modCount = cited.filter { modifiedPaths.contains($0) }.count
+                if delCount > 0 {
+                    if atom.freshness != .orphaned || atom.driftedFileCount != delCount {
+                        atom.freshness = .orphaned
+                        atom.driftedFileCount = delCount
+                        dirty = true
+                    }
+                } else if modCount > 0 {
+                    if atom.freshness != .drifted || atom.driftedFileCount != modCount {
+                        atom.freshness = .drifted
+                        atom.driftedFileCount = modCount
+                        dirty = true
+                    }
+                } else if atom.validAsOfCommit != headCommit && (atom.freshness == .drifted || atom.freshness == .orphaned) {
+                    atom.freshness = .fresh
+                    atom.driftedFileCount = 0
+                    dirty = true
+                }
+            }
+
+            if dirty {
+                cache.atoms[idx] = atom
+                return atom
+            }
+            return nil
+        }
+        if let updated {
+            try? sqlite.upsertAtom(updated, notify: true)
+        }
+    }
+
+    // MARK: - Graph Edges, Ingest Events, Peers, Vectors, Cursors & Metadata CRUD
+
+    public func upsertGraphEdge(_ edge: GraphEdge) throws {
+        try sqlite.upsertGraphEdge(edge, notify: true)
+    }
+
+    public func graphEdges(for nodeId: String) -> [GraphEdge] {
+        sqlite.listGraphEdges(for: nodeId)
+    }
+
+    public func allGraphEdges() -> [GraphEdge] {
+        sqlite.listGraphEdges(for: nil)
+    }
+
+    @discardableResult
+    public func deleteGraphEdge(id: String) throws -> Bool {
+        try sqlite.deleteGraphEdge(id: id, notify: true)
+    }
+
+    public func recordIngestEvent(_ event: IngestEvent) throws {
+        try sqlite.recordIngestEvent(event, notify: true)
+    }
+
+    public func ingestEvents(limit: Int = 200) -> [IngestEvent] {
+        sqlite.listIngestEvents(limit: limit)
+    }
+
+    public func upsertPeer(_ peer: StoredPeerRecord) throws {
+        try sqlite.upsertPeer(peer, notify: true)
+    }
+
+    public func peers() -> [StoredPeerRecord] {
+        sqlite.listPeers()
+    }
+
+    @discardableResult
+    public func removePeer(id: String) throws -> Bool {
+        try sqlite.deletePeer(id: id, notify: true)
+    }
+
+    public func upsertAtomVector(_ record: AtomVectorRecord) throws {
+        try sqlite.upsertVector(record, notify: false)
+    }
+
+    public func atomVector(atomId: String, embedderId: String) -> AtomVectorRecord? {
+        sqlite.getVector(atomId: atomId, embedderId: embedderId)
+    }
+
+    public func atomVectors(embedderId: String? = nil) -> [AtomVectorRecord] {
+        sqlite.listVectors(embedderId: embedderId)
+    }
+
+    public func deleteAtomVectors(atomId: String) throws {
+        try sqlite.deleteVectors(atomId: atomId)
+    }
+
+    public func getCursor(for path: String) -> UInt64 {
+        let canonical = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+        return sqlite.getCursor(path: canonical)
+    }
+
+    public func setCursor(_ offset: UInt64, for path: String, harnessId: String = "", repoSlug: String = "") throws {
+        let canonical = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+        try sqlite.setCursor(path: canonical, offset: offset, harnessId: harnessId, repoSlug: repoSlug, notify: false)
+    }
+
+    public func repoPolicies() -> [RepoPolicy] {
+        lock.withLock { $0.router.repoPolicies }
+    }
+
+    public func upsertRepoPolicy(_ policy: RepoPolicy) throws {
+        try sqlite.upsertRepoPolicy(policy, notify: true)
+        lock.withLock { cache in
+            cache.router.repoPolicies.removeAll { $0.repoMatch == policy.repoMatch }
+            cache.router.repoPolicies.insert(policy, at: 0)
+        }
+    }
+
+    public func kvValue(for key: String) -> String? {
+        sqlite.getMeta(key: key)
+    }
+
+    public func setKvValue(_ value: String, for key: String) throws {
+        try sqlite.setMeta(key: key, value: value, notify: false)
     }
 
     // MARK: - Trap 1: Deterministic Signal Extractor & Byte-Offset JSONL Ingestion
 
-    public func ingestSession(_ turns: [EpisodicTurn], headCommit: String = "8233b1b") -> SleepReport {
+    public func ingestSession(_ turns: [EpisodicTurn], headCommit: String = "") -> SleepReport {
         let t0 = DispatchTime.now().uptimeNanoseconds
+        let resolvedHead = headCommit.isEmpty ? (GitFreshnessEngine.currentHeadCommit() ?? "HEAD") : headCommit
         var seenRetries = Set<String>()
         var stripped = 0
         var folded = 0
         var promoted = 0
+        var cleanEpisodes: [EpisodicTurn] = []
+        cleanEpisodes.reserveCapacity(turns.count)
 
         for t in turns {
-            lock.withLock { $0.persisted.episodes.append(t) }
+            // Redact episodic raw outputs before persisting to SQLite so raw DB contains zero secrets.
+            let safeOutput = RedactorChain.shared.redact(t.rawOutput).text
+            let safeTitle = RedactorChain.shared.redact(t.title).text
+            let safeErr = RedactorChain.shared.redact(t.errorSig).text
+            cleanEpisodes.append(EpisodicTurn(
+                id: t.id,
+                harnessId: t.harnessId,
+                repoSlug: t.repoSlug,
+                title: safeTitle,
+                rawOutput: safeOutput,
+                verifiedFix: t.verifiedFix,
+                errorSig: safeErr,
+                citedPath: t.citedPath,
+                byteOffset: t.byteOffset,
+                timestamp: t.timestamp
+            ))
+
             if !t.verifiedFix {
                 stripped += max(1, t.rawOutput.split(separator: "\n", omittingEmptySubsequences: false).count)
                 let sigKey = "\(t.repoSlug)|\(t.errorSig)|\(t.citedPath)"
@@ -352,20 +659,20 @@ public final class BrainStore: @unchecked Sendable {
                     folded += 1
                 }
             } else {
-                let compactSummary = String(t.rawOutput.prefix(220))
+                let compactSummary = String(safeOutput.prefix(220))
                 let atom = MemoryAtom(
                     id: "fix_\(t.id)",
                     kind: .fixPlaybook,
-                    title: t.title,
+                    title: safeTitle,
                     summary: compactSummary,
-                    body: t.rawOutput,
+                    body: safeOutput,
                     vaultId: "helms-ai",
                     ring: .ring2Team,
                     harnessId: t.harnessId,
                     repoSlug: t.repoSlug,
-                    validAsOfCommit: headCommit,
+                    validAsOfCommit: resolvedHead,
                     citedPaths: t.citedPath.isEmpty ? [] : [t.citedPath],
-                    errorSig: t.errorSig,
+                    errorSig: safeErr,
                     trustTier: .selfAuthored
                 )
                 if (try? remember(atom)) != nil {
@@ -373,6 +680,10 @@ public final class BrainStore: @unchecked Sendable {
                 }
             }
         }
+
+        try? sqlite.appendEpisodes(cleanEpisodes, notify: !cleanEpisodes.isEmpty)
+        let addedCount = cleanEpisodes.count
+        lock.withLock { $0.episodesCount += addedCount }
 
         let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
         return SleepReport(
@@ -388,33 +699,40 @@ public final class BrainStore: @unchecked Sendable {
 
     /// Incremental byte-offset JSONL ingestion (< 50 ms) for live harness transcript files.
     public func syncJsonlFile(at url: URL, harnessId: String, repoSlug: String) -> Int {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return 0 }
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        let canonicalURL = url.standardizedFileURL.resolvingSymlinksInPath()
+        guard let handle = try? FileHandle(forReadingFrom: canonicalURL) else { return 0 }
         defer { try? handle.close() }
-        let key = url.path
-        let cursor = lock.withLock { $0.persisted.jsonlCursors[key] ?? 0 }
+        let key = canonicalURL.path
+        let cursor = sqlite.getCursor(path: key)
         do {
             try handle.seek(toOffset: cursor)
             guard let chunk = try handle.readToEnd(), !chunk.isEmpty,
                   let text = String(data: chunk, encoding: .utf8) else { return 0 }
             let newOffset = cursor + UInt64(chunk.count)
-            let lines = text.split(separator: "\n")
-            var turns: [EpisodicTurn] = []
-            for (idx, line) in lines.enumerated() {
-                let s = String(line)
-                let verified = s.contains("VERIFIED FIX") || s.contains("\"verified\":true")
-                turns.append(EpisodicTurn(
-                    id: "\(harnessId)_\(newOffset)_\(idx)",
-                    harnessId: harnessId,
-                    repoSlug: repoSlug,
-                    title: String(s.prefix(90)),
-                    rawOutput: s,
-                    verifiedFix: verified,
-                    byteOffset: newOffset
-                ))
-            }
-            _ = ingestSession(turns)
-            lock.withLock { $0.persisted.jsonlCursors[key] = newOffset }
-            save()
+            let lines = text.split(separator: "\n").map(String.init)
+            let turns = HarnessWatcherService.extractTurns(
+                fromLines: lines,
+                harnessId: harnessId,
+                repoSlug: repoSlug,
+                startOffset: cursor
+            )
+            let report = ingestSession(turns)
+            try? sqlite.setCursor(path: key, offset: newOffset, harnessId: harnessId, repoSlug: repoSlug, notify: false)
+            let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
+            try? sqlite.recordIngestEvent(IngestEvent(
+                harnessId: harnessId,
+                sourcePath: key,
+                repoSlug: repoSlug,
+                linesRead: lines.count,
+                bytesRead: chunk.count,
+                episodesCount: turns.count,
+                fixesPromoted: report.atomsPromoted,
+                noiseStripped: report.noiseLinesStripped,
+                duplicatesFolded: report.duplicatesFolded,
+                byteOffset: newOffset,
+                latencyMs: dtMs
+            ), notify: true)
             return lines.count
         } catch {
             return 0
@@ -424,15 +742,21 @@ public final class BrainStore: @unchecked Sendable {
     /// REM Sleep Consolidation: dedupes, applies decay to unpinned/uncorroborated items, stages Ring 2 candidates into Airlock.
     public func runRemSleep(elapsedDays: Int = 30) -> SleepReport {
         let t0 = DispatchTime.now().uptimeNanoseconds
-        let (duplicatesFolded, pruned, staged): (Int, Int, Int) = lock.withLock { rs in
+        let (duplicatesFolded, pruned, staged, removedIds, updatedAtoms, newEnvelopes): (Int, Int, Int, [String], [MemoryAtom], [SynapseEnvelope]) = lock.withLock { cache in
             var dupCount = 0
             var pruneCount = 0
             var stageCount = 0
             var seenHashes = Set<String>()
             var kept: [MemoryAtom] = []
-            for var atom in rs.persisted.atoms {
+            var removed: [String] = []
+            var stagedList: [SynapseEnvelope] = []
+            var newPos: [String: Int] = [:]
+
+            for var atom in cache.atoms {
                 if !seenHashes.insert(atom.contentHash).inserted {
                     dupCount += 1
+                    removed.append(atom.id)
+                    cache.index.removeValue(forKey: atom.id)
                     continue
                 }
                 if !atom.pinned && atom.corroborationCount < 2 {
@@ -442,21 +766,31 @@ public final class BrainStore: @unchecked Sendable {
                     }
                     if atom.synapticWeight < 0.15 && atom.freshness == .orphaned {
                         pruneCount += 1
+                        removed.append(atom.id)
+                        cache.index.removeValue(forKey: atom.id)
                         continue
                     }
                 }
+                newPos[atom.id] = kept.count
                 kept.append(atom)
-                if atom.ring == .ring2Team && atom.freshness == .fresh && !rs.persisted.airlock.contains(where: { $0.atomHash == atom.contentHash }) {
+                if atom.ring == .ring2Team && atom.freshness == .fresh && !cache.airlock.contains(where: { $0.atomHash == atom.contentHash }) {
                     if let env = try? SynapseAirlock.prepareEnvelope(atom: atom, channel: atom.repoSlug) {
-                        rs.persisted.airlock.append(env)
+                        cache.airlock.insert(env, at: 0)
+                        stagedList.append(env)
                         stageCount += 1
                     }
                 }
             }
-            rs.persisted.atoms = kept
-            return (dupCount, pruneCount, stageCount)
+            cache.atoms = kept
+            cache.atomPos = newPos
+            return (dupCount, pruneCount, stageCount, removed, kept, stagedList)
         }
-        save()
+
+        for id in removedIds { _ = try? sqlite.deleteAtom(id: id, notify: false) }
+        try? sqlite.upsertAtoms(updatedAtoms, notify: false)
+        for env in newEnvelopes { try? sqlite.upsertAirlock(env, notify: false) }
+        sqlite.postChangedNotification()
+
         let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
         return SleepReport(
             episodesIngested: 0,
@@ -486,7 +820,7 @@ public final class BrainStore: @unchecked Sendable {
         let qSig = CodeTokenizer.ngramSignature(query, maxChars: 128)
         let lowActiveFile = context.activeFile.lowercased()
         let lowActiveErr = context.activeErrorSig.lowercased()
-        let (snapshotAtoms, snapshotIndex) = lock.withLock { ($0.persisted.atoms, $0.index) }
+        let (snapshotAtoms, snapshotIndex) = lock.withLock { ($0.atoms, $0.index) }
 
         var scored: [(MemoryAtom, ScoreBreakdown)] = []
         scored.reserveCapacity(64)
@@ -529,6 +863,11 @@ public final class BrainStore: @unchecked Sendable {
             latencyMs: dtMs,
             hits: hits
         )
+    }
+
+    /// Executes native SQLite FTS5 BM25F lookup directly against `atoms_fts`.
+    public func ftsSearch(query: String, limit: Int = 50) -> [(id: String, score: Double)] {
+        sqlite.ftsSearch(query: query, limit: limit)
     }
 
     public func buildPrimingCue(context: WorkingContext, budgetTokens: Int = 150) -> PrimingCue {
@@ -590,43 +929,42 @@ public final class BrainStore: @unchecked Sendable {
 
     @discardableResult
     public func stageSynapseEnvelope(atomId: String, channel: String) throws -> SynapseEnvelope {
-        guard let atom = lock.withLock({ $0.persisted.atoms.first(where: { $0.id == atomId }) }) else {
+        guard let atom = lock.withLock({ cache in cache.atomPos[atomId].map { cache.atoms[$0] } }) else {
             throw GuardedPipelineError.ringViolation(atomId)
         }
         do {
             let env = try SynapseAirlock.prepareEnvelope(atom: atom, channel: channel)
-            lock.withLock { $0.persisted.airlock.append(env) }
-            save()
+            try sqlite.upsertAirlock(env, notify: true)
+            lock.withLock { $0.airlock.insert(env, at: 0) }
             return env
         } catch let err as GuardedPipelineError {
-            lock.withLock {
-                $0.persisted.deadLetters.append(DeadLetterEntry(reason: err.code, atomId: atom.id, detail: err.localizedDescription))
-            }
-            save()
+            let dlq = DeadLetterEntry(reason: err.code, atomId: atom.id, detail: err.localizedDescription)
+            try? sqlite.appendDeadLetter(dlq, notify: true)
+            lock.withLock { $0.deadLetters.insert(dlq, at: 0) }
             throw err
         }
     }
 
     @discardableResult
     public func approveAirlock(atomHash: String) -> Bool {
-        let ok: Bool = lock.withLock { rs in
-            guard let idx = rs.persisted.airlock.firstIndex(where: { $0.atomHash == atomHash }) else { return false }
-            rs.persisted.airlock[idx].approved = true
+        let ok: Bool = lock.withLock { cache in
+            guard let idx = cache.airlock.firstIndex(where: { $0.atomHash == atomHash }) else { return false }
+            cache.airlock[idx].approved = true
             return true
         }
-        save()
+        if ok { _ = try? sqlite.setAirlockApproved(atomHash: atomHash, approved: true, notify: true) }
         return ok
     }
 
     public func rejectAirlock(atomHash: String) {
-        lock.withLock { rs in
-            rs.persisted.airlock.removeAll { $0.atomHash == atomHash }
+        lock.withLock { cache in
+            cache.airlock.removeAll { $0.atomHash == atomHash }
         }
-        save()
+        try? sqlite.deleteAirlock(atomHash: atomHash, notify: true)
     }
 
     public func graduateToRulebookMarkdown(atomId: String) -> String? {
-        guard let atom = lock.withLock({ $0.persisted.atoms.first(where: { $0.id == atomId }) }) else { return nil }
+        guard let atom = lock.withLock({ cache in cache.atomPos[atomId].map { cache.atoms[$0] } }) else { return nil }
         let pathSection: String
         if let firstPath = atom.citedPaths.first, !firstPath.isEmpty {
             pathSection = "mode: glob\npaths:\n  - \"\(firstPath)\""
@@ -647,29 +985,45 @@ public final class BrainStore: @unchecked Sendable {
         """
     }
 
-    // MARK: - Persistence & Seeded Demo Corpus
-
-    private func save() {
-        guard let url = persistenceURL else { return }
-        let dir = url.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let data = lock.withLock { try? JSONEncoder().encode($0.persisted) }
-        if let data { try? data.write(to: url, options: .atomic) }
-    }
+    // MARK: - Route Rules CRUD & Reorder (Persisted in SQLite)
 
     public func addRouteRule(_ rule: RouteRule) {
-        lock.withLock { rs in
-            rs.persisted.router.userRules.insert(rule, at: 0)
+        let rules = lock.withLock { cache -> [RouteRule] in
+            cache.router.addRule(rule, at: 0)
+            return cache.router.userRules
         }
-        save()
+        try? sqlite.saveRouteRules(rules, notify: true)
+    }
+
+    @discardableResult
+    public func updateRouteRule(_ rule: RouteRule) -> Bool {
+        let result: (Bool, [RouteRule]) = lock.withLock { cache in
+            let ok = cache.router.updateRule(rule)
+            return (ok, cache.router.userRules)
+        }
+        if result.0 { try? sqlite.saveRouteRules(result.1, notify: true) }
+        return result.0
+    }
+
+    @discardableResult
+    public func moveRouteRule(from sourceIndex: Int, to destinationIndex: Int) -> Bool {
+        let result: (Bool, [RouteRule]) = lock.withLock { cache in
+            let ok = cache.router.moveRule(from: sourceIndex, to: destinationIndex)
+            return (ok, cache.router.userRules)
+        }
+        if result.0 { try? sqlite.saveRouteRules(result.1, notify: true) }
+        return result.0
     }
 
     public func removeRouteRule(id: String) {
-        lock.withLock { rs in
-            rs.persisted.router.userRules.removeAll { $0.id == id }
+        let rules = lock.withLock { cache -> [RouteRule] in
+            _ = cache.router.removeRule(id: id)
+            return cache.router.userRules
         }
-        save()
+        try? sqlite.saveRouteRules(rules, notify: true)
     }
+
+    // MARK: - Optional Explicit Test Fixtures (Never Seeded by Default)
 
     private static func demoAtoms() -> [MemoryAtom] {
         [
