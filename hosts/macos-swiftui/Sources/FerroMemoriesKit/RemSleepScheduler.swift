@@ -384,11 +384,13 @@ public actor RemSleepScheduler {
             }
         }
 
+        let dupMerged = MemoryHygieneEngine.mergeNearDuplicates(store: store)
         let remReport = store.runRemSleep(elapsedDays: autoPruneEnabled ? 30 : 0)
+        _ = AdaptiveEngineController.evaluateAndApply(store: store, trigger: "rem_sleep", dryRun: false)
         let combined = SleepReport(
             episodesIngested: episodes.count,
             noiseLinesStripped: remReport.noiseLinesStripped,
-            duplicatesFolded: remReport.duplicatesFolded,
+            duplicatesFolded: remReport.duplicatesFolded + dupMerged,
             atomsPromoted: promoted,
             atomsPruned: autoPruneEnabled ? remReport.atomsPruned : 0,
             airlockStaged: stageAirlockEnabled ? remReport.airlockStaged : 0,

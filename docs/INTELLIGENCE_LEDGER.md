@@ -53,3 +53,39 @@ Snapshot of `~/.ferro-memories/brain.db` **before** running Iteration 1 hygiene/
 2. **Pillar C (`AdaptiveEngineController`):** Build shadow-evaluated closed-loop tuning engine that consumes `usage_signals` + implicit 60s query reformulation misses, tunes BM25F field weights, per-intent RRF weights, per-kind decay half-lives, admission thresholds, and promotes recurring dismissed patterns into `learned_noise_patterns` — committing ONLY when benchmark non-regression passes, with automatic rollback and freeze support.
 3. **Pillar A (Multi-Kind Extraction & WAL Maintenance):** Extract genuine `Decision`, `Gotcha`, `Preference`, and `Architecture` atoms from harness transcripts (not just `FixPlaybook`!), and auto-trigger SQLite `PRAGMA optimize` + FTS5 optimize + passive WAL checkpoint when WAL exceeds threshold (targeting the `3.59 MB` live WAL bloat).
 4. **Pillar D (CLI == MCP == UI == Core Parity):** Add `tune`, `hygiene`, and `feedback` verbs across `CommandDispatcher`, `McpServer`, `AiNativeHelp`, pure-Ferro `src/core/`, and Anti-AI-Slop Desktop UI controls (Quarantine Review, Freeze/Auto-Tune, Rollback, Helpful/Noise feedback).
+
+---
+
+## Iteration 2 — Closed-Loop Adaptive Engine, Cross-Surface CLI/MCP Telemetry, Multi-Kind Extraction & Pure-Ferro Parity
+
+**Commit:** pending (`develop`)  
+**Date:** 2026-12-30
+
+### What Shipped
+- **`AdaptiveEngineController`** (`hosts/macos-swiftui/Sources/FerroMemoriesKit/AdaptiveEngineController.swift`):
+  - `analyzeTelemetry`: computes overall & per-intent CTR, 60s query reformulation misses, helpful/noise balance, average latency, token utilization, and WAL bytes.
+  - `extractRecurringNoisePatterns`: extracts recurring 3-gram phrases (`>= 12` chars) appearing in `>= 2` noise/quarantined atoms and `0` pinned/helpful atoms.
+  - `proposePolicy` + `evaluateAndApply`: shadow-evaluates bounded adjustments across **Indexing** (`bm25FieldWeights`), **Serving** (per-intent `rrfWeights`, `hebbian`, `mmrDiversityLambda`), and **Storage** (per-`AtomKind` decay half-lives, admission thresholds); enforces hard non-regression gate against `IntelligenceBenchmarkSuite`; auto-triggers SQLite/FTS5/WAL maintenance when `walBytes > 2 MB` or `signals >= autoOptimizeIntervalOps`; supports instant `rollback` and `freeze`.
+  - `applyFeedback`: handles `helpful`/`noise` ratings with Hebbian reinforcement, penalty, optional quarantine, and automatic recurring noise pattern learning.
+  - Wired into `RemSleepScheduler.runOnce(...)` alongside `MemoryHygieneEngine.mergeNearDuplicates(...)`.
+- **Multi-Kind Transcript Extraction** (`HarnessWatcherService.swift` + `CognitiveEngine.swift`): added `inferPromotedKind(...)` and normative prefix promotion (`Decision:`, `Architecture:`, `Invariant:`, `Gotcha:`, `Preference:`, `Never/Always/Prefer` directives), strictly admission-gated so live DBs accumulate `Decision`, `Architecture`, `Gotcha`, and `Preference` atoms instead of only `FixPlaybook`.
+- **1:1 CLI == stdio MCP Parity & Telemetry** (`AiNativeHelp.swift`, `McpServer.swift`, `CommandDispatcher.swift`):
+  - Recorded Ring-0 `UsageSignalRecord` automatically on both CLI and MCP calls (`briefing`, `search`, `why`, `fix`, `get`, `pin`, `forget`).
+  - Added 3 new 1:1 verbs (`20 → 23` total): `tune` (`status|evaluate|apply|rollback|freeze|unfreeze|history|benchmark|maintenance`), `hygiene` (`audit|quarantine|list|restore|prune|merge`), and `feedback` (`helpful|noise`).
+  - Kept `help --llms` compact (`< 2048` bytes).
+- **Pure-Ferro Core Parity** (`src/core/consolidation.ferro`, `tests/five_traps_tests.ferro`): added `PolicyBounds`, `clamp_policy_bounds`, `admission_detects_noise_wrapper`, `compute_salience_bp`, and `fm_08_adaptive_policy_bounds_noise_wrapper_and_salience`.
+
+### Measured Benchmarks (Iteration 2)
+| Metric | Before (Iter 1) | After (Iter 2) | Status |
+| :--- | :---: | :---: | :---: |
+| Closed-loop self-tuning + noise pattern learning + freeze + rollback test | n/a | **PASS** (`0.337s`) | PASS |
+| Multi-kind transcript extraction (`Decision`/`Preference`/`Gotcha`/`FixPlaybook`) | `FixPlaybook` only | **4/4 kinds**, 0 dumps | PASS |
+| CLI == stdio MCP 1:1 verbs (`tools/list`) | `20` | **`23`** (`tune`, `hygiene`, `feedback`) | PASS |
+| Pure-Ferro core tests (`ferro check` + `ferro test`) | `8/8` | **`9/9`** (`669 ms`, 0 diagnostics) | PASS |
+| `IntelligenceBenchmarkTests` | `4/4` | **`6/6`** (`0.466s`) | PASS |
+| `FerroMemoriesCliTests` | `6/6` | **`7/7`** (`11.44s`) | PASS |
+| Rulebook Sync (`node .rules/sync.mjs --check`) | `inSync: true` | **`inSync: true`** | PASS |
+
+### Next Bottleneck (Iteration 3)
+1. **Desktop UI (`FerroCoreBridge.swift` + `ScreensCognitive.swift`):** Capture UI `usage_signals` (selection, copy, open-file, search refinements), add Anti-AI-Slop **Helpful / Noise** feedback buttons on Overview/Search inspectors, and add a compact **Adaptive Engine & Quarantine Hygiene** card in **Activity & Sleep** (active policy revision, Freeze/Auto-Tune toggle, Run Self-Tune, 1-click Rollback, WAL Maintenance, and Quarantine review: Restore / Prune).
+2. **Build, Notarize, Reinstall, Relaunch & Live Verification:** Rebuild (`sh scripts/bundle-macos.sh`), notarize (`sh scripts/package-dmg.sh --skip-bundle --require-notary`), atomically reinstall `/Users/ryan/.local/bin/ferro-memories`, replace `/Applications/FerroMemories.app`, restart LaunchAgent, run live `tune maintenance` + `hygiene audit`/`quarantine` on `~/.ferro-memories/brain.db` (reducing WAL bloat and quarantining the pre-existing noise artifacts reversibly!), and verify visually via `ferro-desktop` screenshots.

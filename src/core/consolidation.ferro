@@ -180,3 +180,47 @@ pub fn graduate_atom_to_rulebook_md(atom: MemoryAtom) -> str {
     out.push("`)\n")
     out
 }
+
+// Adaptive Engine Policy Bounds, Noise Wrapper Detector & Salience (core parity)
+pub struct PolicyBounds {
+    pub bm25_weight_bp: u64,
+    pub dense_weight_bp: u64,
+    pub freshness_floor_bp: u64,
+    pub admission_max_noise_bp: u64,
+    pub decay_half_life_days: u64,
+}
+
+pub fn clamp_policy_bounds(raw: PolicyBounds) -> PolicyBounds {
+    let bm25: u64 = if raw.bm25_weight_bp < 500u64 { 500u64 } else if raw.bm25_weight_bp > 8000u64 { 8000u64 } else { raw.bm25_weight_bp }
+    let dense: u64 = if raw.dense_weight_bp < 200u64 { 200u64 } else if raw.dense_weight_bp > 6000u64 { 6000u64 } else { raw.dense_weight_bp }
+    let fresh: u64 = if raw.freshness_floor_bp < 7000u64 { 7000u64 } else if raw.freshness_floor_bp > 10000u64 { 10000u64 } else { raw.freshness_floor_bp }
+    let noise: u64 = if raw.admission_max_noise_bp < 2500u64 { 2500u64 } else if raw.admission_max_noise_bp > 6500u64 { 6500u64 } else { raw.admission_max_noise_bp }
+    let decay: u64 = if raw.decay_half_life_days < 7u64 { 7u64 } else if raw.decay_half_life_days > 365u64 { 365u64 } else { raw.decay_half_life_days }
+    PolicyBounds {
+        bm25_weight_bp: bm25,
+        dense_weight_bp: dense,
+        freshness_floor_bp: fresh,
+        admission_max_noise_bp: noise,
+        decay_half_life_days: decay,
+    }
+}
+
+pub fn admission_detects_noise_wrapper(text: str) -> bool {
+    text.contains("Showing lines ")
+        || text.contains("truncated due to being too long")
+        || text.contains("<SYSTEM_MESSAGE>")
+        || text.contains("VERIFIED FIX ()")
+}
+
+pub fn compute_salience_bp(atom: MemoryAtom, positive_signals: u64, negative_signals: u64) -> u64 {
+    let base: u64 = (atom.synaptic_weight_bp * 40u64) / 100u64
+    let trust: u64 = (trust_tier_weight_bp(atom.trust_tier) * 25u64) / 100u64
+    let pos_bonus: u64 = if positive_signals * 600u64 > 2400u64 { 2400u64 } else { positive_signals * 600u64 }
+    let pin_bonus: u64 = if atom.pinned { 1500u64 } else { 0u64 }
+    let sum: u64 = base + trust + pos_bonus + pin_bonus
+    let penalty: u64 = if negative_signals * 1800u64 > 5500u64 { 5500u64 } else { negative_signals * 1800u64 }
+    let adjusted: u64 = if sum > penalty { sum - penalty } else { 0u64 }
+    let capped: u64 = if adjusted > 10000u64 { 10000u64 } else { adjusted }
+    let fresh_scaled: u64 = (capped * freshness_weight_bp(atom.freshness)) / 10000u64
+    if atom.superseded_by.len() > 0u64 { (fresh_scaled * 15u64) / 100u64 } else { fresh_scaled }
+}

@@ -11,13 +11,84 @@ final class FerroMemoriesCliTests: XCTestCase {
         let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(obj["schema_version"] as? Int, 1)
         XCTAssertEqual(obj["version"] as? String, FerroMemoriesConstants.version)
-        XCTAssertEqual(obj["command_count"] as? Int, 20)
+        XCTAssertEqual(obj["command_count"] as? Int, 23)
 
         let llms = AiNativeHelp.helpLlmsString()
         XCTAssertLessThan(llms.utf8.count, 2048)
         XCTAssertTrue(llms.contains("E_RING_VIOLATION"))
         XCTAssertTrue(llms.contains("--budget-tokens"))
         XCTAssertTrue(llms.contains("synapse"))
+        XCTAssertTrue(llms.contains("tune"))
+        XCTAssertTrue(llms.contains("hygiene"))
+        XCTAssertTrue(llms.contains("feedback"))
+    }
+
+    func testTuneHygieneAndFeedbackCliAndMcpParity() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("fm-cli-adapt-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = BrainStore(persistenceURL: tmpDir.appendingPathComponent("brain.db"), seedDemoData: false)
+        let dispatcher = CommandDispatcher(store: store, auditURL: tmpDir.appendingPathComponent("audit.jsonl"))
+        let mcp = McpServer(dispatcher: dispatcher)
+
+        // Seed 2 atoms + 1 noise atom
+        XCTAssertTrue(dispatcher.dispatch(command: "remember", args: [
+            "id": "a_good",
+            "title": "Use POSIX realpath for macOS FSEvents roots",
+            "summary": "Prevents /var vs /private/var mismatch on macOS watcher streams.",
+            "kind": "Gotcha",
+            "path": "HarnessWatcherService.swift",
+            "error_sig": "G004",
+        ]).ok)
+        XCTAssertTrue(dispatcher.dispatch(command: "remember", args: [
+            "id": "a_noise",
+            "title": "Showing lines 1-300 of 700",
+            "summary": "Showing lines 1-300 of 700 raw stdout dump",
+            "kind": "FixPlaybook",
+        ]).ok)
+
+        // Search -> get -> helpful/noise feedback
+        XCTAssertTrue(dispatcher.dispatch(command: "search", args: ["query": "FSEvents realpath"]).ok)
+        XCTAssertTrue(dispatcher.dispatch(command: "get", args: ["id": "a_good"]).ok)
+        XCTAssertTrue(dispatcher.dispatch(command: "feedback", args: ["id": "a_good", "rating": "helpful"]).ok)
+        XCTAssertTrue(dispatcher.dispatch(command: "feedback", args: ["id": "a_noise", "rating": "noise", "quarantine": "true"]).ok)
+
+        // Hygiene list -> restore -> audit -> quarantine -> prune
+        let qList = dispatcher.dispatch(command: "hygiene", args: ["action": "list"])
+        XCTAssertTrue(qList.ok)
+        XCTAssertTrue(qList.json.contains("a_noise"))
+        XCTAssertTrue(dispatcher.dispatch(command: "hygiene", args: ["action": "restore", "id": "a_noise"]).ok)
+        let audit = dispatcher.dispatch(command: "hygiene", args: ["action": "audit"])
+        XCTAssertTrue(audit.ok)
+        XCTAssertTrue(audit.json.contains("noise_candidates"))
+        XCTAssertTrue(dispatcher.dispatch(command: "hygiene", args: ["action": "quarantine"]).ok)
+        XCTAssertTrue(dispatcher.dispatch(command: "hygiene", args: ["action": "prune"]).ok)
+
+        // Tune status -> benchmark -> evaluate -> apply -> freeze -> unfreeze -> history -> maintenance
+        XCTAssertTrue(dispatcher.dispatch(command: "tune", args: ["action": "status"]).ok)
+        XCTAssertTrue(dispatcher.dispatch(command: "tune", args: ["action": "benchmark"]).ok)
+        XCTAssertTrue(dispatcher.dispatch(command: "tune", args: ["action": "evaluate"]).ok)
+        XCTAssertTrue(dispatcher.dispatch(command: "tune", args: ["action": "apply"]).ok)
+        XCTAssertTrue(dispatcher.dispatch(command: "tune", args: ["action": "freeze"]).ok)
+        let frozenEval = dispatcher.dispatch(command: "tune", args: ["action": "apply"])
+        XCTAssertTrue(frozenEval.json.contains("\"frozen\":true"))
+        XCTAssertTrue(dispatcher.dispatch(command: "tune", args: ["action": "unfreeze"]).ok)
+        XCTAssertTrue(dispatcher.dispatch(command: "tune", args: ["action": "history"]).ok)
+        XCTAssertTrue(dispatcher.dispatch(command: "tune", args: ["action": "maintenance"]).ok)
+
+        // MCP JSON-RPC parity for tools/list (23 tools) + memories_tune + memories_hygiene + memories_feedback
+        let listResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#))
+        let listObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(listResp.utf8)) as? [String: Any])
+        let tools = try XCTUnwrap((listObj["result"] as? [String: Any])?["tools"] as? [[String: Any]])
+        XCTAssertEqual(tools.count, 23)
+
+        let tuneResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memories_tune","arguments":{"action":"status"}}}"#))
+        XCTAssertTrue(tuneResp.contains("\"isError\":false"))
+        let hygResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memories_hygiene","arguments":{"action":"audit"}}}"#))
+        XCTAssertTrue(hygResp.contains("\"isError\":false"))
+        let fbResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"memories_feedback","arguments":{"id":"a_good","rating":"helpful"}}}"#))
+        XCTAssertTrue(fbResp.contains("\"isError\":false"))
     }
 
     func testZeroSeededEmptyStoreStatusAndSync() throws {
@@ -166,12 +237,12 @@ final class FerroMemoriesCliTests: XCTestCase {
         XCTAssertTrue(initResp.contains("\"name\":\"ferro-memories\""))
         XCTAssertTrue(initResp.contains("\"version\":\"\(FerroMemoriesConstants.version)\""))
 
-        // 2. tools/list == 20 verbs
+        // 2. tools/list == 23 verbs
         let listResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#))
         let listObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(listResp.utf8)) as? [String: Any])
         let result = try XCTUnwrap(listObj["result"] as? [String: Any])
         let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 20)
+        XCTAssertEqual(tools.count, 23)
 
         // 3. tools/call memories_status on clean empty store
         let statusResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memories_status","arguments":{}}}"#))

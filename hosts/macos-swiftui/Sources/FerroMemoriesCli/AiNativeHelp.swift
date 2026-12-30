@@ -33,6 +33,9 @@ public enum AiNativeHelp {
         CommandSpec(cli: "graduate", mcpTool: "memories_graduate", sideEffects: "local_write", summary: "Draft or write (--write --repo) canonical Rulebook .rules/graduated-<slug>.md.", argsSchema: ["id": "Atom ID", "write": "true|false", "repo": "Repository root path", "slug": "Optional rule slug"]),
         CommandSpec(cli: "route-explain", mcpTool: "memories_route_explain", sideEffects: "read_only", summary: "Run deterministic 4-layer MemoryRouter dry-run and return step-by-step RouteTrace.", argsSchema: ["path": "File or repo path", "git_org": "Git org name", "branch": "Git branch", "harness": "Harness ID"]),
         CommandSpec(cli: "sleep", mcpTool: "memories_sleep", sideEffects: "local_write", summary: "Run REM Sleep Consolidation: dedupe, decay/prune unpinned orphans, stage Ring 2 airlock.", argsSchema: ["elapsed_days": "Simulated decay horizon in days (default 30)"]),
+        CommandSpec(cli: "tune", mcpTool: "memories_tune", sideEffects: "local_write", summary: "Inspect or run bounded shadow-evaluated self-tuning, rollback, freeze, benchmark, and DB maintenance.", argsSchema: ["action": "status|evaluate|apply|rollback|freeze|unfreeze|history|benchmark|maintenance", "revision": "Target policy revision for rollback", "dry_run": "true|false"]),
+        CommandSpec(cli: "hygiene", mcpTool: "memories_hygiene", sideEffects: "local_write", summary: "Audit, quarantine, list, restore, merge duplicates, or prune low-value/noise memories.", argsSchema: ["action": "audit|quarantine|list|restore|prune|merge", "id": "Optional atom ID", "dry_run": "true|false"]),
+        CommandSpec(cli: "feedback", mcpTool: "memories_feedback", sideEffects: "local_write", summary: "Record helpful or noise feedback to drive salience scoring and adaptive pattern learning.", argsSchema: ["id": "Memory atom ID", "rating": "helpful|noise", "reason": "Optional note", "quarantine": "true|false"]),
         CommandSpec(cli: "synapse", mcpTool: "memories_synapse", sideEffects: "network_opt_in", summary: "Manage Ring 1-3 Synapse Merkle-DAG, pairing, Airlock, and transports (blocks Ring 0).", argsSchema: ["action": "status|airlock|stage|approve|reject|pair|peers|push|pull|ask|transports", "id": "Atom ID or atom_hash", "channel": "Synapse channel", "token": "Pairing invite URL", "transport": "Transport kind", "query": "Federated query"]),
         CommandSpec(cli: "tui", mcpTool: "memories_tui", sideEffects: "ui_overlay", summary: "Launch interactive raw-termios ANSI Brain Inspector (JSON summary if non-TTY).", argsSchema: [:]),
         CommandSpec(cli: "mcp", mcpTool: "memories_mcp", sideEffects: "stdio_rpc", summary: "Start stdio JSON-RPC 2.0 MCP server exposing all 1:1 FerroMemories verbs.", argsSchema: [:]),
@@ -80,9 +83,10 @@ public enum AiNativeHelp {
         2. `ferro-memories search --query "<q>" --budget-tokens 600` (whole compact cards, 0 truncated)
         3. `ferro-memories get --id <atom_id>` (expand full body + Hebbian reinforce)
 
-        ## All 20 Verbs (1:1 MCP tool = `memories_<verb>`)
+        ## All 23 Verbs (1:1 MCP tool = `memories_<verb>`)
         Read:   status | briefing | search | get | why | fix | route-explain | help --json | help --llms
         Write:  sync | watch | remember | supersede | pin | forget | graduate | sleep
+        Adapt:  tune | hygiene | feedback
         Mesh:   synapse (status|airlock|stage|approve|reject|pair|peers|push|pull|ask|transports)
         Modes:  tui | mcp
 

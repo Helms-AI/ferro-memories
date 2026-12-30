@@ -176,7 +176,16 @@ public final class CommandDispatcher: @unchecked Sendable {
                 activeErrorSig: args["error_sig"] ?? liveCtx.activeErrorSig
             )
             let cap = min(150, max(32, Int(args["budget_tokens"] ?? "150") ?? 150))
-            result = .encoded(store.buildPrimingCue(context: ctx, budgetTokens: cap))
+            let cue = store.buildPrimingCue(context: ctx, budgetTokens: cap)
+            store.recordUsageSignal(UsageSignalRecord(
+                surface: harness.lowercased(),
+                eventType: "briefing",
+                query: ctx.repoSlug,
+                queryClass: QueryIntent.repoBriefing.rawValue,
+                usedTokens: cue.usedTokens,
+                budgetTokens: cue.budgetTokens
+            ))
+            result = .encoded(cue)
 
         case "search":
             let q = args["query"] ?? args["q"] ?? ""
@@ -190,17 +199,50 @@ public final class CommandDispatcher: @unchecked Sendable {
                 activeFile: args["file"] ?? "",
                 activeErrorSig: args["error_sig"] ?? ""
             )
-            result = .encoded(store.search(query: q, context: ctx, lens: lens, activeVault: vault, budgetTokens: budget))
+            let sr = store.search(query: q, context: ctx, lens: lens, activeVault: vault, budgetTokens: budget)
+            store.recordUsageSignal(UsageSignalRecord(
+                surface: harness.lowercased(),
+                eventType: "search",
+                query: q,
+                queryClass: QueryIntentClassifier.classify(q).rawValue,
+                hitIds: sr.hits.map(\.id),
+                latencyMs: sr.latencyMs,
+                usedTokens: sr.usedTokens,
+                budgetTokens: sr.budgetTokens
+            ))
+            result = .encoded(sr)
 
         case "why":
             let q = args["query"] ?? args["q"] ?? ""
             let budget = Int(args["budget_tokens"] ?? "600") ?? 600
-            result = .encoded(store.search(query: q, budgetTokens: budget, kindFilter: [.decision, .architecture]))
+            let sr = store.search(query: q, budgetTokens: budget, kindFilter: [.decision, .architecture])
+            store.recordUsageSignal(UsageSignalRecord(
+                surface: harness.lowercased(),
+                eventType: "search",
+                query: q,
+                queryClass: QueryIntentClassifier.classify(q).rawValue,
+                hitIds: sr.hits.map(\.id),
+                latencyMs: sr.latencyMs,
+                usedTokens: sr.usedTokens,
+                budgetTokens: sr.budgetTokens
+            ))
+            result = .encoded(sr)
 
         case "fix":
             let q = args["query"] ?? args["q"] ?? ""
             let budget = Int(args["budget_tokens"] ?? "600") ?? 600
-            result = .encoded(store.search(query: q, budgetTokens: budget, kindFilter: [.fixPlaybook, .gotcha]))
+            let sr = store.search(query: q, budgetTokens: budget, kindFilter: [.fixPlaybook, .gotcha])
+            store.recordUsageSignal(UsageSignalRecord(
+                surface: harness.lowercased(),
+                eventType: "search",
+                query: q,
+                queryClass: QueryIntent.errorDebug.rawValue,
+                hitIds: sr.hits.map(\.id),
+                latencyMs: sr.latencyMs,
+                usedTokens: sr.usedTokens,
+                budgetTokens: sr.budgetTokens
+            ))
+            result = .encoded(sr)
 
         case "get":
             guard let id = args["id"], !id.isEmpty else {
@@ -208,6 +250,7 @@ public final class CommandDispatcher: @unchecked Sendable {
                 break
             }
             if let atom = store.getAtom(id: id) {
+                store.recordUsageSignal(UsageSignalRecord(surface: harness.lowercased(), eventType: "get", atomId: id))
                 result = .encoded(atom)
             } else {
                 result = .error(code: "E_NOT_FOUND", message: "Atom not found: \(id)")
@@ -282,6 +325,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             }
             let flag = (args["pinned"] ?? "true").lowercased() != "false"
             if let atom = store.pin(id: id, pinned: flag) {
+                store.recordUsageSignal(UsageSignalRecord(surface: harness.lowercased(), eventType: flag ? "pin" : "unpin", atomId: id))
                 result = .success(["id": atom.id, "pinned": atom.pinned])
             } else {
                 result = .error(code: "E_NOT_FOUND", message: "Atom not found: \(id)")
@@ -293,6 +337,9 @@ public final class CommandDispatcher: @unchecked Sendable {
                 break
             }
             let removed = store.forget(id: id)
+            if removed {
+                store.recordUsageSignal(UsageSignalRecord(surface: harness.lowercased(), eventType: "forget", atomId: id))
+            }
             result = removed
                 ? .success(["id": id, "deleted": true])
                 : .error(code: "E_NOT_FOUND", message: "Atom not found: \(id)")
@@ -361,6 +408,31 @@ public final class CommandDispatcher: @unchecked Sendable {
             let days = Int(args["elapsed_days"] ?? "30") ?? 30
             result = .encoded(store.runRemSleep(elapsedDays: days))
 
+        case "tune":
+            result = handleTune(args: args)
+
+        case "hygiene":
+            result = handleHygiene(args: args)
+
+        case "feedback":
+            guard let id = args["id"], !id.isEmpty,
+                  let rating = args["rating"], !rating.isEmpty else {
+                result = .error(code: "E_MISSING_ARGS", message: "feedback requires --id and --rating (helpful|noise).")
+                break
+            }
+            let quarantine = (args["quarantine"] ?? "false").lowercased() == "true"
+            let applied = AdaptiveEngineController.applyFeedback(
+                store: store,
+                atomId: id,
+                rating: rating,
+                surface: harness.lowercased(),
+                reason: args["reason"] ?? "",
+                quarantineIfNoise: quarantine
+            )
+            result = applied
+                ? .success(["id": id, "rating": rating.lowercased(), "quarantined": quarantine && rating.lowercased() == "noise"])
+                : .error(code: "E_FEEDBACK_FAILED", message: "Invalid rating '\(rating)' or atom not found: \(id)")
+
         case "synapse":
             result = handleSynapse(args: args, repoURL: repoURL)
 
@@ -387,6 +459,96 @@ public final class CommandDispatcher: @unchecked Sendable {
         let latencyMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
         appendAudit(harness: harness, command: cmd, atomId: args["id"] ?? args["old_id"] ?? "", ok: result.ok, latencyMs: latencyMs)
         return result
+    }
+
+    private func handleTune(args: [String: String]) -> CliEnvelope {
+        let action = (args["action"] ?? "status").lowercased()
+        switch action {
+        case "evaluate":
+            return .encoded(AdaptiveEngineController.evaluateAndApply(store: store, trigger: "cli_evaluate", dryRun: true))
+        case "apply":
+            let dryRun = (args["dry_run"] ?? "false").lowercased() == "true"
+            return .encoded(AdaptiveEngineController.evaluateAndApply(store: store, trigger: "cli_apply", dryRun: dryRun))
+        case "rollback":
+            let targetRev = args["revision"].flatMap { Int($0) }
+            if let restored = AdaptiveEngineController.rollback(store: store, toRevision: targetRev) {
+                return .encoded(restored)
+            }
+            return .error(code: "E_NO_REVISION", message: "No previous policy revision available to roll back to.")
+        case "freeze":
+            if store.activePolicyRevision() == nil {
+                _ = try? store.savePolicyRevision(PolicyRevisionRecord(policy: store.activeTuningPolicy(), rationale: "baseline snapshot before freeze", trigger: "freeze"))
+            }
+            try? store.setPolicyFrozen(true)
+            return .success(["action": "freeze", "frozen": true])
+        case "unfreeze":
+            try? store.setPolicyFrozen(false)
+            return .success(["action": "unfreeze", "frozen": false])
+        case "history":
+            return .encoded(store.policyRevisionHistory(limit: 30))
+        case "benchmark":
+            return .encoded(IntelligenceBenchmarkSuite.run(policy: store.activeTuningPolicy()))
+        case "maintenance":
+            return .encoded(store.runMaintenance(optimizeFts: true, checkpointWal: true))
+        default:
+            let policy = store.activeTuningPolicy()
+            let telemetry = AdaptiveEngineController.analyzeTelemetry(store: store)
+            let rev = store.activePolicyRevision()?.revision ?? 0
+            return .success([
+                "action": "status",
+                "active_revision": rev,
+                "policy_version": policy.version,
+                "frozen": policy.frozen,
+                "learned_patterns": store.listLearnedNoisePatterns(activeOnly: true).count,
+                "signals_analyzed": telemetry.signalsAnalyzed,
+                "overall_ctr": telemetry.overallCtr,
+                "reformulation_misses": telemetry.reformulationMissCount,
+                "helpful_count": telemetry.helpfulCount,
+                "noise_count": telemetry.noiseCount,
+                "wal_bytes": telemetry.walBytes,
+                "atoms_count": telemetry.atomsCount,
+                "quarantined_count": telemetry.quarantinedCount,
+            ])
+        }
+    }
+
+    private func handleHygiene(args: [String: String]) -> CliEnvelope {
+        let action = (args["action"] ?? "audit").lowercased()
+        switch action {
+        case "quarantine":
+            if let id = args["id"], !id.isEmpty {
+                let ok = store.quarantineAtom(id: id, reason: args["reason"] ?? "Manual quarantine", noiseScore: 0.85, patternSignature: "manual")
+                return ok
+                    ? .success(["action": "quarantine", "id": id, "quarantined": true])
+                    : .error(code: "E_NOT_FOUND", message: "Atom not found: \(id)")
+            }
+            let dryRun = (args["dry_run"] ?? "false").lowercased() == "true"
+            return .encoded(MemoryHygieneEngine.quarantineNoise(store: store, dryRun: dryRun))
+        case "list":
+            return .encoded(store.listQuarantinedAtoms(limit: 200))
+        case "restore":
+            guard let id = args["id"], !id.isEmpty else {
+                return .error(code: "E_MISSING_ID", message: "hygiene restore requires --id.")
+            }
+            if let restored = store.restoreQuarantinedAtom(atomId: id) {
+                return .encoded(restored)
+            }
+            return .error(code: "E_NOT_FOUND", message: "Quarantined atom not found: \(id)")
+        case "prune":
+            if let id = args["id"], !id.isEmpty {
+                let ok = store.pruneQuarantinedAtom(atomId: id)
+                return ok
+                    ? .success(["action": "prune", "id": id, "pruned": true])
+                    : .error(code: "E_NOT_FOUND", message: "Quarantined atom not found: \(id)")
+            }
+            let count = store.pruneAllQuarantined()
+            return .success(["action": "prune", "pruned_count": count])
+        case "merge":
+            let merged = MemoryHygieneEngine.mergeNearDuplicates(store: store)
+            return .success(["action": "merge", "merged_count": merged])
+        default:
+            return .encoded(store.auditHygiene())
+        }
     }
 
     private func handleSynapse(args: [String: String], repoURL: URL) -> CliEnvelope {

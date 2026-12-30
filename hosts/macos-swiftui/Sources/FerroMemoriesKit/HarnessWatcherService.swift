@@ -419,20 +419,52 @@ public enum HarnessWatcherService {
                 continue
             }
 
-            // User correction extraction
-            if parsed.role == "user" && isUserCorrection(cleanedText) {
-                turns.append(EpisodicTurn(
-                    id: "\(harnessId)_corr_\(runningOffset)_\(idx)",
-                    harnessId: harnessId,
-                    repoSlug: effectiveRepo,
-                    title: "Correction: \(String(folded.prefix(72)))",
-                    rawOutput: folded,
-                    verifiedFix: false,
-                    errorSig: "USER_CORRECTION",
-                    citedPath: cited,
-                    byteOffset: runningOffset
-                ))
-                continue
+            // User correction & normative multi-kind directive extraction (Decision / Architecture / Gotcha / Preference)
+            if parsed.role == "user" || hasExplicitNormativePrefix(cleanedText) {
+                let isDirective = hasExplicitNormativePrefix(cleanedText)
+                    || (parsed.role == "user" && isUserCorrection(cleanedText) && cleanedText.count >= 36)
+                if isDirective && !isDumpNoise {
+                    let inferredKind = inferPromotedKind(title: cleanedText, text: cleanedText, errorSig: errSig)
+                    let prefixLabel = inferredKind.rawValue
+                    let title = "\(prefixLabel): \(String(folded.prefix(72)))"
+                    let adm = MemoryAdmissionClassifier.evaluate(
+                        title: title,
+                        summary: folded,
+                        body: folded,
+                        kind: inferredKind,
+                        repoSlug: effectiveRepo,
+                        errorSig: errSig,
+                        citedPaths: cited.isEmpty ? [] : [cited]
+                    )
+                    if adm.admitted && (inferredKind != .fixPlaybook || hasExplicitNormativePrefix(cleanedText)) {
+                        turns.append(EpisodicTurn(
+                            id: "\(harnessId)_kind_\(runningOffset)_\(idx)",
+                            harnessId: harnessId,
+                            repoSlug: effectiveRepo,
+                            title: title,
+                            rawOutput: folded,
+                            verifiedFix: true,
+                            errorSig: errSig,
+                            citedPath: MemoryAdmissionClassifier.isCleanCitedPath(cited) ? cited : "",
+                            byteOffset: runningOffset
+                        ))
+                        continue
+                    }
+                    if parsed.role == "user" && isUserCorrection(cleanedText) {
+                        turns.append(EpisodicTurn(
+                            id: "\(harnessId)_corr_\(runningOffset)_\(idx)",
+                            harnessId: harnessId,
+                            repoSlug: effectiveRepo,
+                            title: "Correction: \(String(folded.prefix(72)))",
+                            rawOutput: folded,
+                            verifiedFix: false,
+                            errorSig: "USER_CORRECTION",
+                            citedPath: cited,
+                            byteOffset: runningOffset
+                        ))
+                        continue
+                    }
+                }
             }
 
             // Default episodic turn (compact, noise-folded)
@@ -668,6 +700,37 @@ public enum HarnessWatcherService {
             }
         }
         return ""
+    }
+
+    public static func inferPromotedKind(title: String, text: String, errorSig: String) -> AtomKind {
+        let lowTitle = title.lowercased()
+        let lowText = text.lowercased()
+        if lowTitle.hasPrefix("decision:") || lowText.hasPrefix("decision:") || lowText.contains("architecture decision:") || lowText.contains("decided to ") {
+            return .decision
+        }
+        if lowTitle.hasPrefix("architecture:") || lowText.hasPrefix("architecture:") || lowTitle.hasPrefix("invariant:") || lowText.hasPrefix("invariant:") || lowTitle.hasPrefix("contract:") {
+            return .architecture
+        }
+        if lowTitle.hasPrefix("gotcha:") || lowText.hasPrefix("gotcha:") || lowTitle.hasPrefix("pitfall:") || lowTitle.hasPrefix("caveat:") {
+            return .gotcha
+        }
+        if lowTitle.hasPrefix("preference:") || lowText.hasPrefix("preference:") || lowText.hasPrefix("never ") || lowText.hasPrefix("always ") || lowText.hasPrefix("prefer ") {
+            return .preference
+        }
+        if errorSig.isEmpty && (lowText.contains("must never ") || lowText.contains("always prefer ")) {
+            return .preference
+        }
+        return .fixPlaybook
+    }
+
+    private static func hasExplicitNormativePrefix(_ text: String) -> Bool {
+        let low = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return low.hasPrefix("decision:")
+            || low.hasPrefix("architecture:")
+            || low.hasPrefix("invariant:")
+            || low.hasPrefix("gotcha:")
+            || low.hasPrefix("pitfall:")
+            || low.hasPrefix("preference:")
     }
 
     private static func isUserCorrection(_ text: String) -> Bool {

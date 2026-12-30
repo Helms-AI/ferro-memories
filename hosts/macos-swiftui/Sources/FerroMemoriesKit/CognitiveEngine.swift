@@ -412,12 +412,32 @@ public final class BrainStore: @unchecked Sendable {
     }
 
     public func getAtom(id: String) -> MemoryAtom? {
+        reinforceAtom(id: id, factor: nil)
+    }
+
+    @discardableResult
+    public func reinforceAtom(id: String, factor: Double? = nil) -> MemoryAtom? {
         let updated: MemoryAtom? = lock.withLock { cache in
             guard let idx = cache.atomPos[id] else { return nil }
+            let rate = factor ?? cache.tuningPolicy.hebbianLearningRate
             cache.atoms[idx].recallCount += 1
             let w = cache.atoms[idx].synapticWeight
-            cache.atoms[idx].synapticWeight = min(1.0, w + 0.12 * (1.0 - w))
+            cache.atoms[idx].synapticWeight = min(1.0, w + rate * (1.0 - w))
             cache.atoms[idx].lastRecalledAt = Date()
+            return cache.atoms[idx]
+        }
+        if let updated {
+            try? sqlite.upsertAtom(updated, notify: false)
+        }
+        return updated
+    }
+
+    @discardableResult
+    public func penalizeAtom(id: String, factor: Double = 0.45) -> MemoryAtom? {
+        let clampedFactor = max(0.05, min(0.95, factor))
+        let updated: MemoryAtom? = lock.withLock { cache in
+            guard let idx = cache.atomPos[id] else { return nil }
+            cache.atoms[idx].synapticWeight = max(0.01, cache.atoms[idx].synapticWeight * clampedFactor)
             return cache.atoms[idx]
         }
         if let updated {
@@ -805,6 +825,7 @@ public final class BrainStore: @unchecked Sendable {
                 }
             } else {
                 let compactSummary = String(safeOutput.prefix(220))
+                let inferredKind = HarnessWatcherService.inferPromotedKind(title: safeTitle, text: safeOutput, errorSig: safeErr)
                 let activePolicy = lock.withLock { $0.tuningPolicy }
                 let existingSnapshot = lock.withLock { $0.atoms }
                 let learnedPatterns = sqlite.listLearnedNoisePatterns(activeOnly: true)
@@ -812,7 +833,7 @@ public final class BrainStore: @unchecked Sendable {
                     title: safeTitle,
                     summary: compactSummary,
                     body: safeOutput,
-                    kind: .fixPlaybook,
+                    kind: inferredKind,
                     repoSlug: t.repoSlug,
                     errorSig: safeErr,
                     citedPaths: t.citedPath.isEmpty ? [] : [t.citedPath],
@@ -829,8 +850,8 @@ public final class BrainStore: @unchecked Sendable {
                     continue
                 }
                 let atom = MemoryAtom(
-                    id: "fix_\(t.id)",
-                    kind: .fixPlaybook,
+                    id: "\(inferredKind == .fixPlaybook ? "fix" : inferredKind.rawValue.lowercased())_\(t.id)",
+                    kind: inferredKind,
                     title: safeTitle,
                     summary: compactSummary,
                     body: safeOutput,

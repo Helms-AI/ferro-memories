@@ -589,6 +589,9 @@ public enum MemoryAdmissionClassifier {
         "signature", "notarize", "keychain", "boundary", "permission", "sqlite",
         "wal", "fts5", "bookmark", "offset", "cursor", "hook", "mcp", "cli",
         "canonical", "realpath", "fsevents", "symlink", "isolation", "ring",
+        "decision", "architecture", "preference", "merkle", "blake3", "ed25519",
+        "synapse", "worktree", "worktrees", "prune", "signed", "vectors", "vector",
+        "always", "never", "prefer",
     ]
 
     public static let readOnlyInspectionTools: Set<String> = [

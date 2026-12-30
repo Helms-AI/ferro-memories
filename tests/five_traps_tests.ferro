@@ -437,3 +437,44 @@ test "fm_07_expanded_redactor_and_excluded_paths" {
     assert !out.text.contains("MIIEvgIBADAN")
     assert !has_secret_pattern(out.text)
 }
+
+test "fm_08_adaptive_policy_bounds_noise_wrapper_and_salience" {
+    let hostile: PolicyBounds = PolicyBounds {
+        bm25_weight_bp: 10u64,
+        dense_weight_bp: 9900u64,
+        freshness_floor_bp: 0u64,
+        admission_max_noise_bp: 9900u64,
+        decay_half_life_days: 1u64,
+    }
+    let clamped: PolicyBounds = clamp_policy_bounds(hostile)
+    assert clamped.bm25_weight_bp >= 500u64
+    assert clamped.dense_weight_bp <= 6000u64
+    assert clamped.freshness_floor_bp >= 7000u64
+    assert clamped.admission_max_noise_bp <= 6500u64
+    assert clamped.decay_half_life_days >= 7u64
+
+    assert admission_detects_noise_wrapper("Showing lines 1-320 of 790")
+    assert admission_detects_noise_wrapper("The tool's output was truncated due to being too long")
+    assert admission_detects_noise_wrapper("<SYSTEM_MESSAGE>done</SYSTEM_MESSAGE>")
+    assert admission_detects_noise_wrapper("VERIFIED FIX ()")
+    assert !admission_detects_noise_wrapper("Fix G004 digest mismatch in plugger.lock")
+
+    let good: MemoryAtom = MemoryAtom.new(
+        "atom_sal_ok",
+        AtomKind.Decision,
+        "Sync signed Merkle-DAG atoms",
+        "Never transmit raw dense vectors across Synapse.",
+        "Re-embed locally on receipt.",
+        "helms-ai",
+        TrustRing.Ring2Team,
+        "claude",
+        "helms-ai/ferro-memories",
+        "8233b1b",
+        "src/core/synapse.ferro",
+        "",
+        TrustTier.SelfAuthored,
+    )
+    let hi: u64 = compute_salience_bp(good, 3u64, 0u64)
+    let lo: u64 = compute_salience_bp(good, 0u64, 3u64)
+    assert hi > lo
+}

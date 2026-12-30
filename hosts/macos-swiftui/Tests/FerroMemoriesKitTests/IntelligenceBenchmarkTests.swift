@@ -198,4 +198,104 @@ final class IntelligenceBenchmarkTests: XCTestCase {
         let ids = res.hits.map(\.id)
         XCTAssertTrue(ids.contains("distinct_ci"), "MMR packing should surface the distinct G004 atom instead of only near-clones; got \(ids)")
     }
+
+    func testAdaptiveEngineClosedLoopTuningFeedbackLearningAndRollback() throws {
+        let dir = try makeTempDir("fm_adaptive_loop")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrainStore(persistenceURL: dir.appendingPathComponent("brain.db"), seedDemoData: false)
+
+        // Baseline revision
+        let baseRev = try store.savePolicyRevision(PolicyRevisionRecord(policy: .baseline, rationale: "baseline", trigger: "init"))
+
+        let good = try store.remember(MemoryAtom(
+            id: "ad_good",
+            kind: .fixPlaybook,
+            title: "Fix G004 digest mismatch in plugger.lock",
+            summary: "Recompute SHA-256 digests in plugger.lock after editing provider source files.",
+            repoSlug: "helms-ai/ferro-memories",
+            citedPaths: ["plugger.lock"],
+            errorSig: "G004"
+        ))
+        let n1 = try store.remember(MemoryAtom(
+            id: "ad_n1",
+            kind: .openThread,
+            title: "Routine telemetry dump noise payload one",
+            summary: "Repeating noisy boilerplate alpha omega for session 1.",
+            repoSlug: "helms-ai/ferro-memories"
+        ))
+        let n2 = try store.remember(MemoryAtom(
+            id: "ad_n2",
+            kind: .openThread,
+            title: "Routine telemetry dump noise payload two",
+            summary: "Repeating noisy boilerplate alpha omega for session 2.",
+            repoSlug: "helms-ai/ferro-memories"
+        ))
+
+        // Simulate telemetry: conceptual reformulation misses + expansions + helpful + repeated noise feedback
+        let t0 = Date()
+        store.recordUsageSignal(UsageSignalRecord(surface: "mcp", eventType: "search", query: "prevent secret egress design", queryClass: QueryIntent.conceptualDesign.rawValue, hitIds: [good.id], latencyMs: 0.4, usedTokens: 540, budgetTokens: 600, createdAt: t0))
+        store.recordUsageSignal(UsageSignalRecord(surface: "mcp", eventType: "search", query: "secret egress privacy rules", queryClass: QueryIntent.conceptualDesign.rawValue, hitIds: [good.id], latencyMs: 0.5, usedTokens: 550, budgetTokens: 600, createdAt: t0.addingTimeInterval(12)))
+        store.recordUsageSignal(UsageSignalRecord(surface: "mcp", eventType: "search", query: "privacy egress machine rules", queryClass: QueryIntent.conceptualDesign.rawValue, hitIds: [good.id], latencyMs: 0.4, usedTokens: 560, budgetTokens: 600, createdAt: t0.addingTimeInterval(25)))
+        store.recordUsageSignal(UsageSignalRecord(surface: "mcp", eventType: "get", atomId: good.id, createdAt: t0.addingTimeInterval(40)))
+        store.recordUsageSignal(UsageSignalRecord(surface: "cli", eventType: "get", atomId: good.id, createdAt: t0.addingTimeInterval(45)))
+        store.recordUsageSignal(UsageSignalRecord(surface: "ui", eventType: "get", atomId: good.id, createdAt: t0.addingTimeInterval(50)))
+        XCTAssertTrue(AdaptiveEngineController.applyFeedback(store: store, atomId: good.id, rating: "helpful", surface: "ui"))
+        XCTAssertTrue(AdaptiveEngineController.applyFeedback(store: store, atomId: n1.id, rating: "noise", surface: "ui", quarantineIfNoise: true))
+        XCTAssertTrue(AdaptiveEngineController.applyFeedback(store: store, atomId: n2.id, rating: "noise", surface: "ui", quarantineIfNoise: true))
+
+        // Closed-loop shadow evaluation & apply
+        let eval = AdaptiveEngineController.evaluateAndApply(store: store, trigger: "test_loop", dryRun: false)
+        XCTAssertTrue(eval.applied, "Expected adaptive policy to apply, rationale=\(eval.rationale)")
+        XCTAssertFalse(eval.rolledBack)
+        XCTAssertGreaterThan(eval.newRevision, baseRev)
+        XCTAssertFalse(eval.adjustments.isEmpty)
+        XCTAssertTrue(eval.afterMetrics.safetyClampOk)
+
+        // Learned noise pattern must block future matching admissions
+        let patterns = store.listLearnedNoisePatterns(activeOnly: true)
+        XCTAssertFalse(patterns.isEmpty)
+        let blocked = MemoryAdmissionClassifier.evaluate(
+            title: "Fix issue with parser",
+            summary: "Repeating noisy boilerplate alpha omega for session 3.",
+            kind: .fixPlaybook,
+            errorSig: "EXIT_1",
+            citedPaths: ["src/parser.swift"],
+            learnedPatterns: patterns
+        )
+        XCTAssertFalse(blocked.admitted)
+
+        // Freeze prevents further auto-tuning
+        try store.setPolicyFrozen(true)
+        let frozen = AdaptiveEngineController.evaluateAndApply(store: store, trigger: "test_frozen", dryRun: false)
+        XCTAssertFalse(frozen.applied)
+        XCTAssertTrue(frozen.frozen)
+
+        // Rollback restores baseline revision
+        let rolled = AdaptiveEngineController.rollback(store: store)
+        XCTAssertEqual(rolled?.revision, baseRev)
+    }
+
+    func testMultiKindTranscriptExtractionPromotesDecisionsAndPreferences() {
+        let lines = [
+            #"{"role":"user","content":"Decision: Sync Ed25519-signed BLAKE3 Merkle-DAG atoms instead of raw dense vectors across Synapse transports."}"#,
+            #"{"role":"user","content":"Preference: Always create git worktrees under ~/.worktrees/<repo>/ and prune them immediately after PR merge."}"#,
+            #"{"role":"assistant","content":"Gotcha: URL.resolvingSymlinksInPath() strips /private from /private/var while FSEvents emits /private/var; use Darwin.realpath."}"#,
+            #"{"role":"assistant","content":"Showing lines 1-320 of 790 import Darwin import Foundation"}"#,
+            #"{"type":"function_call","name":"exec_command","arguments":"{\"command\":\"ferro test .\"}"}"#,
+            #"{"type":"function_call_output","exit_code":1,"output":"error: G004 digest mismatch in plugger.lock"}"#,
+            #"{"type":"function_call_output","exit_code":0,"output":"VERIFIED FIX: Recomputed FIPS 180-4 SHA-256 digests in plugger.lock and all tests passed."}"#,
+        ]
+
+        let turns = HarnessWatcherService.extractTurns(fromLines: lines, harnessId: "claude", repoSlug: "helms-ai/ferro-memories")
+        let store = BrainStore(persistenceURL: nil, seedDemoData: false)
+        let report = store.ingestSession(turns, headCommit: "abc1234", notify: false)
+        XCTAssertGreaterThanOrEqual(report.atomsPromoted, 4)
+
+        let kinds = Set(store.atoms.map(\.kind))
+        XCTAssertTrue(kinds.contains(.decision), "Expected Decision atom, got \(kinds)")
+        XCTAssertTrue(kinds.contains(.preference), "Expected Preference atom, got \(kinds)")
+        XCTAssertTrue(kinds.contains(.gotcha), "Expected Gotcha atom, got \(kinds)")
+        XCTAssertTrue(kinds.contains(.fixPlaybook), "Expected FixPlaybook atom, got \(kinds)")
+        XCTAssertFalse(store.atoms.contains(where: { $0.title.contains("Showing lines") }))
+    }
 }
