@@ -1,3 +1,4 @@
+import Darwin
 import FerroMemoriesKit
 import Foundation
 
@@ -49,12 +50,67 @@ if cmd == "help" || cmd == "--help" || cmd == "-h" {
 
 let storeURL = parsed.flags["store"].map { URL(fileURLWithPath: $0) } ?? BrainStore.defaultPersistenceURL()
 let auditURL = storeURL.deletingLastPathComponent().appendingPathComponent("audit.jsonl")
-let store = BrainStore(persistenceURL: storeURL, seedDemoData: true)
+let store = BrainStore(persistenceURL: storeURL, seedDemoData: false)
 let dispatcher = CommandDispatcher(store: store, auditURL: auditURL)
 
 if cmd == "mcp" {
     let server = McpServer(dispatcher: dispatcher)
     server.runLoop()
+    exit(0)
+}
+
+if cmd == "tui" && TuiRunner.isInteractiveTTY && parsed.flags["json"] != "true" {
+    let runner = TuiRunner(store: store, dispatcher: dispatcher)
+    runner.run()
+    exit(0)
+}
+
+if cmd == "watch"
+    && parsed.flags["install_launch_agent"] != "true"
+    && parsed.flags["uninstall_launch_agent"] != "true"
+    && parsed.flags["once"] != "true"
+    && parsed.flags["json"] != "true"
+    && parsed.flags["status"] != "true" {
+    let watcher = HarnessDirectoryWatcher(store: store)
+    let scheduler = RemSleepScheduler()
+    let initial = watcher.syncNow()
+    watcher.startWatching()
+    print("ferro-memories watch started (initial lines ingested: \(initial)). Press Ctrl-C to stop.")
+    fflush(stdout)
+
+    let prefs = PreferencesStore()
+    let sleepTask = Task {
+        await scheduler.start(
+            store: store,
+            modeProvider: { SleepScheduleMode(rawValue: prefs.current.sleepSchedule) ?? .idleOnAC },
+            llmIdProvider: { prefs.current.selectedSleepLlmId },
+            autoPruneProvider: { prefs.current.autoPruneEnabled },
+            stageAirlockProvider: { prefs.current.stageAirlockEnabled }
+        )
+    }
+
+    let stopSem = DispatchSemaphore(value: 0)
+    signal(SIGINT, SIG_IGN)
+    signal(SIGTERM, SIG_IGN)
+    let sigInt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+    let sigTerm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+    sigInt.setEventHandler { stopSem.signal() }
+    sigTerm.setEventHandler { stopSem.signal() }
+    sigInt.resume()
+    sigTerm.resume()
+
+    stopSem.wait()
+    sigInt.cancel()
+    sigTerm.cancel()
+    watcher.stopWatching()
+    sleepTask.cancel()
+    let stopDone = DispatchSemaphore(value: 0)
+    Task.detached {
+        await scheduler.stop()
+        stopDone.signal()
+    }
+    _ = stopDone.wait(timeout: .now() + 2)
+    print("\nferro-memories watch stopped.")
     exit(0)
 }
 

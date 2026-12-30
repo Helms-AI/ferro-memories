@@ -16,9 +16,13 @@ struct BrainOverviewView: View {
         VStack(spacing: 0) {
             FerroSubbar {
                 HStack(spacing: 10) {
-                    Text("\(model.workingContext.repoSlug) · \(model.workingContext.branch)")
+                    let repoLabel = model.workingContext.branch.isEmpty
+                        ? model.workingContext.repoSlug
+                        : "\(model.workingContext.repoSlug) · \(model.workingContext.branch)"
+                    Text(repoLabel)
                         .font(theme.monoFont(11.5))
                         .foregroundStyle(theme.textSecondary)
+                        .lineLimit(1)
                     FerroDropdown(
                         selection: $model.overviewKindFilter,
                         options: ["All", "FixPlaybook", "Decision", "Gotcha", "Architecture", "Preference", "OpenThread", "Drifted"],
@@ -47,21 +51,35 @@ struct BrainOverviewView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    // Optional Inline Remember Atom Composer (Structured, persistent labels)
                     if model.showRememberSheet {
                         RememberAtomPanel(model: model)
                     }
 
-                    // 4 Cognitive Strata Health Deck
+                    if let editId = model.editingAtomId {
+                        EditAtomPanel(model: model, atomId: editId)
+                    }
+
+                    if let supId = model.supersedingAtomId {
+                        SupersedeAtomPanel(model: model, oldAtomId: supId)
+                    }
+
+                    if let forgetId = model.pendingForgetAtomId {
+                        ForgetConfirmBanner(model: model, atomId: forgetId)
+                    }
+
+                    // 4 Cognitive Strata Health Deck (100% live counts, zero fake floors)
                     HStack(spacing: 12) {
                         FerroCard {
                             HStack {
                                 Text("1 · WORKING MEMORY").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
                                 Spacer()
-                                FerroStatusDot(label: "Live", color: theme.success)
+                                FerroStatusDot(label: cue.cards.isEmpty ? "Idle" : "Live", color: cue.cards.isEmpty ? theme.textMuted : theme.success)
                             }
                             Text("\(cue.usedTokens) / 150 tok").font(theme.displayFont(21)).foregroundStyle(theme.textPrimary)
-                            Text("active: \(model.workingContext.activeFile) · err \(model.workingContext.activeErrorSig)")
+                            let ctxLine = model.workingContext.activeFile.isEmpty
+                                ? "repo: \(model.workingContext.repoSlug)"
+                                : "active: \(model.workingContext.activeFile)"
+                            Text(ctxLine)
                                 .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary).lineLimit(1)
                         }
                         FerroCard {
@@ -70,15 +88,16 @@ struct BrainOverviewView: View {
                                 Spacer()
                                 FerroCategoryTag("Ring 0")
                             }
-                            Text("\(max(42, st.episodesCount)) turns").font(theme.displayFont(21)).foregroundStyle(theme.textPrimary)
-                            Text("24 ms avg cursor · \(model.noiseStrippedTotal) noise lines folded")
+                            Text("\(st.episodesCount) turns").font(theme.displayFont(21)).foregroundStyle(theme.textPrimary)
+                            let latText = model.averageIngestLatencyMs.map { "\(Int($0.rounded())) ms avg" } ?? "no sync yet"
+                            Text("\(latText) · \(model.noiseStrippedTotal) noise lines folded")
                                 .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary).lineLimit(1)
                         }
                         FerroCard {
                             HStack {
                                 Text("3 · NEOCORTEX GRAPH").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
                                 Spacer()
-                                FerroCategoryTag("\(st.freshCount) fresh", tint: theme.success)
+                                FerroCategoryTag("\(st.freshCount) fresh", tint: st.freshCount > 0 ? theme.success : nil)
                             }
                             Text("\(st.atomsCount) atoms").font(theme.displayFont(21)).foregroundStyle(theme.textPrimary)
                             Text("git-anchored · \(model.atoms.filter(\.pinned).count) pinned · decay-protected")
@@ -88,7 +107,10 @@ struct BrainOverviewView: View {
                             HStack {
                                 Text("4 · REM & AIRLOCK").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
                                 Spacer()
-                                FerroStatusDot(label: "Idle AC", color: theme.info)
+                                FerroStatusDot(
+                                    label: model.powerState.isOnACPower ? "AC Power" : "Battery",
+                                    color: model.powerState.isOnACPower ? theme.info : theme.warning
+                                )
                             }
                             Text("\(st.airlockPendingCount) staged").font(theme.displayFont(21)).foregroundStyle(theme.textPrimary)
                             Text("\(st.redactionsApplied) secrets redacted · 0 leaked")
@@ -98,72 +120,109 @@ struct BrainOverviewView: View {
 
                     // Main 2-Column Workspace
                     HStack(alignment: .top, spacing: 14) {
-                        // Left: Neocortex Atom List
                         FerroCard {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Neocortex High-Signal Atoms").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                    Text("Click any atom to inspect full body, citations, and Rulebook graduation").font(.system(size: 11.5)).foregroundStyle(theme.textMuted)
+                                    Text("Click any atom to inspect, edit, supersede, or graduate to Rulebook").font(.system(size: 11.5)).foregroundStyle(theme.textMuted)
                                 }
                                 Spacer()
                                 Text("\(visibleAtoms.count) shown").font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
                             }
 
-                            VStack(spacing: 8) {
-                                ForEach(visibleAtoms) { atom in
-                                    let isSelected = atom.id == selectedAtom?.id
-                                    Button {
-                                        model.selectedOverviewAtomId = atom.id
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 5) {
-                                            HStack(spacing: 8) {
-                                                Text(atom.title)
-                                                    .font(.system(size: 12.5, weight: .semibold))
-                                                    .foregroundStyle(theme.textPrimary)
-                                                    .lineLimit(1)
-                                                Spacer()
-                                                FerroCategoryTag(atom.kind.rawValue)
-                                                FerroStatusDot(
-                                                    label: atom.freshnessText,
-                                                    color: atom.freshness == .fresh ? theme.success : (atom.freshness == .drifted ? theme.warning : (atom.freshness == .aged ? theme.info : theme.danger))
-                                                )
-                                            }
-                                            Text(atom.summary)
-                                                .font(.system(size: 11.5))
+                            if visibleAtoms.isEmpty {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "tray")
+                                            .font(.system(size: 20, weight: .light))
+                                            .foregroundStyle(theme.textMuted)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(model.atoms.isEmpty ? "No memories stored yet" : "No atoms match this filter")
+                                                .font(.system(size: 13.5, weight: .semibold))
+                                                .foregroundStyle(theme.textPrimary)
+                                            Text(model.atoms.isEmpty
+                                                 ? "Sync your local AI harness sessions or record a verified fix, decision, or gotcha."
+                                                 : "Try switching the filter to All or changing the Context Lens.")
+                                                .font(.system(size: 12))
                                                 .foregroundStyle(theme.textSecondary)
-                                                .lineLimit(2)
-                                                .multilineTextAlignment(.leading)
-                                            HStack {
-                                                Text("vault:\(atom.vaultId) · commit \(atom.validAsOfCommit) · recalls \(atom.recallCount) · w=\(String(format: "%.2f", atom.synapticWeight)) · \(atom.trustTier.rawValue)")
-                                                    .font(theme.monoFont(10.5))
-                                                    .foregroundStyle(theme.textMuted)
-                                                    .lineLimit(1)
-                                                Spacer()
-                                                FerroQuietButton(title: atom.pinned ? "Pinned" : "Pin", highlighted: atom.pinned) {
-                                                    model.togglePin(atom.id)
-                                                }
-                                                FerroQuietButton(title: "Graduate") {
-                                                    model.graduateAtom(atom.id)
-                                                }
+                                        }
+                                    }
+                                    if model.atoms.isEmpty {
+                                        HStack(spacing: 8) {
+                                            FerroSecondaryButton(model.isSyncing ? "Syncing…" : "Sync Harness Sessions", highlighted: true, height: 28) {
+                                                model.syncHarnessesNow()
+                                            }
+                                            FerroQuietButton(title: "+ Remember Atom") {
+                                                model.showRememberSheet = true
                                             }
                                         }
-                                        .padding(10)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(theme.elevated)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: theme.radiusSm)
-                                                .strokeBorder(isSelected ? theme.accent : theme.borderSubtle, lineWidth: 1)
-                                        )
-                                        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                                        .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                }
+                                .padding(16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(theme.elevated)
+                                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                            } else {
+                                VStack(spacing: 8) {
+                                    ForEach(visibleAtoms) { atom in
+                                        let isSelected = atom.id == selectedAtom?.id
+                                        Button {
+                                            model.selectedOverviewAtomId = atom.id
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 5) {
+                                                HStack(spacing: 8) {
+                                                    Text(atom.title)
+                                                        .font(.system(size: 12.5, weight: .semibold))
+                                                        .foregroundStyle(theme.textPrimary)
+                                                        .lineLimit(1)
+                                                    Spacer()
+                                                    FerroCategoryTag(atom.kind.rawValue)
+                                                    FerroStatusDot(
+                                                        label: atom.freshnessText,
+                                                        color: atom.freshness == .fresh ? theme.success : (atom.freshness == .drifted ? theme.warning : (atom.freshness == .aged ? theme.info : theme.danger))
+                                                    )
+                                                }
+                                                Text(atom.summary)
+                                                    .font(.system(size: 11.5))
+                                                    .foregroundStyle(theme.textSecondary)
+                                                    .lineLimit(2)
+                                                    .multilineTextAlignment(.leading)
+                                                HStack {
+                                                    let sha = atom.validAsOfCommit.isEmpty ? "unanchored" : String(atom.validAsOfCommit.prefix(7))
+                                                    Text("vault:\(atom.vaultId) · \(sha) · recalls \(atom.recallCount) · w=\(String(format: "%.2f", atom.synapticWeight))")
+                                                        .font(theme.monoFont(10.5))
+                                                        .foregroundStyle(theme.textMuted)
+                                                        .lineLimit(1)
+                                                    Spacer()
+                                                    FerroQuietButton(title: atom.pinned ? "Pinned" : "Pin", highlighted: atom.pinned) {
+                                                        model.togglePin(atom.id)
+                                                    }
+                                                    FerroQuietButton(title: "Edit") {
+                                                        model.beginEditAtom(atom)
+                                                    }
+                                                    FerroQuietButton(title: "Graduate") {
+                                                        model.graduateAtom(atom.id)
+                                                    }
+                                                }
+                                            }
+                                            .padding(10)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(theme.elevated)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: theme.radiusSm)
+                                                    .strokeBorder(isSelected ? theme.accent : theme.borderSubtle, lineWidth: 1)
+                                            )
+                                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
                                 }
                             }
                         }
                         .frame(maxWidth: .infinity)
 
-                        // Right Rail: Priming Cue + Selected Atom Step-2 Inspector + Freshness
+                        // Right Rail
                         VStack(spacing: 14) {
                             FerroCard {
                                 HStack {
@@ -175,11 +234,17 @@ struct BrainOverviewView: View {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text("[ferro-memories priming · repo=\(cue.repoSlug)]")
                                         .font(theme.monoFont(10.5)).foregroundStyle(theme.info)
-                                    ForEach(Array(cue.cards.prefix(4).enumerated()), id: \.offset) { idx, card in
-                                        Text("\(idx + 1). \(card)")
+                                    if cue.cards.isEmpty {
+                                        Text("No high-signal atoms matched current context yet.")
                                             .font(theme.monoFont(10.5))
-                                            .foregroundStyle(theme.textSecondary)
-                                            .lineLimit(2)
+                                            .foregroundStyle(theme.textMuted)
+                                    } else {
+                                        ForEach(Array(cue.cards.prefix(4).enumerated()), id: \.offset) { idx, card in
+                                            Text("\(idx + 1). \(card)")
+                                                .font(theme.monoFont(10.5))
+                                                .foregroundStyle(theme.textSecondary)
+                                                .lineLimit(2)
+                                        }
                                     }
                                 }
                                 .padding(10)
@@ -192,18 +257,34 @@ struct BrainOverviewView: View {
                             if let detail = selectedAtom {
                                 FerroCard {
                                     HStack {
-                                        Text("Selected Atom Detail (Step-2 get)").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                                        Text("Selected Atom Detail").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
                                         Spacer()
                                         Text(detail.contentHash).font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
                                     }
                                     Text(detail.body)
                                         .font(.system(size: 12))
                                         .foregroundStyle(theme.textSecondary)
-                                    HStack {
-                                        Text("cited: \(detail.citedPaths.isEmpty ? "none" : detail.citedPaths.joined(separator: ", "))")
-                                            .font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted).lineLimit(1)
-                                        Spacer()
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if !detail.citedPaths.isEmpty {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text("CITED FILES").font(theme.monoFont(10)).foregroundStyle(theme.textMuted)
+                                            ForEach(detail.citedPaths, id: \.self) { path in
+                                                HStack {
+                                                    Text(path).font(theme.monoFont(10.5)).foregroundStyle(theme.info).lineLimit(1)
+                                                    Spacer()
+                                                    FerroQuietButton(title: "Open File") {
+                                                        model.openCitedFile(path)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    HStack(spacing: 6) {
                                         Text("Ring \(detail.ring.rawValue)").font(theme.monoFont(10.5)).foregroundStyle(theme.textSecondary)
+                                        Spacer()
+                                        FerroQuietButton(title: "Edit") { model.beginEditAtom(detail) }
+                                        FerroQuietButton(title: "Supersede") { model.beginSupersedeAtom(detail) }
+                                        FerroQuietButton(title: "Forget") { model.pendingForgetAtomId = detail.id }
                                     }
                                 }
                             }
@@ -212,7 +293,7 @@ struct BrainOverviewView: View {
                                 HStack {
                                     Text("Git Freshness & Drift Monitor").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
                                     Spacer()
-                                    FerroQuietButton(title: "Simulate Drift") { model.simulateFileDrift() }
+                                    FerroQuietButton(title: "Check Git Freshness") { model.checkGitFreshnessNow() }
                                 }
                                 let denom = Double(max(1, st.atomsCount))
                                 FerroScoreBar(label: "fresh", value: Double(st.freshCount) / denom, valueText: "\(st.freshCount)", color: theme.success)
@@ -220,8 +301,14 @@ struct BrainOverviewView: View {
                                 FerroScoreBar(label: "drifted(N)", value: Double(st.driftedCount) / denom, valueText: "\(st.driftedCount)", color: theme.warning)
                                 FerroScoreBar(label: "orphaned", value: Double(st.orphanedCount) / denom, valueText: "\(st.orphanedCount)", color: theme.danger)
 
-                                if !model.graduatedPreview.isEmpty {
-                                    Text("Canonical .rules/ Draft:").font(theme.monoFont(10.5)).foregroundStyle(theme.success)
+                                if !model.graduatedPreview.isEmpty, let gid = model.graduatePreviewAtomId {
+                                    HStack {
+                                        Text("Canonical .rules/ Draft:").font(theme.monoFont(10.5)).foregroundStyle(theme.success)
+                                        Spacer()
+                                        FerroQuietButton(title: "Write to .rules/") {
+                                            model.writeGraduatedRuleToRepo(atomId: gid)
+                                        }
+                                    }
                                     Text(model.graduatedPreview)
                                         .font(theme.monoFont(10))
                                         .foregroundStyle(theme.textSecondary)
@@ -229,6 +316,11 @@ struct BrainOverviewView: View {
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .background(theme.canvas)
                                         .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                                    if !model.graduateResultSummary.isEmpty {
+                                        Text(model.graduateResultSummary)
+                                            .font(theme.monoFont(10.5))
+                                            .foregroundStyle(theme.info)
+                                    }
                                 }
                             }
                         }
@@ -280,7 +372,7 @@ private struct RememberAtomPanel: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Distilled Takeaway").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    TextField("Actionable fix, gotcha, or decision…", text: $model.rememberSummary)
+                    TextField("Actionable fix or decision…", text: $model.rememberSummary)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                         .foregroundStyle(theme.textPrimary)
@@ -289,13 +381,24 @@ private struct RememberAtomPanel: View {
                         .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Cited Relative Path").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    TextField("src/core/router.ferro", text: $model.rememberPath)
+                    Text("Cited Path").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    TextField("Relative path…", text: $model.rememberPath)
                         .textFieldStyle(.plain)
                         .font(theme.monoFont(11.5))
                         .foregroundStyle(theme.textPrimary)
                         .padding(7)
-                        .frame(width: 220)
+                        .frame(width: 200)
+                        .background(theme.canvas)
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Error Sig").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    TextField("Optional code…", text: $model.rememberErrorSig)
+                        .textFieldStyle(.plain)
+                        .font(theme.monoFont(11.5))
+                        .foregroundStyle(theme.textPrimary)
+                        .padding(7)
+                        .frame(width: 120)
                         .background(theme.canvas)
                         .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
                 }
@@ -308,7 +411,128 @@ private struct RememberAtomPanel: View {
     }
 }
 
-// MARK: - 2. Interactive 3D Knowledge Graph Explorer (Delegates to KnowledgeGraph3DView)
+private struct EditAtomPanel: View {
+    @Environment(\.uiTheme) private var theme
+    @Bindable var model: FerroMemoriesAppModel
+    let atomId: String
+
+    var body: some View {
+        FerroCard(highlighted: true) {
+            HStack {
+                Text("Edit Atom (\(atomId))").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                Spacer()
+                FerroQuietButton(title: "Cancel") { model.editingAtomId = nil }
+            }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Title").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    TextField("Atom title…", text: $model.editTitle)
+                        .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(theme.textPrimary)
+                        .padding(7).background(theme.canvas)
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Kind").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    FerroDropdown(selection: $model.editKind, options: AtomKind.allCases, label: { $0.rawValue }, minWidth: 130, height: 30)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Ring").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    FerroDropdown(selection: $model.editRing, options: TrustRing.allCases, label: { "Ring \($0.rawValue)" }, minWidth: 100, height: 30)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Summary").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                TextField("Distilled summary…", text: $model.editSummary)
+                    .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(theme.textPrimary)
+                    .padding(7).background(theme.canvas)
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+            }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Cited Paths").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    TextField("Comma-separated relative paths…", text: $model.editCitedPathsText)
+                        .textFieldStyle(.plain).font(theme.monoFont(11.5)).foregroundStyle(theme.textPrimary)
+                        .padding(7).background(theme.canvas)
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Vault").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    TextField("Vault ID…", text: $model.editVault)
+                        .textFieldStyle(.plain).font(theme.monoFont(11.5)).foregroundStyle(theme.textPrimary)
+                        .padding(7).frame(width: 160).background(theme.canvas)
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(" ").font(.system(size: 11))
+                    FerroSecondaryButton("Save Changes", highlighted: true, height: 30) { model.submitEditAtom() }
+                }
+            }
+        }
+    }
+}
+
+private struct SupersedeAtomPanel: View {
+    @Environment(\.uiTheme) private var theme
+    @Bindable var model: FerroMemoriesAppModel
+    let oldAtomId: String
+
+    var body: some View {
+        FerroCard(highlighted: true) {
+            HStack {
+                Text("Supersede Atom (\(oldAtomId))").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                Spacer()
+                FerroQuietButton(title: "Cancel") { model.supersedingAtomId = nil }
+            }
+            Text("Creates a replacement atom with a causal `supersedes` edge and marks the older atom orphaned.")
+                .font(.system(size: 11.5)).foregroundStyle(theme.textMuted)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Replacement Title").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    TextField("Updated takeaway title…", text: $model.supersedeTitle)
+                        .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(theme.textPrimary)
+                        .padding(7).background(theme.canvas)
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Summary").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    TextField("Why this replaces older fact…", text: $model.supersedeSummary)
+                        .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(theme.textPrimary)
+                        .padding(7).background(theme.canvas)
+                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Kind").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    FerroDropdown(selection: $model.supersedeKind, options: AtomKind.allCases, label: { $0.rawValue }, minWidth: 125, height: 30)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(" ").font(.system(size: 11))
+                    FerroSecondaryButton("Supersede", highlighted: true, height: 30) { model.submitSupersedeAtom() }
+                }
+            }
+        }
+    }
+}
+
+private struct ForgetConfirmBanner: View {
+    @Environment(\.uiTheme) private var theme
+    @Bindable var model: FerroMemoriesAppModel
+    let atomId: String
+
+    var body: some View {
+        HStack {
+            FerroStatusDot(label: "Permanently delete atom \(atomId) from local SQLite store?", color: theme.danger)
+            Spacer()
+            FerroQuietButton(title: "Cancel") { model.pendingForgetAtomId = nil }
+            FerroSecondaryButton("Confirm Delete", highlighted: true, height: 26) { model.confirmForgetAtom() }
+        }
+        .padding(10)
+        .background(theme.danger.opacity(0.12))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.danger, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+    }
+}
+
+// MARK: - 2. Interactive 3D Knowledge Graph Explorer
 
 struct KnowledgeGraphView: View {
     let model: FerroMemoriesAppModel
@@ -338,14 +562,19 @@ struct SearchDebuggerView: View {
                         .font(theme.monoFont(12))
                         .foregroundStyle(theme.textPrimary)
                         .padding(.horizontal, 10)
-                        .frame(minWidth: 280, maxWidth: 360, minHeight: 28, maxHeight: 28)
+                        .frame(minWidth: 280, maxWidth: 380, minHeight: 28, maxHeight: 28)
                         .background(theme.surface)
                         .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
                         .onSubmit { model.runSearch() }
 
-                    FerroQuietButton(title: "Exact: G004") { model.applySearchPreset(query: "G004 plugger.lock digest mismatch", lens: .auto) }
-                    FerroQuietButton(title: "Paraphrase: Privacy") { model.applySearchPreset(query: "stop raw transcripts leaving local machine", lens: .auto) }
-                    FerroQuietButton(title: "Isolated Trap") { model.applySearchPreset(query: "XENON_ISOLATED_9942", lens: .auto) }
+                    // Dynamic presets derived from real stored atoms (no fake hardcoded queries)
+                    ForEach(model.atoms.prefix(2)) { atom in
+                        let chip = atom.errorSig.isEmpty ? String(atom.title.prefix(16)) : atom.errorSig
+                        FerroQuietButton(title: chip) { model.applySearchPreset(query: chip) }
+                    }
+                    if !model.searchQuery.isEmpty {
+                        FerroQuietButton(title: "Clear") { model.applySearchPreset(query: "") }
+                    }
                 }
             } trailing: {
                 HStack(spacing: 10) {
@@ -363,7 +592,6 @@ struct SearchDebuggerView: View {
             }
 
             HStack(alignment: .top, spacing: 14) {
-                // Left: Step-1 Ranked Compact Cards
                 FerroCard {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -372,17 +600,23 @@ struct SearchDebuggerView: View {
                                 .font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
                         }
                         Spacer()
-                        FerroStatusDot(label: "\(String(format: "%.2f", res.latencyMs)) ms < 10 ms", color: theme.success)
+                        FerroStatusDot(label: "\(String(format: "%.2f", res.latencyMs)) ms", color: res.latencyMs < 10 ? theme.success : theme.warning)
                     }
 
                     if res.hits.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("0 Matching Atoms in Lens `\(model.activeLens.displayName)`")
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(model.atoms.isEmpty
+                                 ? "Brain Store is Empty"
+                                 : "0 Matching Atoms in Lens `\(model.activeLens.displayName)`")
                                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                            Text("If querying `XENON_ISOLATED_9942`, this proves Trap 5 cross-vault isolation: isolated vaults never leak into Auto or Personal lenses. Switch Lens to `Isolated Vault` in the top bar to reveal it.")
+                            Text(model.atoms.isEmpty
+                                 ? "Sync harness sessions or store a memory atom to benchmark hybrid BM25F + dense + 1-hop graph retrieval."
+                                 : "Try broadening your query or switching the Context Lens in the top bar (isolated vaults never leak into Auto or Personal).")
                                 .font(.system(size: 12)).foregroundStyle(theme.textSecondary)
-                            FerroSecondaryButton("Switch Lens to Isolated Vault") {
-                                model.selectLens(.isolated)
+                            if model.atoms.isEmpty {
+                                FerroSecondaryButton("Sync Harness Sessions") { model.syncHarnessesNow() }
+                            } else if model.activeLens != .allWork {
+                                FerroSecondaryButton("Switch Lens to All Work") { model.selectLens(.allWork) }
                             }
                         }
                         .padding(16)
@@ -412,7 +646,8 @@ struct SearchDebuggerView: View {
                                                 .multilineTextAlignment(.leading)
                                                 .lineLimit(2)
                                             HStack {
-                                                Text("rrf: \(String(format: "%.3f", hit.scores.rrfScore)) · \(hit.cardTokens) tokens · commit \(hit.atom.validAsOfCommit)")
+                                                let sha = hit.atom.validAsOfCommit.isEmpty ? "unanchored" : String(hit.atom.validAsOfCommit.prefix(7))
+                                                Text("rrf: \(String(format: "%.3f", hit.scores.rrfScore)) · \(hit.cardTokens) tokens · \(sha)")
                                                     .font(theme.monoFont(10.5))
                                                     .foregroundStyle(theme.textMuted)
                                                 Spacer()
@@ -434,7 +669,6 @@ struct SearchDebuggerView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                // Right Full-Height Retrieval Debugger + Step-2 `get` Envelope
                 ScrollView {
                     VStack(spacing: 14) {
                         FerroCard {
@@ -447,7 +681,7 @@ struct SearchDebuggerView: View {
                             if let hit = selectedHit {
                                 if model.searchInspectorTab == "Breakdown" {
                                     HStack {
-                                        Text("Fused RRF Score (48/22/18/12 × Freshness)").font(.system(size: 11.5)).foregroundStyle(theme.textMuted)
+                                        Text("Fused RRF Score").font(.system(size: 11.5)).foregroundStyle(theme.textMuted)
                                         Spacer()
                                         Text(String(format: "%.3f", hit.scores.rrfScore)).font(theme.monoFont(13.5)).foregroundStyle(theme.accent)
                                     }
@@ -486,11 +720,15 @@ struct SearchDebuggerView: View {
                                     .background(theme.canvas)
                                     .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                                 }
+                            } else {
+                                Text("Select a search result to inspect its RRF score breakdown.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(theme.textMuted)
                             }
                         }
 
                         FerroCard {
-                            Text("Code-Aware Tokenizer Expansion (Trap 3)").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                            Text("Code-Aware Tokenizer Expansion").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
                             Text("tokens: [\(qTokens.map { "\"\($0)\"" }.joined(separator: ", "))]")
                                 .font(theme.monoFont(11)).foregroundStyle(theme.info)
                             Text("aliases: [\(qAliases.isEmpty ? "none" : qAliases.map { "\"\($0)\"" }.joined(separator: ", "))]")
@@ -511,6 +749,12 @@ struct BrainActivitySleepView: View {
     @Environment(\.uiTheme) private var theme
     @Bindable var model: FerroMemoriesAppModel
 
+    private static let clockFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+
     var body: some View {
         VStack(spacing: 0) {
             FerroSubbar {
@@ -523,14 +767,14 @@ struct BrainActivitySleepView: View {
                         minWidth: 230,
                         height: 26
                     )
-                    Text("Deterministic Extractor: Always On · Zero LLM Required")
+                    Text("Power: \(model.powerState.isOnACPower ? "AC" : "Battery") · Idle \(Int(model.powerState.idleSeconds))s")
                         .font(theme.monoFont(11))
                         .foregroundStyle(theme.textMuted)
                 }
             } trailing: {
                 HStack(spacing: 8) {
-                    FerroSecondaryButton("Simulate Noisy Session (Trap 1)", height: 28) {
-                        model.simulateNoisySessionTrap1()
+                    FerroSecondaryButton(model.isSyncing ? "Syncing…" : "Sync Harnesses Now", height: 28) {
+                        model.syncHarnessesNow()
                     }
                     FerroPrimaryButton(title: "Run REM Sleep Now") {
                         model.triggerRemSleep()
@@ -542,22 +786,27 @@ struct BrainActivitySleepView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 12) {
                         FerroCard {
-                            Text("SIGNAL EXTRACTION (TRAP 1)").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
-                            Text("\(model.noiseStrippedTotal) -> 1").font(theme.displayFont(22)).foregroundStyle(theme.textPrimary)
-                            Text("Stdout dumps stripped & duplicate retries folded cleanly")
+                            Text("NOISE LINES FOLDED").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
+                            Text("\(model.noiseStrippedTotal)").font(theme.displayFont(22)).foregroundStyle(theme.textPrimary)
+                            Text("\(model.liveIngestEvents.count) recorded ingest event\(model.liveIngestEvents.count == 1 ? "" : "s")")
                                 .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary)
                         }
                         FerroCard {
                             Text("LAST REM CONSOLIDATION").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
-                            Text(model.lastSleepReport.map { "\(String(format: "%.1f", $0.durationMs)) ms" } ?? "0.7 ms")
+                            Text(model.lastSleepReport.map { "\(String(format: "%.1f", $0.durationMs)) ms" } ?? "—")
                                 .font(theme.displayFont(22)).foregroundStyle(theme.textPrimary)
-                            Text("Deduped: \(model.lastSleepReport?.duplicatesFolded ?? 9) · Pruned: \(model.lastSleepReport?.atomsPruned ?? 0) · Staged: \(model.lastSleepReport?.airlockStaged ?? model.airlockQueue.count)")
-                                .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary)
+                            if let rep = model.lastSleepReport {
+                                Text("Deduped: \(rep.duplicatesFolded) · Pruned: \(rep.atomsPruned) · Staged: \(rep.airlockStaged)")
+                                    .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary)
+                            } else {
+                                Text("No sleep consolidation run yet")
+                                    .font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
+                            }
                         }
                         FerroCard {
                             Text("GUARDED PIPELINE DLQ").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
                             Text("\(model.store.redactionsApplied) redacted").font(theme.displayFont(22)).foregroundStyle(theme.textPrimary)
-                            Text("0 secret bytes on disk, index, or outbound wire")
+                            Text("\(model.store.deadLetters.count) dead-letter entries · 0 secrets on disk")
                                 .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary)
                         }
                     }
@@ -567,32 +816,45 @@ struct BrainActivitySleepView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Live Hippocampus Byte-Offset JSONL Stream").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                    Text("< 50 ms incremental cursors across detected harnesses (Ring 0 local only)").font(.system(size: 11.5)).foregroundStyle(theme.textMuted)
+                                    Text("Real SQLite ingest_events across detected harnesses (Ring 0 local only)").font(.system(size: 11.5)).foregroundStyle(theme.textMuted)
                                 }
                                 Spacer()
                                 FerroCategoryTag("Ring 0")
                             }
 
-                            VStack(spacing: 8) {
-                                ForEach(model.jsonlFeed) { row in
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack {
-                                            Text("\(row.time) · \(row.harness) · \(row.title)")
-                                                .font(.system(size: 12, weight: .semibold))
-                                                .foregroundStyle(theme.textPrimary)
+                            if model.liveIngestEvents.isEmpty {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("No ingestion events recorded yet")
+                                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                                    Text("Click Sync Harnesses Now or leave FerroMemories running while coding in Claude, Codex, Antigravity, OpenCode, or Cursor.")
+                                        .font(.system(size: 12)).foregroundStyle(theme.textSecondary)
+                                }
+                                .padding(14)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(theme.elevated)
+                                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                            } else {
+                                VStack(spacing: 8) {
+                                    ForEach(model.liveIngestEvents.prefix(25)) { ev in
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            HStack {
+                                                Text("\(Self.clockFmt.string(from: ev.timestamp)) · \(ev.harnessId) · \(ev.linesRead) lines -> \(ev.fixesPromoted) promoted")
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundStyle(theme.textPrimary)
+                                                    .lineLimit(1)
+                                                Spacer()
+                                                FerroCategoryTag(ev.noiseStripped > 0 ? "Noise -\(ev.noiseStripped)" : "Clean", tint: theme.success)
+                                                FerroStatusDot(label: "\(Int(ev.latencyMs.rounded())) ms", color: ev.latencyMs < 50 ? theme.success : theme.warning)
+                                            }
+                                            Text("\(ev.sourcePath) @ +\(ev.byteOffset) B")
+                                                .font(theme.monoFont(10.5))
+                                                .foregroundStyle(theme.textMuted)
                                                 .lineLimit(1)
-                                            Spacer()
-                                            FerroCategoryTag(row.outcome, tint: row.isWarning ? theme.warning : theme.success)
-                                            FerroStatusDot(label: "\(row.latencyMs) ms", color: row.isWarning ? theme.warning : theme.success)
                                         }
-                                        Text(row.cursorPath)
-                                            .font(theme.monoFont(10.5))
-                                            .foregroundStyle(theme.textMuted)
-                                            .lineLimit(1)
+                                        .padding(10)
+                                        .background(theme.elevated)
+                                        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                                     }
-                                    .padding(10)
-                                    .background(theme.elevated)
-                                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                                 }
                             }
                         }

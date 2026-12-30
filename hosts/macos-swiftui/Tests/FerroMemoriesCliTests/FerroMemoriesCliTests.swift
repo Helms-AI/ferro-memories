@@ -10,24 +10,153 @@ final class FerroMemoriesCliTests: XCTestCase {
         let data = try XCTUnwrap(jsonStr.data(using: .utf8))
         let obj = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertEqual(obj["schema_version"] as? Int, 1)
-        XCTAssertEqual(obj["version"] as? String, "0.1.0")
+        XCTAssertEqual(obj["version"] as? String, FerroMemoriesConstants.version)
         XCTAssertEqual(obj["command_count"] as? Int, 20)
 
         let llms = AiNativeHelp.helpLlmsString()
         XCTAssertLessThan(llms.utf8.count, 2048)
         XCTAssertTrue(llms.contains("E_RING_VIOLATION"))
         XCTAssertTrue(llms.contains("--budget-tokens"))
+        XCTAssertTrue(llms.contains("synapse"))
+    }
+
+    func testZeroSeededEmptyStoreStatusAndSync() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("fm-cli-empty-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let dbURL = tmpDir.appendingPathComponent("brain.db")
+        let auditURL = tmpDir.appendingPathComponent("audit.jsonl")
+        let store = BrainStore(persistenceURL: dbURL, seedDemoData: false)
+        let dispatcher = CommandDispatcher(store: store, auditURL: auditURL)
+
+        let statusEnv = dispatcher.dispatch(command: "status", args: [:])
+        XCTAssertTrue(statusEnv.ok)
+        let statusObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(statusEnv.json.utf8)) as? [String: Any])
+        XCTAssertEqual(statusObj["atoms_count"] as? Int, 0)
+        XCTAssertEqual(statusObj["episodes_count"] as? Int, 0)
+        XCTAssertEqual(statusObj["airlock_pending_count"] as? Int, 0)
+
+        // Sync against empty custom root reports 0 sessions discovered cleanly
+        let emptyRoot = tmpDir.appendingPathComponent("sessions", isDirectory: true)
+        try FileManager.default.createDirectory(at: emptyRoot, withIntermediateDirectories: true)
+        let syncEnv = dispatcher.dispatch(command: "sync", args: ["root": emptyRoot.path, "harness": "claude"])
+        XCTAssertTrue(syncEnv.ok)
+        let syncObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(syncEnv.json.utf8)) as? [String: Any])
+        XCTAssertEqual(syncObj["mode"] as? String, "multi_harness")
+        XCTAssertEqual(syncObj["sessions_discovered"] as? Int, 0)
+        XCTAssertEqual(syncObj["lines_ingested"] as? Int, 0)
+
+        // AuditLogStore recorded both commands
+        let auditEvents = AuditLogStore(fileURL: auditURL).allEvents()
+        XCTAssertEqual(auditEvents.count, 2)
+    }
+
+    func testTuiNonTtyFallbackAndSynapseRoundtrip() throws {
+        let store = BrainStore(seedDemoData: false)
+        let dispatcher = CommandDispatcher(store: store)
+
+        // TUI non-TTY fallback envelope
+        let tuiEnv = dispatcher.dispatch(command: "tui", args: [:])
+        XCTAssertTrue(tuiEnv.ok)
+        XCTAssertTrue(tuiEnv.json.contains("Atoms: 0"))
+        XCTAssertTrue(tuiEnv.json.contains("\"interactive\":false"))
+
+        // Synapse status & transports
+        let transEnv = dispatcher.dispatch(command: "synapse", args: ["action": "transports"])
+        XCTAssertTrue(transEnv.ok)
+        XCTAssertTrue(transEnv.json.contains("git-ref"))
+        XCTAssertTrue(transEnv.json.contains("nats-agent-bus"))
+        XCTAssertTrue(transEnv.json.contains("direct-p2p"))
+        XCTAssertTrue(transEnv.json.contains("byo-e2ee-cloud"))
+        XCTAssertTrue(transEnv.json.contains("federated-ask"))
+
+        // Pairing token roundtrip using ephemeral identity via SynapsePairing
+        let peerId = NodeIdentity.ephemeral()
+        let token = try SynapsePairing.createPairingToken(identity: peerId, displayName: "test-peer", channel: "test/repo")
+        let pairEnv = dispatcher.dispatch(command: "synapse", args: ["action": "pair", "token": token])
+        XCTAssertTrue(pairEnv.ok)
+        XCTAssertTrue(pairEnv.json.contains("test-peer"))
+
+        let peersEnv = dispatcher.dispatch(command: "synapse", args: ["action": "peers"])
+        XCTAssertTrue(peersEnv.ok)
+        XCTAssertTrue(peersEnv.json.contains("test-peer"))
+
+        // Real GitRefSynapseTransport push + pull against temp repo
+        let repoDir = FileManager.default.temporaryDirectory.appendingPathComponent("fm-cli-git-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: repoDir) }
+        _ = GitFreshnessEngine.runGit(["init"], in: repoDir)
+
+        let rem = dispatcher.dispatch(command: "remember", args: [
+            "id": "atom_syn_1",
+            "title": "Use BLAKE3 for envelopes",
+            "summary": "Deterministic cross-platform Merkle hash",
+            "kind": "Decision",
+            "ring": "2",
+            "vault": "helms-ai",
+        ])
+        XCTAssertTrue(rem.ok)
+        let stage = dispatcher.dispatch(command: "synapse", args: ["action": "stage", "id": "atom_syn_1"])
+        XCTAssertTrue(stage.ok)
+        let stageObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(stage.json.utf8)) as? [String: Any])
+        let hash = try XCTUnwrap(stageObj["atom_hash"] as? String)
+        let approve = dispatcher.dispatch(command: "synapse", args: ["action": "approve", "id": hash])
+        XCTAssertTrue(approve.ok)
+
+        let push = dispatcher.dispatch(command: "synapse", args: ["action": "push", "transport": "git-ref", "repo": repoDir.path])
+        XCTAssertTrue(push.ok, "Push failed: \(push.json)")
+        XCTAssertTrue(push.json.contains("\"published\":1"))
+
+        let pull = dispatcher.dispatch(command: "synapse", args: ["action": "pull", "transport": "git-ref", "repo": repoDir.path])
+        XCTAssertTrue(pull.ok, "Pull failed: \(pull.json)")
+        XCTAssertTrue(pull.json.contains("Use BLAKE3 for envelopes"))
+    }
+
+    func testGraduateWriteToDiskAndRouteExplain() throws {
+        let tmpRepo = FileManager.default.temporaryDirectory.appendingPathComponent("fm-cli-grad-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpRepo, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpRepo) }
+
+        let store = BrainStore(seedDemoData: false)
+        let dispatcher = CommandDispatcher(store: store)
+
+        let rem = dispatcher.dispatch(command: "remember", args: [
+            "id": "atom_grad_1",
+            "title": "Prefer pure Ferro constants",
+            "summary": "Export cross-namespace strings as pub fn",
+            "kind": "Gotcha",
+            "ring": "2",
+            "vault": "helms-ai",
+            "path": "src/core/version.ferro",
+        ])
+        XCTAssertTrue(rem.ok)
+
+        let grad = dispatcher.dispatch(command: "graduate", args: [
+            "id": "atom_grad_1",
+            "write": "true",
+            "repo": tmpRepo.path,
+            "slug": "prefer-pure-ferro",
+            "no_sync": "true",
+        ])
+        XCTAssertTrue(grad.ok, "Graduate failed: \(grad.json)")
+        let expectedPath = tmpRepo.appendingPathComponent(".rules/graduated-prefer-pure-ferro.md")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: expectedPath.path))
+
+        let routeEnv = dispatcher.dispatch(command: "route-explain", args: ["path": "/repo/.env.production"])
+        XCTAssertTrue(routeEnv.ok)
+        XCTAssertTrue(routeEnv.json.contains("E_SECRET_PATH_EXCLUDED"))
     }
 
     func testMcpJsonRpcInitializeToolsListAnd1To1Calls() throws {
-        let store = BrainStore(seedDemoData: true)
+        let store = BrainStore(seedDemoData: false)
         let dispatcher = CommandDispatcher(store: store)
         let mcp = McpServer(dispatcher: dispatcher)
 
         // 1. initialize
         let initResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#))
         XCTAssertTrue(initResp.contains("\"name\":\"ferro-memories\""))
-        XCTAssertTrue(initResp.contains("\"version\":\"0.1.0\""))
+        XCTAssertTrue(initResp.contains("\"version\":\"\(FerroMemoriesConstants.version)\""))
 
         // 2. tools/list == 20 verbs
         let listResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#))
@@ -36,24 +165,29 @@ final class FerroMemoriesCliTests: XCTestCase {
         let tools = try XCTUnwrap(result["tools"] as? [[String: Any]])
         XCTAssertEqual(tools.count, 20)
 
-        // 3. tools/call memories_route_explain blocks .env
-        let envResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memories_route_explain","arguments":{"path":"/repo/.env.local"}}}"#))
+        // 3. tools/call memories_status on clean empty store
+        let statusResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memories_status","arguments":{}}}"#))
+        XCTAssertTrue(statusResp.contains("\\\"atoms_count\\\":0"))
+
+        // 4. tools/call memories_route_explain blocks .env
+        let envResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"memories_route_explain","arguments":{"path":"/repo/.env.local"}}}"#))
         XCTAssertTrue(envResp.contains("E_SECRET_PATH_EXCLUDED"))
 
-        // 4. tools/call memories_search respects budget_tokens
-        let searchResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"memories_search","arguments":{"query":"G004","budget_tokens":"500"}}}"#))
-        XCTAssertTrue(searchResp.contains("atom_g004_sha256"))
+        // 5. tools/call memories_remember + memories_search respects budget_tokens
+        _ = mcp.handleLine(#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memories_remember","arguments":{"id":"atom_g004_live","title":"Recompute G004 SHA-256","summary":"Recompute plugger.lock digest on provider edit","kind":"FixPlaybook","ring":"2","vault":"helms-ai"}}}"#)
+        let searchResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"memories_search","arguments":{"query":"G004","budget_tokens":"500"}}}"#))
+        XCTAssertTrue(searchResp.contains("atom_g004_live"))
         XCTAssertTrue(searchResp.contains("\\\"truncated_cards\\\":0"))
 
-        // 5. tools/call memories_synapse rejects Ring 0 with E_RING_VIOLATION
+        // 6. tools/call memories_synapse rejects Ring 0 with E_RING_VIOLATION
         _ = dispatcher.dispatch(command: "remember", args: ["id": "r0_mcp", "title": "raw turn", "summary": "local", "ring": "0", "vault": "personal"])
-        let synResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memories_synapse","arguments":{"action":"stage","id":"r0_mcp"}}}"#))
+        let synResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"memories_synapse","arguments":{"action":"stage","id":"r0_mcp"}}}"#))
         XCTAssertTrue(synResp.contains("\"isError\":true"))
         XCTAssertTrue(synResp.contains("E_RING_VIOLATION"))
 
-        // 6. tools/call memories_graduate renders Rulebook frontmatter
-        let gradResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"memories_graduate","arguments":{"id":"atom_ferro_pubfn"}}}"#))
+        // 7. tools/call memories_graduate renders Rulebook frontmatter
+        let gradResp = try XCTUnwrap(mcp.handleLine(#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"memories_graduate","arguments":{"id":"atom_g004_live"}}}"#))
         XCTAssertTrue(gradResp.contains("rulebook_markdown"))
-        XCTAssertTrue(gradResp.contains("graduated-atom_ferro_pubfn.md"))
+        XCTAssertTrue(gradResp.contains("graduated-atom_g004_live.md"))
     }
 }

@@ -1,7 +1,7 @@
 import FerroMemoriesKit
 import SwiftUI
 
-// MARK: - True 3D Perspective Knowledge Graph Explorer (Zero WebView, 60 FPS Native Metal Canvas)
+// MARK: - Dynamic Live 3D Perspective Knowledge Graph Explorer (0..1,000+ Nodes, Native Metal Canvas)
 
 private struct ProjectedNode: Identifiable {
     let id: String
@@ -59,11 +59,32 @@ struct KnowledgeGraph3DView: View {
         let connectedEdges = edges.filter { $0.fromId == selected?.id || $0.toId == selected?.id }
         let illuminatedTokenSum = nodes.filter { activeIds.contains($0.id) }.reduce(0) { $0 + $1.tokenCost }
 
+        // Dynamic quick-trace chips derived purely from real live graph nodes
+        let quickTraceChips: [(label: String, query: String)] = {
+            var chips: [(String, String)] = []
+            for n in nodes where n.category == .errorSig && chips.count < 2 {
+                chips.append((n.shortLabel.replacingOccurrences(of: "Error: ", with: ""), n.title))
+            }
+            for n in nodes where n.category == .commit && chips.count < 4 {
+                let tag = n.shortLabel.replacingOccurrences(of: "Commit: ", with: "")
+                chips.append((tag, tag))
+            }
+            if nodes.contains(where: { $0.freshness.contains("drifted") || $0.freshness == "aged" }) {
+                chips.append(("drifted", "drifted"))
+            }
+            if chips.isEmpty {
+                for n in nodes where n.category == .atom && chips.count < 4 {
+                    let word = n.title.split(separator: " ").first.map(String.init) ?? n.id
+                    chips.append((word, word))
+                }
+            }
+            return chips
+        }()
+
         VStack(spacing: 0) {
             // Contextual 44pt Bar (Bar 2 of 2 max; single primary CTA)
             FerroSubbar {
                 HStack(spacing: 8) {
-                    // Live 3D Graph Search
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 11))
@@ -91,7 +112,7 @@ struct KnowledgeGraph3DView: View {
                         }
                     }
                     .padding(.horizontal, 9)
-                    .frame(width: 258, height: 28)
+                    .frame(width: 248, height: 28)
                     .background(theme.surface)
                     .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(hasSearch ? theme.accent : theme.borderStrong, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
@@ -125,223 +146,256 @@ struct KnowledgeGraph3DView: View {
                     FerroSecondaryButton(model.graphBlastRadiusMode ? "Blast Radius: On" : "Blast Radius", highlighted: model.graphBlastRadiusMode, height: 28) {
                         model.graphBlastRadiusMode.toggle()
                     }
-                    FerroPrimaryButton(title: "Copy Context Pack") {
+                    FerroPrimaryButton(title: "Copy Context Pack", disabled: nodes.isEmpty) {
                         model.exportIlluminatedContextPack(nodes: nodes, activeIds: activeIds, budget: 600)
                     }
                 }
             }
 
-            HStack(alignment: .top, spacing: 14) {
-                // Main Interactive 3D Viewport
-                VStack(spacing: 0) {
-                    // Docked Quick-Trace / Search-Jump Strip inside Graph Surface
-                    HStack(spacing: 6) {
-                        if hasSearch && !searchMatches.isEmpty {
-                            Text("Matches:")
-                                .font(theme.monoFont(10.5))
+            if nodes.isEmpty {
+                // Intentional Anti-AI-Slop Empty-State Viewport (never a blank black frame)
+                ZStack {
+                    FerroDotGridCanvas(spacing: 24)
+                    VStack(spacing: 14) {
+                        ZStack {
+                            Circle()
+                                .strokeBorder(theme.borderStrong, style: StrokeStyle(lineWidth: 1.2, dash: [5, 5]))
+                                .frame(width: 84, height: 84)
+                            Circle()
+                                .strokeBorder(theme.accent.opacity(0.45), lineWidth: 1.2)
+                                .frame(width: 52, height: 52)
+                            Image(systemName: "point.3.connected.trianglepath.dotted")
+                                .font(.system(size: 26, weight: .light))
                                 .foregroundStyle(theme.accent)
-                            ForEach(searchMatches.prefix(5)) { m in
-                                FerroQuietButton(title: m.shortLabel, highlighted: m.id == selected?.id) {
-                                    withAnimation(.easeOut(duration: 0.3)) {
-                                        model.focusCameraOnNode(m)
-                                    }
-                                }
+                        }
+                        Text("Knowledge Graph is Empty")
+                            .font(theme.displayFont(19))
+                            .foregroundStyle(theme.textPrimary)
+                        Text("Sync local AI harness sessions or store your first typed memory atom to populate the 3D neural sphere, causal edges, and Git anchors.")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(theme.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 460)
+                        HStack(spacing: 10) {
+                            FerroPrimaryButton(title: model.isSyncing ? "Syncing…" : "Sync Harness Sessions", disabled: model.isSyncing) {
+                                model.syncHarnessesNow()
                             }
-                        } else {
-                            Text("Quick Trace:")
-                                .font(theme.monoFont(10.5))
-                                .foregroundStyle(theme.textMuted)
-                            ForEach([
-                                ("G004", "G004"),
-                                ("synapse.ferro", "synapse.ferro"),
-                                ("pub fn", "pub fn"),
-                                ("8543346", "8543346"),
-                                ("drifted", "drifted"),
-                            ], id: \.0) { label, q in
-                                FerroQuietButton(title: label, highlighted: model.graphSearchQuery.lowercased() == q.lowercased()) {
-                                    withAnimation(.easeOut(duration: 0.35)) {
-                                        model.applyGraphSearch(q, autoFocus: true)
-                                    }
-                                }
+                            FerroSecondaryButton("+ Remember Atom", height: 28) {
+                                model.selectPillar(.overview)
+                                model.showRememberSheet = true
                             }
                         }
-                        Spacer()
-                        if hasSearch {
-                            FerroStatusDot(
-                                label: "\(searchMatches.count) match\(searchMatches.count == 1 ? "" : "es") · \(activeIds.count) connected",
-                                color: searchMatches.isEmpty ? theme.warning : theme.accent
-                            )
-                        } else {
-                            Text("\(nodes.count) nodes · \(edges.count) edges · \(activeIds.count) illuminated (~\(min(600, illuminatedTokenSum)) tok)")
-                                .font(theme.monoFont(10.5))
-                                .foregroundStyle(theme.textMuted)
-                        }
+                        .padding(.top, 4)
                     }
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .background(theme.surface)
-                    .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
-
-                    // 3D Perspective Projection Canvas (with optional 30fps Auto-Orbit Timeline)
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !model.graphAutoOrbit)) { timeline in
-                        let liveYaw = model.graphAutoOrbit
-                            ? model.graphYaw + timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 60.0) * 0.22
-                            : model.graphYaw
-                        GeometryReader { geo in
-                            let size = geo.size
-                            let projected = projectAllNodes(nodes: nodes, in: size, yaw: liveYaw)
-                            let projMap = Dictionary(uniqueKeysWithValues: projected.map { ($0.id, $0) })
-
-                            ZStack {
-                                // Subtle depth backdrop
-                                LinearGradient(
-                                    colors: theme.isDark
-                                        ? [theme.canvas, Color(ferroHex: "#0e131e"), theme.canvas]
-                                        : [theme.surface, Color(ferroHex: "#eef2f8"), theme.surface],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                                FerroDotGridCanvas(spacing: 24)
-
-                                // Native Metal-backed 3D Canvas (Wireframes -> Edges -> 3D Spheres -> De-Collided Labels -> CAD Triad)
-                                Canvas { ctx, canvasSize in
-                                    drawTopologyGuides3D(ctx: &ctx, size: canvasSize, yaw: liveYaw)
-                                    drawEdges3D(
-                                        ctx: &ctx,
-                                        edges: edges,
-                                        projMap: projMap,
-                                        activeIds: activeIds,
-                                        pathEdgePairs: pathEdgePairs
-                                    )
-                                    drawSpheres3D(
-                                        ctx: &ctx,
-                                        projected: projected,
-                                        selectedId: selected?.id,
-                                        hoveredId: hoveredNodeId,
-                                        matchIds: matchIds,
-                                        activeIds: activeIds,
-                                        pathNodeIds: pathNodeIds,
-                                        yaw: liveYaw
-                                    )
-                                    drawDeCollidedLabels3D(
-                                        ctx: &ctx,
-                                        canvasSize: canvasSize,
-                                        projected: projected,
-                                        edges: edges,
-                                        projMap: projMap,
-                                        selectedId: selected?.id,
-                                        hoveredId: hoveredNodeId,
-                                        matchIds: matchIds,
-                                        activeIds: activeIds,
-                                        pathNodeIds: pathNodeIds,
-                                        pathEdgePairs: pathEdgePairs,
-                                        hasSearch: hasSearch
-                                    )
-                                    drawOrientationTriad3D(ctx: &ctx, size: canvasSize, yaw: liveYaw)
-                                }
-                                .contentShape(Rectangle())
-                                .gesture(
-                                    DragGesture(minimumDistance: 3)
-                                        .onChanged { value in
-                                            if model.graphAutoOrbit { model.graphAutoOrbit = false }
-                                            if dragStartYaw == nil {
-                                                dragStartYaw = model.graphYaw
-                                                dragStartPitch = model.graphPitch
-                                            }
-                                            let baseYaw = dragStartYaw ?? model.graphYaw
-                                            let basePitch = dragStartPitch ?? model.graphPitch
-                                            model.graphYaw = baseYaw + Double(value.translation.width) * 0.0085
-                                            model.graphPitch = max(-1.15, min(1.15, basePitch + Double(value.translation.height) * 0.0075))
-                                        }
-                                        .onEnded { _ in
-                                            dragStartYaw = nil
-                                            dragStartPitch = nil
-                                        }
-                                )
-                                .simultaneousGesture(
-                                    MagnifyGesture()
-                                        .onChanged { val in
-                                            if pinchStartZoom == nil { pinchStartZoom = model.graphZoom }
-                                            let base = pinchStartZoom ?? model.graphZoom
-                                            model.graphZoom = max(0.70, min(1.45, base * Double(val.magnification)))
-                                        }
-                                        .onEnded { _ in pinchStartZoom = nil }
-                                )
-                                .onTapGesture { location in
-                                    // Front-to-back hit testing on projected 3D spheres
-                                    for p in projected.reversed() {
-                                        let dx = location.x - p.screenPos.x
-                                        let dy = location.y - p.screenPos.y
-                                        let hitRadius = max(22, p.radius + 10)
-                                        if dx * dx + dy * dy <= hitRadius * hitRadius {
-                                            withAnimation(.easeOut(duration: 0.28)) {
-                                                model.focusCameraOnNode(p.node)
-                                            }
-                                            return
-                                        }
-                                    }
-                                }
-                                .onContinuousHover { phase in
-                                    switch phase {
-                                    case .active(let loc):
-                                        var found: String? = nil
-                                        for p in projected.reversed() {
-                                            let dx = loc.x - p.screenPos.x
-                                            let dy = loc.y - p.screenPos.y
-                                            let hitRadius = max(20, p.radius + 8)
-                                            if dx * dx + dy * dy <= hitRadius * hitRadius {
-                                                found = p.id
-                                                break
-                                            }
-                                        }
-                                        hoveredNodeId = found
-                                    case .ended:
-                                        hoveredNodeId = nil
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Docked Non-Occluding Legend + 3D Camera Controls (claims layout flow below Canvas)
-                    HStack(spacing: 12) {
-                        FerroStatusDot(label: "Selected / Path", color: theme.accent)
-                        FerroStatusDot(label: "Neocortex Atom", color: theme.success)
-                        FerroStatusDot(label: "File / Commit", color: theme.info)
-                        FerroStatusDot(label: "ErrorSig", color: theme.danger)
-                        FerroStatusDot(label: "Drifted / Aged", color: theme.warning)
-                        Spacer()
-                        Text("Drag to Orbit · Pinch Zoom · Yaw \(Int(model.graphYaw * 57.3))° · Pitch \(Int(model.graphPitch * 57.3))°")
-                            .font(theme.monoFont(10))
-                            .foregroundStyle(theme.textMuted)
-                        FerroQuietButton(title: model.graphAutoOrbit ? "Orbit: On" : "Orbit", highlighted: model.graphAutoOrbit) {
-                            model.graphAutoOrbit.toggle()
-                        }
-                        FerroQuietButton(title: "−") { model.graphZoom = max(0.70, model.graphZoom - 0.12) }
-                        Text("\(Int(model.graphZoom * 100))%").font(theme.monoFont(10.5)).foregroundStyle(theme.textSecondary)
-                        FerroQuietButton(title: "+") { model.graphZoom = min(1.45, model.graphZoom + 0.12) }
-                        FerroQuietButton(title: "Reset 3D") {
-                            withAnimation(.easeOut(duration: 0.3)) {
-                                model.resetCameraForTopology(model.graphTopology)
-                                model.graphPathTargetId = ""
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(theme.surface)
-                    .overlay(alignment: .top) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+                    .padding(32)
+                    .background(theme.surface.opacity(0.94))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
                 }
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(18)
+            } else {
+                HStack(alignment: .top, spacing: 14) {
+                    // Main Interactive 3D Viewport
+                    VStack(spacing: 0) {
+                        HStack(spacing: 6) {
+                            if hasSearch && !searchMatches.isEmpty {
+                                Text("Matches:")
+                                    .font(theme.monoFont(10.5))
+                                    .foregroundStyle(theme.accent)
+                                ForEach(searchMatches.prefix(5)) { m in
+                                    FerroQuietButton(title: m.shortLabel, highlighted: m.id == selected?.id) {
+                                        withAnimation(.easeOut(duration: 0.3)) {
+                                            model.focusCameraOnNode(m)
+                                        }
+                                    }
+                                }
+                            } else if !quickTraceChips.isEmpty {
+                                Text("Quick Trace:")
+                                    .font(theme.monoFont(10.5))
+                                    .foregroundStyle(theme.textMuted)
+                                ForEach(quickTraceChips.prefix(5), id: \.label) { chip in
+                                    FerroQuietButton(title: chip.label, highlighted: model.graphSearchQuery.lowercased() == chip.query.lowercased()) {
+                                        withAnimation(.easeOut(duration: 0.35)) {
+                                            model.applyGraphSearch(chip.query, autoFocus: true)
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer()
+                            if hasSearch {
+                                FerroStatusDot(
+                                    label: "\(searchMatches.count) match\(searchMatches.count == 1 ? "" : "es") · \(activeIds.count) connected",
+                                    color: searchMatches.isEmpty ? theme.warning : theme.accent
+                                )
+                            } else {
+                                Text("\(nodes.count) nodes · \(edges.count) edges · \(activeIds.count) illuminated (~\(min(600, illuminatedTokenSum)) tok)")
+                                    .font(theme.monoFont(10.5))
+                                    .foregroundStyle(theme.textMuted)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(height: 36)
+                        .background(theme.surface)
+                        .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
 
-                // Right Full-Height Developer Graph Inspector
-                if let node = selected {
-                    ScrollView {
-                        VStack(spacing: 12) {
-                            FerroCard {
-                                HStack(alignment: .top) {
+                        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !model.graphAutoOrbit)) { timeline in
+                            let liveYaw = model.graphAutoOrbit
+                                ? model.graphYaw + timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 60.0) * 0.22
+                                : model.graphYaw
+                            GeometryReader { geo in
+                                let size = geo.size
+                                let projected = projectAllNodes(nodes: nodes, in: size, yaw: liveYaw)
+                                let projMap = Dictionary(uniqueKeysWithValues: projected.map { ($0.id, $0) })
+
+                                ZStack {
+                                    LinearGradient(
+                                        colors: theme.isDark
+                                            ? [theme.canvas, Color(ferroHex: "#0e131e"), theme.canvas]
+                                            : [theme.surface, Color(ferroHex: "#eef2f8"), theme.surface],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                    FerroDotGridCanvas(spacing: 24)
+
+                                    Canvas { ctx, canvasSize in
+                                        drawTopologyGuides3D(ctx: &ctx, size: canvasSize, yaw: liveYaw, nodes: nodes)
+                                        drawEdges3D(
+                                            ctx: &ctx,
+                                            edges: edges,
+                                            projMap: projMap,
+                                            activeIds: activeIds,
+                                            pathEdgePairs: pathEdgePairs,
+                                            highDensityLOD: nodes.count > 180
+                                        )
+                                        drawSpheres3D(
+                                            ctx: &ctx,
+                                            projected: projected,
+                                            selectedId: selected?.id,
+                                            hoveredId: hoveredNodeId,
+                                            matchIds: matchIds,
+                                            activeIds: activeIds,
+                                            pathNodeIds: pathNodeIds,
+                                            yaw: liveYaw
+                                        )
+                                        drawDeCollidedLabels3D(
+                                            ctx: &ctx,
+                                            canvasSize: canvasSize,
+                                            projected: projected,
+                                            edges: edges,
+                                            projMap: projMap,
+                                            selectedId: selected?.id,
+                                            hoveredId: hoveredNodeId,
+                                            matchIds: matchIds,
+                                            activeIds: activeIds,
+                                            pathNodeIds: pathNodeIds,
+                                            pathEdgePairs: pathEdgePairs,
+                                            hasSearch: hasSearch,
+                                            highDensityLOD: nodes.count > 180
+                                        )
+                                        drawOrientationTriad3D(ctx: &ctx, size: canvasSize, yaw: liveYaw)
+                                    }
+                                    .contentShape(Rectangle())
+                                    .gesture(
+                                        DragGesture(minimumDistance: 3)
+                                            .onChanged { value in
+                                                if model.graphAutoOrbit { model.graphAutoOrbit = false }
+                                                if dragStartYaw == nil {
+                                                    dragStartYaw = model.graphYaw
+                                                    dragStartPitch = model.graphPitch
+                                                }
+                                                let baseYaw = dragStartYaw ?? model.graphYaw
+                                                let basePitch = dragStartPitch ?? model.graphPitch
+                                                model.graphYaw = baseYaw + Double(value.translation.width) * 0.0085
+                                                model.graphPitch = max(-1.15, min(1.15, basePitch + Double(value.translation.height) * 0.0075))
+                                            }
+                                            .onEnded { _ in
+                                                dragStartYaw = nil
+                                                dragStartPitch = nil
+                                            }
+                                    )
+                                    .simultaneousGesture(
+                                        MagnifyGesture()
+                                            .onChanged { val in
+                                                if pinchStartZoom == nil { pinchStartZoom = model.graphZoom }
+                                                let base = pinchStartZoom ?? model.graphZoom
+                                                model.graphZoom = max(0.70, min(1.45, base * Double(val.magnification)))
+                                            }
+                                            .onEnded { _ in pinchStartZoom = nil }
+                                    )
+                                    .onTapGesture { location in
+                                        for p in projected.reversed() {
+                                            let dx = location.x - p.screenPos.x
+                                            let dy = location.y - p.screenPos.y
+                                            let hitRadius = max(22, p.radius + 10)
+                                            if dx * dx + dy * dy <= hitRadius * hitRadius {
+                                                withAnimation(.easeOut(duration: 0.28)) {
+                                                    model.focusCameraOnNode(p.node)
+                                                }
+                                                return
+                                            }
+                                        }
+                                    }
+                                    .onContinuousHover { phase in
+                                        switch phase {
+                                        case .active(let loc):
+                                            var found: String? = nil
+                                            for p in projected.reversed() {
+                                                let dx = loc.x - p.screenPos.x
+                                                let dy = loc.y - p.screenPos.y
+                                                let hitRadius = max(20, p.radius + 8)
+                                                if dx * dx + dy * dy <= hitRadius * hitRadius {
+                                                    found = p.id
+                                                    break
+                                                }
+                                            }
+                                            hoveredNodeId = found
+                                        case .ended:
+                                            hoveredNodeId = nil
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Docked Legend + Camera Controls
+                        HStack(spacing: 12) {
+                            FerroStatusDot(label: "Selected / Path", color: theme.accent)
+                            FerroStatusDot(label: "Neocortex Atom", color: theme.success)
+                            FerroStatusDot(label: "File / Commit", color: theme.info)
+                            FerroStatusDot(label: "ErrorSig", color: theme.danger)
+                            FerroStatusDot(label: "Drifted / Aged", color: theme.warning)
+                            Spacer()
+                            Text("Drag to Orbit · Pinch Zoom · Yaw \(Int(model.graphYaw * 57.3))° · Pitch \(Int(model.graphPitch * 57.3))°")
+                                .font(theme.monoFont(10))
+                                .foregroundStyle(theme.textMuted)
+                            FerroQuietButton(title: model.graphAutoOrbit ? "Orbit: On" : "Orbit", highlighted: model.graphAutoOrbit) {
+                                model.graphAutoOrbit.toggle()
+                            }
+                            FerroQuietButton(title: "−") { model.graphZoom = max(0.70, model.graphZoom - 0.12) }
+                            Text("\(Int(model.graphZoom * 100))%").font(theme.monoFont(10.5)).foregroundStyle(theme.textSecondary)
+                            FerroQuietButton(title: "+") { model.graphZoom = min(1.45, model.graphZoom + 0.12) }
+                            FerroQuietButton(title: "Reset 3D") {
+                                withAnimation(.easeOut(duration: 0.3)) {
+                                    model.resetCameraForTopology(model.graphTopology)
+                                    model.graphPathTargetId = ""
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(theme.surface)
+                        .overlay(alignment: .top) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+                    }
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    // Right Inspector
+                    if let node = selected {
+                        ScrollView {
+                            VStack(spacing: 12) {
+                                FerroCard {
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack(spacing: 6) {
                                             FerroCategoryTag(node.atomKind?.rawValue ?? node.category.rawValue)
@@ -356,119 +410,151 @@ struct KnowledgeGraph3DView: View {
                                             .font(theme.monoFont(10.5))
                                             .foregroundStyle(theme.textMuted)
                                     }
-                                    Spacer()
-                                }
 
-                                Text(node.body)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(theme.textSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                    Text(node.body)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(theme.textSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
 
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("SYNAPTIC WEIGHT & AGENT COST").font(theme.monoFont(10)).foregroundStyle(theme.textMuted)
-                                    FerroScoreBar(label: "Hebbian Wt", value: node.weight, valueText: String(format: "%.2f", node.weight), color: theme.accent)
-                                    Text("vault:\(node.vaultId) · Ring \(node.ring) · ~\(node.tokenCost) tok card")
-                                        .font(theme.monoFont(10.5)).foregroundStyle(theme.textSecondary)
-                                }
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(theme.elevated)
-                                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-
-                                // Shortest Causal Path Finder (BFS)
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("CAUSAL PATH TRACER (BFS SHORTEST PATH)").font(theme.monoFont(10)).foregroundStyle(theme.textMuted)
-                                    let targetOptions = [""] + nodes.filter { $0.id != node.id }.map(\.id)
-                                    FerroDropdown(
-                                        selection: $model.graphPathTargetId,
-                                        options: targetOptions,
-                                        label: { tid in
-                                            if tid.isEmpty { return "Select target node to trace…" }
-                                            return nodes.first(where: { $0.id == tid })?.shortLabel ?? tid
-                                        },
-                                        height: 28,
-                                        fullWidth: true
-                                    )
-                                    if !causalPath.isEmpty {
-                                        let chain = causalPath.compactMap { id in nodes.first(where: { $0.id == id })?.shortLabel }.joined(separator: " -> ")
-                                        Text("\(causalPath.count - 1) hops: \(chain)")
-                                            .font(theme.monoFont(10.5))
-                                            .foregroundStyle(theme.accent)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    } else if !model.graphPathTargetId.isEmpty {
-                                        Text("No path — isolated compartment boundary (0 cross-vault edges).")
-                                            .font(theme.monoFont(10.5))
-                                            .foregroundStyle(theme.warning)
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text("SYNAPTIC WEIGHT & AGENT COST").font(theme.monoFont(10)).foregroundStyle(theme.textMuted)
+                                        FerroScoreBar(label: "Hebbian Wt", value: node.weight, valueText: String(format: "%.2f", node.weight), color: theme.accent)
+                                        Text("vault:\(node.vaultId) · Ring \(node.ring) · ~\(node.tokenCost) tok card")
+                                            .font(theme.monoFont(10.5)).foregroundStyle(theme.textSecondary)
                                     }
-                                }
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(theme.elevated)
-                                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(theme.elevated)
+                                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
 
-                                // Clickable Connected Neighborhood (Fly-To on click)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text("CONNECTED MEMORIES & ENTITIES (\(connectedEdges.count))").font(theme.monoFont(10)).foregroundStyle(theme.textMuted)
-                                    ForEach(connectedEdges) { e in
-                                        let peerId = e.fromId == node.id ? e.toId : e.fromId
-                                        if let peer = nodes.first(where: { $0.id == peerId }) {
-                                            Button {
-                                                withAnimation(.easeOut(duration: 0.3)) {
-                                                    model.focusCameraOnNode(peer)
-                                                }
-                                            } label: {
-                                                HStack(spacing: 6) {
-                                                    Text(e.relation)
-                                                        .font(theme.monoFont(10))
-                                                        .foregroundStyle(e.relation == "supersedes" ? theme.warning : theme.info)
-                                                    Text("-> \(peer.shortLabel)")
-                                                        .font(theme.monoFont(11))
-                                                        .foregroundStyle(theme.textPrimary)
-                                                        .lineLimit(1)
-                                                    Spacer()
-                                                    Text("Fly")
-                                                        .font(theme.monoFont(9.5))
-                                                        .foregroundStyle(theme.textMuted)
-                                                }
-                                                .padding(.vertical, 3)
-                                                .contentShape(Rectangle())
+                                    // Shortest Causal Path Finder (BFS)
+                                    if nodes.count > 1 {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            Text("CAUSAL PATH TRACER (BFS SHORTEST PATH)").font(theme.monoFont(10)).foregroundStyle(theme.textMuted)
+                                            let targetOptions = [""] + nodes.filter { $0.id != node.id }.map(\.id)
+                                            FerroDropdown(
+                                                selection: $model.graphPathTargetId,
+                                                options: targetOptions,
+                                                label: { tid in
+                                                    if tid.isEmpty { return "Select target node…" }
+                                                    return nodes.first(where: { $0.id == tid })?.shortLabel ?? tid
+                                                },
+                                                height: 28,
+                                                fullWidth: true
+                                            )
+                                            if !causalPath.isEmpty {
+                                                let chain = causalPath.compactMap { id in nodes.first(where: { $0.id == id })?.shortLabel }.joined(separator: " -> ")
+                                                Text("\(causalPath.count - 1) hops: \(chain)")
+                                                    .font(theme.monoFont(10.5))
+                                                    .foregroundStyle(theme.accent)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            } else if !model.graphPathTargetId.isEmpty {
+                                                Text("No path — isolated compartment boundary (0 cross-vault edges).")
+                                                    .font(theme.monoFont(10.5))
+                                                    .foregroundStyle(theme.warning)
                                             }
-                                            .buttonStyle(.plain)
+                                        }
+                                        .padding(10)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(theme.elevated)
+                                        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                                    }
+
+                                    // Connected Neighborhood
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text("CONNECTED ENTITIES (\(connectedEdges.count))").font(theme.monoFont(10)).foregroundStyle(theme.textMuted)
+                                        if connectedEdges.isEmpty {
+                                            Text("No linked edges yet.")
+                                                .font(theme.monoFont(10.5))
+                                                .foregroundStyle(theme.textMuted)
+                                        } else {
+                                            ForEach(connectedEdges.prefix(20)) { e in
+                                                let peerId = e.fromId == node.id ? e.toId : e.fromId
+                                                if let peer = nodes.first(where: { $0.id == peerId }) {
+                                                    Button {
+                                                        withAnimation(.easeOut(duration: 0.3)) {
+                                                            model.focusCameraOnNode(peer)
+                                                        }
+                                                    } label: {
+                                                        HStack(spacing: 6) {
+                                                            Text(e.relation)
+                                                                .font(theme.monoFont(10))
+                                                                .foregroundStyle(e.relation == "supersedes" ? theme.warning : theme.info)
+                                                            Text("-> \(peer.shortLabel)")
+                                                                .font(theme.monoFont(11))
+                                                                .foregroundStyle(theme.textPrimary)
+                                                                .lineLimit(1)
+                                                            Spacer()
+                                                            Text("Fly")
+                                                                .font(theme.monoFont(9.5))
+                                                                .foregroundStyle(theme.textMuted)
+                                                        }
+                                                        .padding(.vertical, 3)
+                                                        .contentShape(Rectangle())
+                                                    }
+                                                    .buttonStyle(.plain)
+                                                }
+                                            }
                                         }
                                     }
-                                }
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(theme.elevated)
-                                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                                    .padding(10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(theme.elevated)
+                                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
 
-                                // Context Pack & Actions
-                                if !model.graphContextPackNotice.isEmpty {
-                                    Text(model.graphContextPackNotice)
-                                        .font(theme.monoFont(10.5))
-                                        .foregroundStyle(theme.success)
-                                }
-
-                                HStack(spacing: 8) {
-                                    if let aid = node.atomId {
-                                        FerroSecondaryButton("Pin", height: 28) { model.togglePin(aid) }
-                                        FerroSecondaryButton("Graduate .rules/", height: 28) {
-                                            model.graduateAtom(aid)
-                                            model.selectPillar(.overview)
-                                        }
+                                    if !model.graphContextPackNotice.isEmpty {
+                                        Text(model.graphContextPackNotice)
+                                            .font(theme.monoFont(10.5))
+                                            .foregroundStyle(theme.success)
                                     }
-                                    FerroSecondaryButton("Debug in Search", height: 28) {
-                                        model.applySearchPreset(query: node.shortLabel.replacingOccurrences(of: "FixPlaybook: ", with: ""))
-                                        model.selectPillar(.search)
+
+                                    // Inspector Actions (Pin / Edit / Supersede / Forget / Open File / Graduate)
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack(spacing: 6) {
+                                            if let aid = node.atomId, let atom = model.store.getAtom(id: aid) {
+                                                FerroSecondaryButton(atom.pinned ? "Unpin" : "Pin", height: 26) { model.togglePin(aid) }
+                                                FerroSecondaryButton("Edit", height: 26) {
+                                                    model.beginEditAtom(atom)
+                                                    model.selectedOverviewAtomId = aid
+                                                    model.selectPillar(.overview)
+                                                }
+                                                FerroSecondaryButton("Supersede", height: 26) {
+                                                    model.beginSupersedeAtom(atom)
+                                                    model.selectedOverviewAtomId = aid
+                                                    model.selectPillar(.overview)
+                                                }
+                                            }
+                                            if let path = node.filePath, !path.isEmpty {
+                                                FerroSecondaryButton("Open File", height: 26) {
+                                                    model.openCitedFile(path)
+                                                }
+                                            }
+                                        }
+                                        HStack(spacing: 6) {
+                                            if let aid = node.atomId {
+                                                FerroSecondaryButton("Graduate .rules/", height: 26) {
+                                                    model.graduateAtom(aid)
+                                                    model.selectPillar(.overview)
+                                                }
+                                                FerroQuietButton(title: "Forget") {
+                                                    model.pendingForgetAtomId = aid
+                                                    model.selectPillar(.overview)
+                                                }
+                                            }
+                                            FerroQuietButton(title: "Debug in Search") {
+                                                model.applySearchPreset(query: node.title)
+                                                model.selectPillar(.search)
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
+                        .frame(width: 365)
                     }
-                    .frame(width: 365)
                 }
+                .padding(18)
             }
-            .padding(18)
         }
         .onChange(of: model.graphTopology) { _, newTopology in
             withAnimation(.easeOut(duration: 0.35)) {
@@ -485,11 +571,9 @@ struct KnowledgeGraph3DView: View {
         let cp = cos(model.graphPitch)
         let sp = sin(model.graphPitch)
 
-        // Rotate around Y (yaw)
         let x1 = v.x * cy - v.z * sy
         let z1 = v.x * sy + v.z * cy
 
-        // Rotate around X (pitch)
         let y2 = v.y * cp - z1 * sp
         let z2 = v.y * sp + z1 * cp
 
@@ -503,19 +587,20 @@ struct KnowledgeGraph3DView: View {
     }
 
     private func projectAllNodes(nodes: [KnowledgeGraphNode], in size: CGSize, yaw: Double) -> [ProjectedNode] {
-        nodes.map { node in
+        let densityScale: CGFloat = nodes.count > 250 ? 0.62 : (nodes.count > 80 ? 0.80 : 1.0)
+        return nodes.map { node in
             let p3 = model.positionForNode(node, topology: model.graphTopology)
             let proj = projectPoint(p3, size: size, yaw: yaw)
-            let baseR: CGFloat = node.id == model.selectedGraphNodeId ? 17.5 : (node.category == .atom ? 12.5 : 10.0)
-            let r = max(6.5, baseR * CGFloat(proj.scale))
+            let baseR: CGFloat = node.id == model.selectedGraphNodeId ? 17.5 : (node.category == .atom ? 12.0 * densityScale : 9.5 * densityScale)
+            let r = max(4.0, baseR * CGFloat(proj.scale))
             return ProjectedNode(id: node.id, node: node, screenPos: proj.point, zDepth: proj.zRot, perspScale: proj.scale, radius: r)
         }
-        .sorted { $0.zDepth < $1.zDepth } // Painter's algorithm: farthest first, closest last
+        .sorted { $0.zDepth < $1.zDepth }
     }
 
     // MARK: - 3D Topology Architectural Guides
 
-    private func drawTopologyGuides3D(ctx: inout GraphicsContext, size: CGSize, yaw: Double) {
+    private func drawTopologyGuides3D(ctx: inout GraphicsContext, size: CGSize, yaw: Double, nodes: [KnowledgeGraphNode]) {
         let guideColor = theme.isDark ? theme.borderStrong.opacity(0.42) : theme.borderStrong.opacity(0.50)
         let accentGuide = theme.accent.opacity(theme.isDark ? 0.40 : 0.32)
 
@@ -547,10 +632,10 @@ struct KnowledgeGraph3DView: View {
 
         case .fourStrata:
             let planes: [(Double, String)] = [
-                (-0.58, "STRATUM 1 · WORKING MEMORY & PRIMING"),
+                (-0.58, "STRATUM 1 · WORKING MEMORY & PINNED"),
                 (-0.18, "STRATUM 3 · NEOCORTEX GRAPH"),
                 (0.22, "CODE, ERRORS & GIT ANCHORS"),
-                (0.58, "HIPPOCAMPUS · HARNESSES · RULES"),
+                (0.58, "HIPPOCAMPUS · HARNESSES · PEERS"),
             ]
             for (yPlane, label) in planes {
                 let c1 = projectPoint(Vec3D(x: -0.95, y: yPlane, z: -0.70), size: size, yaw: yaw).point
@@ -571,23 +656,24 @@ struct KnowledgeGraph3DView: View {
             spine.move(to: pStart); spine.addLine(to: pEnd)
             ctx.stroke(spine, with: .color(theme.info.opacity(0.75)), style: StrokeStyle(lineWidth: 2))
 
-            let ticks: [(Double, String)] = [(-0.84, "4a91c02"), (0.36, "8233b1b"), (0.80, "8543346 HEAD")]
-            for (cx, tag) in ticks {
-                let top = projectPoint(Vec3D(x: cx * 0.90, y: -0.10, z: 0), size: size, yaw: yaw).point
-                let bot = projectPoint(Vec3D(x: cx * 0.90, y: 0.10, z: 0), size: size, yaw: yaw).point
+            let commitNodes = nodes.filter { $0.category == .commit }.prefix(6)
+            for cn in commitNodes {
+                let tag = cn.shortLabel.replacingOccurrences(of: "Commit: ", with: "")
+                let top = projectPoint(Vec3D(x: cn.commitOrder * 0.90, y: -0.10, z: 0), size: size, yaw: yaw).point
+                let bot = projectPoint(Vec3D(x: cn.commitOrder * 0.90, y: 0.10, z: 0), size: size, yaw: yaw).point
                 var tPath = Path()
                 tPath.move(to: top); tPath.addLine(to: bot)
                 ctx.stroke(tPath, with: .color(theme.info.opacity(0.65)), lineWidth: 1.5)
                 ctx.draw(Text(tag).font(theme.monoFont(9)).foregroundStyle(theme.info.opacity(0.88)), at: CGPoint(x: bot.x, y: bot.y + 11))
             }
             ctx.draw(Text("<- OLDER ANCHORS").font(theme.monoFont(9)).foregroundStyle(theme.textMuted), at: CGPoint(x: pStart.x + 54, y: pStart.y - 14))
-            ctx.draw(Text("LATEST COMMITS ->").font(theme.monoFont(9)).foregroundStyle(theme.info), at: CGPoint(x: pEnd.x - 54, y: pEnd.y - 14))
+            ctx.draw(Text("LATEST ANCHORS ->").font(theme.monoFont(9)).foregroundStyle(theme.info), at: CGPoint(x: pEnd.x - 54, y: pEnd.y - 14))
 
         case .vaultIslands:
             let islands: [(Vec3D, Double, Color, String)] = [
-                (Vec3D(x: -0.52, y: 0.62, z: 0.0), 0.44, theme.info, "VAULT: HELMS-AI (RING 2)"),
+                (Vec3D(x: -0.52, y: 0.62, z: 0.0), 0.44, theme.info, "WORK / TEAM VAULTS"),
                 (Vec3D(x: 0.06, y: -0.26, z: 0.0), 0.28, theme.success, "VAULT: PERSONAL (RING 1)"),
-                (Vec3D(x: 0.80, y: 0.46, z: 0.0), 0.24, theme.danger, "ISOLATED-CLIENT (RING 0)"),
+                (Vec3D(x: 0.80, y: 0.46, z: 0.0), 0.24, theme.danger, "ISOLATED (RING 0)"),
             ]
             for (center, rad, col, title) in islands {
                 var ring = Path()
@@ -615,19 +701,22 @@ struct KnowledgeGraph3DView: View {
         }
     }
 
-    // MARK: - 3D Curved Synaptic Filaments (Geometry Pass)
+    // MARK: - 3D Curved Synaptic Filaments (with LOD Culling for Large Graphs)
 
     private func drawEdges3D(
         ctx: inout GraphicsContext,
         edges: [KnowledgeGraphEdge],
         projMap: [String: ProjectedNode],
         activeIds: Set<String>,
-        pathEdgePairs: Set<String>
+        pathEdgePairs: Set<String>,
+        highDensityLOD: Bool
     ) {
         for edge in edges {
             guard let a = projMap[edge.fromId], let b = projMap[edge.toId] else { continue }
             let isPathEdge = pathEdgePairs.contains("\(edge.fromId)->\(edge.toId)")
             let isActive = isPathEdge || (activeIds.contains(edge.fromId) && activeIds.contains(edge.toId))
+            if highDensityLOD && !isActive { continue }
+
             let avgDepth = (a.zDepth + b.zDepth) * 0.5
             let depthAlpha = max(0.22, min(1.0, 0.58 + avgDepth * 0.42))
 
@@ -737,7 +826,7 @@ struct KnowledgeGraph3DView: View {
         }
     }
 
-    // MARK: - Priority-Ordered Screen-Space Label De-Collision Pass (Zero Overlaps)
+    // MARK: - Priority-Ordered Screen-Space Label De-Collision Pass
 
     private func drawDeCollidedLabels3D(
         ctx: inout GraphicsContext,
@@ -751,7 +840,8 @@ struct KnowledgeGraph3DView: View {
         activeIds: Set<String>,
         pathNodeIds: Set<String>,
         pathEdgePairs: Set<String>,
-        hasSearch: Bool
+        hasSearch: Bool,
+        highDensityLOD: Bool
     ) {
         var placedRects: [CGRect] = []
         let pad: CGFloat = 4.0
@@ -763,7 +853,12 @@ struct KnowledgeGraph3DView: View {
             let isMatch = matchIds.contains(p.id)
             let isPath = pathNodeIds.contains(p.id)
             let isLit = activeIds.contains(p.id)
-            let wantLabel = isSelected || isHovered || isMatch || isPath || isLit || (!hasSearch && p.zDepth > 0.18)
+            let wantLabel: Bool
+            if highDensityLOD {
+                wantLabel = isSelected || isHovered || isMatch || isPath
+            } else {
+                wantLabel = isSelected || isHovered || isMatch || isPath || isLit || (!hasSearch && p.zDepth > 0.18)
+            }
             guard wantLabel else { return nil }
             let pri: Double
             if isSelected { pri = 1000 }
@@ -776,7 +871,7 @@ struct KnowledgeGraph3DView: View {
         }
         .sorted { $0.priority > $1.priority }
 
-        for item in prioritized {
+        for item in prioritized.prefix(highDensityLOD ? 24 : 60) {
             let p = item.p
             let isSelected = p.id == selectedId
             let isMatch = matchIds.contains(p.id)
@@ -900,7 +995,7 @@ struct KnowledgeGraph3DView: View {
 
     private func colorForNode(_ node: KnowledgeGraphNode, isSelected: Bool) -> Color {
         if isSelected { return theme.accent }
-        if node.freshness.contains("drifted") || node.freshness == "aged" { return theme.warning }
+        if node.freshness.contains("drifted") || node.freshness == "aged" || node.freshness == "orphaned" { return theme.warning }
         switch node.category {
         case .atom: return theme.success
         case .file, .commit: return theme.info

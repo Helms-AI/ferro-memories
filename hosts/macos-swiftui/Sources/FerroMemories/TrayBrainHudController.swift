@@ -2,33 +2,52 @@ import AppKit
 import FerroMemoriesKit
 import Foundation
 
-/// Persistent macOS Menu-Bar Brain HUD (`NSStatusItem`) with 1-click Lens switcher, REM Sleep, and Airlock access.
+/// Persistent macOS Menu-Bar Brain HUD (`NSStatusItem`) using bundled brand SVG icons,
+/// 1-click Lens switcher, Sync, REM Sleep, Airlock access, and Tray-Only window toggle.
 @MainActor
 final class TrayBrainHudController: NSObject {
     private let statusItem: NSStatusItem
     private weak var model: FerroMemoriesAppModel?
     private let openApp: () -> Void
+    private let hideApp: () -> Void
 
-    init(model: FerroMemoriesAppModel, openApp: @escaping () -> Void) {
+    private lazy var idleImage: NSImage? = loadBundledTrayImage(name: "tray-idle", isTemplate: true)
+    private lazy var activeImage: NSImage? = loadBundledTrayImage(name: "tray-active", isTemplate: false)
+
+    init(
+        model: FerroMemoriesAppModel,
+        openApp: @escaping () -> Void,
+        hideApp: @escaping () -> Void
+    ) {
         self.model = model
         self.openApp = openApp
+        self.hideApp = hideApp
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
-        if let btn = statusItem.button {
-            btn.title = "FM"
-            btn.toolTip = "FerroMemories Brain HUD"
-            if let img = NSImage(systemSymbolName: "brain.head.profile", accessibilityDescription: "FerroMemories") {
-                img.isTemplate = true
-                btn.image = img
-                btn.title = ""
-            }
-        }
+        updateIcon(isActive: model.isTrayActive)
         rebuildMenu()
+    }
+
+    func updateIcon(isActive: Bool) {
+        guard let btn = statusItem.button else { return }
+        btn.toolTip = isActive ? "FerroMemories · Active / Airlock pending" : "FerroMemories Brain HUD"
+        if let img = isActive ? activeImage : idleImage {
+            btn.image = img
+            btn.title = ""
+        } else if let fallback = NSImage(systemSymbolName: "brain", accessibilityDescription: "FerroMemories") {
+            fallback.isTemplate = true
+            btn.image = fallback
+            btn.title = ""
+        } else {
+            btn.title = "FM"
+        }
     }
 
     func rebuildMenu() {
         guard let model else { return }
+        updateIcon(isActive: model.isTrayActive)
+
         let menu = NSMenu()
         let st = model.status
 
@@ -36,7 +55,17 @@ final class TrayBrainHudController: NSObject {
         openItem.target = self
         menu.addItem(openItem)
 
-        let statusLine = NSMenuItem(title: "Brain: \(st.atomsCount) atoms (\(st.freshCount) fresh) · \(st.activeEmbedder)", action: nil, keyEquivalent: "")
+        if NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeKey }) {
+            let hideItem = NSMenuItem(title: "Hide Window (Tray Mode)", action: #selector(handleHideApp), keyEquivalent: "h")
+            hideItem.target = self
+            menu.addItem(hideItem)
+        }
+
+        let statusLine = NSMenuItem(
+            title: "Brain: \(st.atomsCount) atoms (\(st.freshCount) fresh) · \(st.activeEmbedder)",
+            action: nil,
+            keyEquivalent: ""
+        )
         statusLine.isEnabled = false
         menu.addItem(statusLine)
         menu.addItem(.separator())
@@ -54,6 +83,11 @@ final class TrayBrainHudController: NSObject {
             menu.addItem(item)
         }
         menu.addItem(.separator())
+
+        let syncItem = NSMenuItem(title: model.isSyncing ? "Syncing Harnesses…" : "Sync Harnesses Now", action: #selector(handleSyncNow), keyEquivalent: "s")
+        syncItem.target = self
+        syncItem.isEnabled = !model.isSyncing
+        menu.addItem(syncItem)
 
         let sleepItem = NSMenuItem(title: "Run REM Sleep Consolidation", action: #selector(handleSleep), keyEquivalent: "r")
         sleepItem.target = self
@@ -75,11 +109,27 @@ final class TrayBrainHudController: NSObject {
         statusItem.menu = menu
     }
 
+    private func loadBundledTrayImage(name: String, isTemplate: Bool) -> NSImage? {
+        let url = Bundle.module.url(forResource: name, withExtension: "svg")
+            ?? Bundle.main.url(forResource: name, withExtension: "svg")
+        guard let url, let img = NSImage(contentsOf: url) else { return nil }
+        img.size = NSSize(width: 18, height: 18)
+        img.isTemplate = isTemplate
+        return img
+    }
+
     @objc private func handleOpenApp() { openApp() }
+
+    @objc private func handleHideApp() { hideApp() }
 
     @objc private func handleSelectLens(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let lens = ContextLens(rawValue: raw) else { return }
         model?.selectLens(lens)
+        rebuildMenu()
+    }
+
+    @objc private func handleSyncNow() {
+        model?.syncHarnessesNow()
         rebuildMenu()
     }
 
