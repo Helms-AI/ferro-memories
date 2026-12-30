@@ -104,6 +104,7 @@ struct UiThemeStyle: Sendable, Equatable {
 
     func displayFont(_ size: CGFloat) -> Font { .custom("Syne", size: size) }
     func monoFont(_ size: CGFloat) -> Font { .custom("IBM Plex Mono", size: size) }
+    func metricFont(_ size: CGFloat) -> Font { .system(size: size, weight: .bold).monospacedDigit() }
 }
 
 extension Color {

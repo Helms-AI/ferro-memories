@@ -17,8 +17,8 @@ struct BrainOverviewView: View {
             FerroSubbar {
                 HStack(spacing: 10) {
                     let repoLabel = model.workingContext.branch.isEmpty
-                        ? model.workingContext.repoSlug
-                        : "\(model.workingContext.repoSlug) · \(model.workingContext.branch)"
+                        ? model.repoDisplayName
+                        : "\(model.repoDisplayName) · \(model.workingContext.branch)"
                     Text(repoLabel)
                         .font(theme.monoFont(11.5))
                         .foregroundStyle(theme.textSecondary)
@@ -75,9 +75,9 @@ struct BrainOverviewView: View {
                                 Spacer()
                                 FerroStatusDot(label: cue.cards.isEmpty ? "Idle" : "Live", color: cue.cards.isEmpty ? theme.textMuted : theme.success)
                             }
-                            Text("\(cue.usedTokens) / 150 tok").font(theme.displayFont(21)).foregroundStyle(theme.textPrimary)
+                            Text("\(cue.usedTokens) / 150 tok").font(theme.metricFont(20)).foregroundStyle(theme.textPrimary)
                             let ctxLine = model.workingContext.activeFile.isEmpty
-                                ? "repo: \(model.workingContext.repoSlug)"
+                                ? model.repoDisplayName
                                 : "active: \(model.workingContext.activeFile)"
                             Text(ctxLine)
                                 .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary).lineLimit(1)
@@ -88,7 +88,7 @@ struct BrainOverviewView: View {
                                 Spacer()
                                 FerroCategoryTag("Ring 0")
                             }
-                            Text("\(st.episodesCount) turns").font(theme.displayFont(21)).foregroundStyle(theme.textPrimary)
+                            Text("\(st.episodesCount) turns").font(theme.metricFont(20)).foregroundStyle(theme.textPrimary)
                             let latText = model.averageIngestLatencyMs.map { "\(Int($0.rounded())) ms avg" } ?? "no sync yet"
                             Text("\(latText) · \(model.noiseStrippedTotal) noise lines folded")
                                 .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary).lineLimit(1)
@@ -99,7 +99,7 @@ struct BrainOverviewView: View {
                                 Spacer()
                                 FerroCategoryTag("\(st.freshCount) fresh", tint: st.freshCount > 0 ? theme.success : nil)
                             }
-                            Text("\(st.atomsCount) atoms").font(theme.displayFont(21)).foregroundStyle(theme.textPrimary)
+                            Text("\(st.atomsCount) atoms").font(theme.metricFont(20)).foregroundStyle(theme.textPrimary)
                             Text("git-anchored · \(model.atoms.filter(\.pinned).count) pinned · decay-protected")
                                 .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary).lineLimit(1)
                         }
@@ -112,7 +112,7 @@ struct BrainOverviewView: View {
                                     color: model.powerState.isOnACPower ? theme.info : theme.warning
                                 )
                             }
-                            Text("\(st.airlockPendingCount) staged").font(theme.displayFont(21)).foregroundStyle(theme.textPrimary)
+                            Text("\(st.airlockPendingCount) staged").font(theme.metricFont(20)).foregroundStyle(theme.textPrimary)
                             Text("\(st.redactionsApplied) secrets redacted · 0 leaked")
                                 .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary).lineLimit(1)
                         }
@@ -298,7 +298,7 @@ struct BrainOverviewView: View {
                                 let denom = Double(max(1, st.atomsCount))
                                 FerroScoreBar(label: "fresh", value: Double(st.freshCount) / denom, valueText: "\(st.freshCount)", color: theme.success)
                                 FerroScoreBar(label: "aged (>30d)", value: Double(st.agedCount) / denom, valueText: "\(st.agedCount)", color: theme.info)
-                                FerroScoreBar(label: "drifted(N)", value: Double(st.driftedCount) / denom, valueText: "\(st.driftedCount)", color: theme.warning)
+                                FerroScoreBar(label: "drifted", value: Double(st.driftedCount) / denom, valueText: "\(st.driftedCount)", color: theme.warning)
                                 FerroScoreBar(label: "orphaned", value: Double(st.orphanedCount) / denom, valueText: "\(st.orphanedCount)", color: theme.danger)
 
                                 if !model.graduatedPreview.isEmpty, let gid = model.graduatePreviewAtomId {
@@ -623,6 +623,7 @@ struct SearchDebuggerView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(theme.elevated)
                         .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                        Spacer(minLength: 0)
                     } else {
                         ScrollView {
                             VStack(spacing: 8) {
@@ -787,14 +788,14 @@ struct BrainActivitySleepView: View {
                     HStack(spacing: 12) {
                         FerroCard {
                             Text("NOISE LINES FOLDED").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
-                            Text("\(model.noiseStrippedTotal)").font(theme.displayFont(22)).foregroundStyle(theme.textPrimary)
+                            Text("\(model.noiseStrippedTotal)").font(theme.metricFont(21)).foregroundStyle(theme.textPrimary)
                             Text("\(model.liveIngestEvents.count) recorded ingest event\(model.liveIngestEvents.count == 1 ? "" : "s")")
                                 .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary)
                         }
                         FerroCard {
                             Text("LAST REM CONSOLIDATION").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
                             Text(model.lastSleepReport.map { "\(String(format: "%.1f", $0.durationMs)) ms" } ?? "—")
-                                .font(theme.displayFont(22)).foregroundStyle(theme.textPrimary)
+                                .font(theme.metricFont(21)).foregroundStyle(theme.textPrimary)
                             if let rep = model.lastSleepReport {
                                 Text("Deduped: \(rep.duplicatesFolded) · Pruned: \(rep.atomsPruned) · Staged: \(rep.airlockStaged)")
                                     .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary)
@@ -805,7 +806,7 @@ struct BrainActivitySleepView: View {
                         }
                         FerroCard {
                             Text("GUARDED PIPELINE DLQ").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
-                            Text("\(model.store.redactionsApplied) redacted").font(theme.displayFont(22)).foregroundStyle(theme.textPrimary)
+                            Text("\(model.store.redactionsApplied) redacted").font(theme.metricFont(21)).foregroundStyle(theme.textPrimary)
                             Text("\(model.store.deadLetters.count) dead-letter entries · 0 secrets on disk")
                                 .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary)
                         }
@@ -850,6 +851,7 @@ struct BrainActivitySleepView: View {
                                                 .font(theme.monoFont(10.5))
                                                 .foregroundStyle(theme.textMuted)
                                                 .lineLimit(1)
+                                                .truncationMode(.middle)
                                         }
                                         .padding(10)
                                         .background(theme.elevated)
