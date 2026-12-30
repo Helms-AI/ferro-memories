@@ -87,6 +87,12 @@ public enum GitFreshnessEngine {
         }
     }
 
+    /// Fast non-spawning loose `.git/HEAD` read (never calls `Process.waitUntilExit()`).
+    public static func currentHeadCommitFast(repoRoot: URL? = nil) -> String? {
+        let dir = (repoRoot ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).standardizedFileURL
+        return readLooseHeadCommit(startingAt: dir)
+    }
+
     public static func currentHeadCommit(repoRoot: URL? = nil) -> String? {
         let dir = (repoRoot ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).standardizedFileURL
         // Fast path: resolve loose .git/HEAD directly without spawning a subprocess

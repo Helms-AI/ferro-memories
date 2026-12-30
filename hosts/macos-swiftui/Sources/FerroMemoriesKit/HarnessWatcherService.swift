@@ -45,10 +45,16 @@ public enum HarnessWatcherService {
         ]
     }
 
-    public static func discoverSessions(roots: [HarnessWatchRoot] = defaultWatchRoots()) -> [DiscoveredSessionFile] {
+    public static func discoverSessions(
+        roots: [HarnessWatchRoot] = defaultWatchRoots(),
+        maxResults: Int? = nil,
+        maxAgeSeconds: TimeInterval? = nil,
+        maxEnumerateEntries: Int? = nil
+    ) -> [DiscoveredSessionFile] {
         let fm = FileManager.default
         var found: [DiscoveredSessionFile] = []
         var seen = Set<String>()
+        let cutoff = maxAgeSeconds.map { Date().addingTimeInterval(-$0) }
 
         for root in roots {
             guard fm.fileExists(atPath: root.rootURL.path) else { continue }
@@ -58,23 +64,32 @@ public enum HarnessWatcherService {
                 options: [.skipsPackageDescendants]
             ) else { continue }
 
+            var walked = 0
             for case let fileURL as URL in enumerator {
+                walked += 1
+                if let cap = maxEnumerateEntries, walked > cap { break }
                 guard fileURL.pathExtension.lowercased() == "jsonl" else { continue }
                 if let filter = root.filenameFilter, fileURL.lastPathComponent != filter { continue }
-                guard !seen.contains(fileURL.path) else { continue }
                 guard let attrs = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]),
                       attrs.isRegularFile == true else { continue }
-                seen.insert(fileURL.path)
+                let modDate = attrs.contentModificationDate ?? Date.distantPast
+                if let cutoff, modDate < cutoff { continue }
+                let canonical = fileURL.standardizedFileURL.resolvingSymlinksInPath()
+                guard seen.insert(canonical.path).inserted else { continue }
                 found.append(DiscoveredSessionFile(
                     harnessId: root.harnessId,
-                    fileURL: fileURL,
+                    fileURL: canonical,
                     sizeBytes: UInt64(max(0, attrs.fileSize ?? 0)),
-                    modifiedAt: attrs.contentModificationDate ?? Date.distantPast,
-                    inferredRepoSlug: inferRepoSlug(from: fileURL, harnessId: root.harnessId)
+                    modifiedAt: modDate,
+                    inferredRepoSlug: inferRepoSlug(from: canonical, harnessId: root.harnessId)
                 ))
             }
         }
-        return found.sorted { $0.modifiedAt > $1.modifiedAt }
+        let sorted = found.sorted { $0.modifiedAt > $1.modifiedAt }
+        if let maxResults, sorted.count > maxResults {
+            return Array(sorted.prefix(maxResults))
+        }
+        return sorted
     }
 
     public static func inferRepoSlug(from url: URL, harnessId: String) -> String {
@@ -426,15 +441,37 @@ public enum HarnessWatcherService {
 public final class HarnessDirectoryWatcher: @unchecked Sendable {
     private let store: BrainStore
     private let roots: [HarnessWatchRoot]
+    private let maxFilesPerPass: Int
+    private let maxBytesPerFile: Int
+    private let maxAgeSeconds: TimeInterval?
+    private let maxEnumerateEntries: Int
+    private let maxWatchedDirs: Int
+    private let onSyncComplete: (@Sendable (Int) -> Void)?
     private let queue = DispatchQueue(label: "ai.helms.ferromemories.watcher", qos: .utility)
     private let lock = NSLock()
     private var watching = false
+    private var syncing = false
     private var sources: [DispatchSourceFileSystemObject] = []
     private var pendingWork: DispatchWorkItem?
 
-    public init(store: BrainStore, roots: [HarnessWatchRoot] = HarnessWatcherService.defaultWatchRoots()) {
+    public init(
+        store: BrainStore,
+        roots: [HarnessWatchRoot] = HarnessWatcherService.defaultWatchRoots(),
+        maxFilesPerPass: Int = 25,
+        maxBytesPerFile: Int = 256 * 1024,
+        maxAgeSeconds: TimeInterval? = 7 * 24 * 3600,
+        maxEnumerateEntries: Int = 2000,
+        maxWatchedDirs: Int = 32,
+        onSyncComplete: (@Sendable (Int) -> Void)? = nil
+    ) {
         self.store = store
         self.roots = roots
+        self.maxFilesPerPass = max(1, maxFilesPerPass)
+        self.maxBytesPerFile = max(4096, maxBytesPerFile)
+        self.maxAgeSeconds = maxAgeSeconds
+        self.maxEnumerateEntries = max(100, maxEnumerateEntries)
+        self.maxWatchedDirs = max(1, maxWatchedDirs)
+        self.onSyncComplete = onSyncComplete
     }
 
     deinit {
@@ -447,19 +484,46 @@ public final class HarnessDirectoryWatcher: @unchecked Sendable {
         return watching
     }
 
+    /// Bounded incremental sync across discovered sessions (safe for large 10k+ file histories).
+    @discardableResult
     public func syncNow() -> Int {
-        let sessions = HarnessWatcherService.discoverSessions(roots: roots)
+        lock.lock()
+        if syncing {
+            lock.unlock()
+            return 0
+        }
+        syncing = true
+        lock.unlock()
+        defer {
+            lock.lock()
+            syncing = false
+            lock.unlock()
+        }
+
+        let sessions = HarnessWatcherService.discoverSessions(
+            roots: roots,
+            maxResults: maxFilesPerPass,
+            maxAgeSeconds: maxAgeSeconds,
+            maxEnumerateEntries: maxEnumerateEntries
+        )
         var total = 0
         for session in sessions {
             total += store.syncJsonlFile(
                 at: session.fileURL,
                 harnessId: session.harnessId,
-                repoSlug: session.inferredRepoSlug
+                repoSlug: session.inferredRepoSlug,
+                maxBytes: maxBytesPerFile,
+                notify: false
             )
+        }
+        if total > 0 {
+            DarwinNotify.post(FerroMemoriesConstants.dbChangedNotification)
+            onSyncComplete?(total)
         }
         return total
     }
 
+    /// Non-blocking startup: schedules directory watching and bounded catch-up strictly on a background queue.
     public func startWatching() {
         lock.lock()
         if watching {
@@ -469,35 +533,53 @@ public final class HarnessDirectoryWatcher: @unchecked Sendable {
         watching = true
         lock.unlock()
 
-        // Initial catch-up pass
-        _ = syncNow()
+        queue.async { [weak self] in
+            guard let self, self.isWatching else { return }
 
-        let fm = FileManager.default
-        var openedDirs = Set<String>()
-        var createdSources: [DispatchSourceFileSystemObject] = []
+            let fm = FileManager.default
+            var openedDirs = Set<String>()
+            var createdSources: [DispatchSourceFileSystemObject] = []
 
-        for root in roots where fm.fileExists(atPath: root.rootURL.path) {
-            if openedDirs.insert(root.rootURL.path).inserted {
-                if let src = makeDirSource(url: root.rootURL) {
-                    createdSources.append(src)
-                }
-            }
-            if let en = fm.enumerator(at: root.rootURL, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsPackageDescendants]) {
-                for case let sub as URL in en {
-                    guard (try? sub.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
-                    guard openedDirs.insert(sub.path).inserted else { continue }
-                    if createdSources.count >= 64 { break } // respect fd budget
-                    if let src = makeDirSource(url: sub) {
+            for root in self.roots where fm.fileExists(atPath: root.rootURL.path) {
+                guard self.isWatching else { break }
+                if openedDirs.insert(root.rootURL.path).inserted {
+                    if let src = self.makeDirSource(url: root.rootURL) {
                         createdSources.append(src)
                     }
                 }
+                if createdSources.count >= self.maxWatchedDirs { break }
+                // Watch subdirectories containing recently modified sessions (bounded walk).
+                let recent = HarnessWatcherService.discoverSessions(
+                    roots: [root],
+                    maxResults: self.maxWatchedDirs,
+                    maxAgeSeconds: self.maxAgeSeconds,
+                    maxEnumerateEntries: self.maxEnumerateEntries
+                )
+                for session in recent {
+                    let parent = session.fileURL.deletingLastPathComponent()
+                    if createdSources.count >= self.maxWatchedDirs { break }
+                    if openedDirs.insert(parent.path).inserted {
+                        if let src = self.makeDirSource(url: parent) {
+                            createdSources.append(src)
+                        }
+                    }
+                }
+            }
+
+            self.lock.lock()
+            let stillWatching = self.watching
+            if stillWatching {
+                self.sources = createdSources
+            }
+            self.lock.unlock()
+
+            if stillWatching {
+                for src in createdSources { src.resume() }
+                _ = self.syncNow()
+            } else {
+                for src in createdSources { src.cancel() }
             }
         }
-
-        lock.lock()
-        sources = createdSources
-        lock.unlock()
-        for src in createdSources { src.resume() }
     }
 
     public func stopWatching() {

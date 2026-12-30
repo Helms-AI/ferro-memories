@@ -146,6 +146,7 @@ public final class BrainStore: @unchecked Sendable {
         var router: MemoryRouter
         var activeLens: ContextLens
         var activeEmbedderId: String
+        var lastDataVersion: Int
     }
 
     private let lock: OSAllocatedUnfairLock<RuntimeCache>
@@ -265,7 +266,8 @@ public final class BrainStore: @unchecked Sendable {
             redactionsApplied: redCount,
             router: router,
             activeLens: lens,
-            activeEmbedderId: embedder
+            activeEmbedderId: embedder,
+            lastDataVersion: db.dataVersion()
         )
     }
 
@@ -275,10 +277,19 @@ public final class BrainStore: @unchecked Sendable {
         lock.withLock { $0 = fresh }
     }
 
-    /// Registers a Darwin notification observer that reloads from SQLite WAL on external writes.
+    /// Registers a Darwin notification observer that reloads from SQLite WAL ONLY when
+    /// an external connection modified the database (`PRAGMA data_version` changed).
     public func observeDatabaseChanges(_ handler: @escaping @Sendable () -> Void) -> DarwinNotificationToken {
         DarwinNotify.observe(FerroMemoriesConstants.dbChangedNotification) { [weak self] in
-            self?.reloadFromStore()
+            guard let self else { return }
+            let currentVer = self.sqlite.dataVersion()
+            let changed = self.lock.withLock { cache -> Bool in
+                if cache.lastDataVersion == currentVer { return false }
+                cache.lastDataVersion = currentVer
+                return true
+            }
+            guard changed else { return }
+            self.reloadFromStore()
             handler()
         }
     }
@@ -339,10 +350,10 @@ public final class BrainStore: @unchecked Sendable {
     }
 
     @discardableResult
-    public func remember(_ rawAtom: MemoryAtom, repoRoot: URL? = nil) throws -> MemoryAtom {
+    public func remember(_ rawAtom: MemoryAtom, repoRoot: URL? = nil, notify: Bool = true) throws -> MemoryAtom {
         for p in rawAtom.citedPaths where MemoryRouter.isHardExcludedPath(p) {
             let dlq = DeadLetterEntry(reason: "E_SECRET_PATH_EXCLUDED", atomId: rawAtom.id, detail: p)
-            try? sqlite.appendDeadLetter(dlq, notify: true)
+            try? sqlite.appendDeadLetter(dlq, notify: notify)
             lock.withLock { $0.deadLetters.insert(dlq, at: 0) }
             throw GuardedPipelineError.secretPathExcluded(p)
         }
@@ -359,13 +370,17 @@ public final class BrainStore: @unchecked Sendable {
         clean.body = rBody.text
         clean.errorSig = rErr.text
         if clean.validAsOfCommit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            clean.validAsOfCommit = GitFreshnessEngine.currentHeadCommit(repoRoot: repoRoot) ?? "HEAD"
+            if let root = repoRoot {
+                clean.validAsOfCommit = GitFreshnessEngine.currentHeadCommit(repoRoot: root) ?? "HEAD"
+            } else {
+                clean.validAsOfCommit = GitFreshnessEngine.currentHeadCommitFast() ?? "HEAD"
+            }
         }
         clean.contentHash = MemoryAtom.computeHash(kind: clean.kind, title: clean.title, summary: clean.summary)
 
         let finalClean = clean
         let entry = AtomIndexEntry(atom: finalClean)
-        try sqlite.upsertAtom(finalClean, notify: true)
+        try sqlite.upsertAtom(finalClean, notify: notify)
 
         let newRedactions = lock.withLock { cache -> Int in
             cache.redactionsApplied += totalRed
@@ -624,9 +639,10 @@ public final class BrainStore: @unchecked Sendable {
 
     // MARK: - Trap 1: Deterministic Signal Extractor & Byte-Offset JSONL Ingestion
 
-    public func ingestSession(_ turns: [EpisodicTurn], headCommit: String = "") -> SleepReport {
+    public func ingestSession(_ turns: [EpisodicTurn], headCommit: String = "", notify: Bool = true) -> SleepReport {
         let t0 = DispatchTime.now().uptimeNanoseconds
-        let resolvedHead = headCommit.isEmpty ? (GitFreshnessEngine.currentHeadCommit() ?? "HEAD") : headCommit
+        // Never spawn `git` subprocesses during session ingestion (prevents main/watcher stalls)
+        let resolvedHead = headCommit.isEmpty ? (GitFreshnessEngine.currentHeadCommitFast() ?? "HEAD") : headCommit
         var seenRetries = Set<String>()
         var stripped = 0
         var folded = 0
@@ -675,15 +691,18 @@ public final class BrainStore: @unchecked Sendable {
                     errorSig: safeErr,
                     trustTier: .selfAuthored
                 )
-                if (try? remember(atom)) != nil {
+                if (try? remember(atom, notify: false)) != nil {
                     promoted += 1
                 }
             }
         }
 
-        try? sqlite.appendEpisodes(cleanEpisodes, notify: !cleanEpisodes.isEmpty)
+        try? sqlite.appendEpisodes(cleanEpisodes, notify: false)
         let addedCount = cleanEpisodes.count
         lock.withLock { $0.episodesCount += addedCount }
+        if notify && (promoted > 0 || addedCount > 0) {
+            sqlite.postChangedNotification()
+        }
 
         let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
         return SleepReport(
@@ -697,8 +716,14 @@ public final class BrainStore: @unchecked Sendable {
         )
     }
 
-    /// Incremental byte-offset JSONL ingestion (< 50 ms) for live harness transcript files.
-    public func syncJsonlFile(at url: URL, harnessId: String, repoSlug: String) -> Int {
+    /// Incremental bounded byte-offset JSONL ingestion (< 50 ms) for live harness transcript files.
+    public func syncJsonlFile(
+        at url: URL,
+        harnessId: String,
+        repoSlug: String,
+        maxBytes: Int = 512 * 1024,
+        notify: Bool = true
+    ) -> Int {
         let t0 = DispatchTime.now().uptimeNanoseconds
         let canonicalURL = url.standardizedFileURL.resolvingSymlinksInPath()
         guard let handle = try? FileHandle(forReadingFrom: canonicalURL) else { return 0 }
@@ -706,10 +731,29 @@ public final class BrainStore: @unchecked Sendable {
         let key = canonicalURL.path
         let cursor = sqlite.getCursor(path: key)
         do {
+            let fileSize = (try? FileManager.default.attributesOfItem(atPath: key)[.size] as? UInt64) ?? 0
+            if fileSize > 0 && cursor >= fileSize { return 0 }
             try handle.seek(toOffset: cursor)
-            guard let chunk = try handle.readToEnd(), !chunk.isEmpty,
-                  let text = String(data: chunk, encoding: .utf8) else { return 0 }
-            let newOffset = cursor + UInt64(chunk.count)
+            let cap = max(4096, maxBytes)
+            guard let rawChunk = try handle.read(upToCount: cap), !rawChunk.isEmpty else { return 0 }
+
+            // Align chunk boundary to the last newline so we never split a JSONL record mid-line.
+            let isEOF = fileSize > 0 && (cursor + UInt64(rawChunk.count) >= fileSize)
+            let usableChunk: Data
+            if !isEOF, let lastNewlineIdx = rawChunk.lastIndex(of: 0x0A) {
+                usableChunk = rawChunk[rawChunk.startIndex...lastNewlineIdx]
+            } else if !isEOF && rawChunk.count >= cap {
+                // Single giant line exceeding maxBytes: advance past it without OOMing.
+                let nextOffset = cursor + UInt64(rawChunk.count)
+                try? sqlite.setCursor(path: key, offset: nextOffset, harnessId: harnessId, repoSlug: repoSlug, notify: false)
+                return 0
+            } else {
+                usableChunk = rawChunk
+            }
+
+            let text = String(decoding: usableChunk, as: UTF8.self)
+            guard !text.isEmpty else { return 0 }
+            let newOffset = cursor + UInt64(usableChunk.count)
             let lines = text.split(separator: "\n").map(String.init)
             let turns = HarnessWatcherService.extractTurns(
                 fromLines: lines,
@@ -717,7 +761,7 @@ public final class BrainStore: @unchecked Sendable {
                 repoSlug: repoSlug,
                 startOffset: cursor
             )
-            let report = ingestSession(turns)
+            let report = ingestSession(turns, notify: false)
             try? sqlite.setCursor(path: key, offset: newOffset, harnessId: harnessId, repoSlug: repoSlug, notify: false)
             let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
             try? sqlite.recordIngestEvent(IngestEvent(
@@ -725,14 +769,14 @@ public final class BrainStore: @unchecked Sendable {
                 sourcePath: key,
                 repoSlug: repoSlug,
                 linesRead: lines.count,
-                bytesRead: chunk.count,
+                bytesRead: usableChunk.count,
                 episodesCount: turns.count,
                 fixesPromoted: report.atomsPromoted,
                 noiseStripped: report.noiseLinesStripped,
                 duplicatesFolded: report.duplicatesFolded,
                 byteOffset: newOffset,
                 latencyMs: dtMs
-            ), notify: true)
+            ), notify: notify)
             return lines.count
         } catch {
             return 0

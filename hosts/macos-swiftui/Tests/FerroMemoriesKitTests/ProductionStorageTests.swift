@@ -547,4 +547,107 @@ final class ProductionStorageTests: XCTestCase {
         XCTAssertFalse(all[0].detail.contains("ghp_RedTeamSyntheticToken1234567890"))
         XCTAssertTrue(all[0].detail.contains("[REDACTED:GH_TOKEN]"))
     }
+
+    // MARK: - P0 Regression: Non-Blocking Watcher, Bounded Chunks & Self-Notify Suppression
+
+    func testWatcherStartIsNonBlockingBoundedAndChunkAligned() throws {
+        let root = try makeTempDir("fm_watch_bounded")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let projDir = root.appendingPathComponent("claude/projects/demo", isDirectory: true)
+        try FileManager.default.createDirectory(at: projDir, withIntermediateDirectories: true)
+
+        // Create 40 session files (watcher default cap is 25, test cap is 5)
+        for i in 0..<40 {
+            let f = projDir.appendingPathComponent("s_\(i).jsonl")
+            let content = (0..<20).map { j in
+                #"{"role":"assistant","content":"note \#(i)-\#(j) padding_padding_padding_padding_padding"}"#
+            }.joined(separator: "\n") + "\n"
+            try content.write(to: f, atomically: true, encoding: .utf8)
+        }
+
+        // Write a >10 KB file to test newline-aligned bounded chunk reading
+        let bigFile = projDir.appendingPathComponent("big.jsonl")
+        let bigLineCount = 80
+        let bigContent = (0..<bigLineCount).map { i in
+            #"{"role":"assistant","content":"chunk_line_\#(i) \#(String(repeating: "x", count: 140))"}"#
+        }.joined(separator: "\n") + "\n"
+        try bigContent.write(to: bigFile, atomically: true, encoding: .utf8)
+
+        let dbURL = root.appendingPathComponent("brain.db")
+        let store = BrainStore(persistenceURL: dbURL)
+
+        // Bounded chunk read on bigFile advances cleanly without splitting lines
+        let chunk1 = store.syncJsonlFile(at: bigFile, harnessId: "claude", repoSlug: "demo/app", maxBytes: 4096)
+        XCTAssertGreaterThan(chunk1, 0)
+        XCTAssertLessThan(chunk1, bigLineCount)
+        var totalLines = chunk1
+        for _ in 0..<10 {
+            let n = store.syncJsonlFile(at: bigFile, harnessId: "claude", repoSlug: "demo/app", maxBytes: 4096)
+            if n == 0 { break }
+            totalLines += n
+        }
+        XCTAssertEqual(totalLines, bigLineCount)
+
+        // discoverSessions respects maxResults cap
+        let watchRoot = HarnessWatchRoot(harnessId: "claude", rootURL: projDir)
+        let capped = HarnessWatcherService.discoverSessions(roots: [watchRoot], maxResults: 5)
+        XCTAssertEqual(capped.count, 5)
+
+        // startWatching() must return immediately (< 50 ms) without blocking caller
+        let syncDone = expectation(description: "background watcher sync completes")
+        syncDone.assertForOverFulfill = false
+        let watcher = HarnessDirectoryWatcher(
+            store: store,
+            roots: [watchRoot],
+            maxFilesPerPass: 5,
+            maxBytesPerFile: 4096,
+            onSyncComplete: { _ in syncDone.fulfill() }
+        )
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        watcher.startWatching()
+        let startMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
+        XCTAssertLessThan(startMs, 50.0)
+        XCTAssertTrue(watcher.isWatching)
+
+        wait(for: [syncDone], timeout: 5.0)
+        watcher.stopWatching()
+        XCTAssertFalse(watcher.isWatching)
+    }
+
+    func testObserveDatabaseChangesSuppressesSelfWritesAndSeesExternalWrites() throws {
+        let dir = try makeTempDir("fm_dataver")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dbURL = dir.appendingPathComponent("brain.db")
+
+        let appStore = BrainStore(persistenceURL: dbURL)
+        let cliStore = BrainStore(persistenceURL: dbURL)
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func inc() { lock.lock(); value += 1; lock.unlock() }
+            func get() -> Int { lock.lock(); defer { lock.unlock() }; return value }
+        }
+        let counter = Counter()
+        let extExp = expectation(description: "external write observed")
+        extExp.assertForOverFulfill = false
+
+        let token = appStore.observeDatabaseChanges {
+            counter.inc()
+            extExp.fulfill()
+        }
+        defer { token.cancel() }
+
+        // Self-write on appStore must NOT increment PRAGMA data_version or trigger reload storm
+        _ = try appStore.remember(MemoryAtom(id: "self_1", kind: .decision, title: "Self write", summary: "Internal", validAsOfCommit: "abc1234"))
+        _ = try appStore.remember(MemoryAtom(id: "self_2", kind: .decision, title: "Self write 2", summary: "Internal", validAsOfCommit: "abc1234"))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertEqual(counter.get(), 0)
+
+        // External write via separate handle MUST trigger observer and reload atom
+        _ = try cliStore.remember(MemoryAtom(id: "ext_1", kind: .gotcha, title: "External CLI write", summary: "Cross-handle", validAsOfCommit: "abc1234"))
+        wait(for: [extExp], timeout: 3.0)
+        XCTAssertTrue(appStore.atoms.contains(where: { $0.id == "ext_1" }))
+    }
 }
