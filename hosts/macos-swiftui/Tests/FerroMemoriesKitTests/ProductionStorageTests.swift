@@ -650,4 +650,35 @@ final class ProductionStorageTests: XCTestCase {
         wait(for: [extExp], timeout: 3.0)
         XCTAssertTrue(appStore.atoms.contains(where: { $0.id == "ext_1" }))
     }
+
+    func testDefaultPinnedPillarsAndSystemMessageSoupRejected() {
+        let prefs = AppPreferences()
+        XCTAssertEqual(prefs.defaultLanding, "brain_overview")
+        XCTAssertEqual(Set(prefs.pinnedPillars), Set([
+            "brain_overview",
+            "knowledge_graph",
+            "search_debugger",
+            "brain_activity_sleep",
+            "synapse_mesh",
+            "vaults_routing",
+            "harness_embedder",
+            "settings_cli_mcp",
+        ]))
+
+        // Antigravity SYSTEM_MESSAGE / timestamp wrapper lines must NEVER promote FixPlaybooks
+        let soupLines = [
+            #"{"role":"user","content":"The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n<SYSTEM_MESSAGE>\nCommand exited with code 1\nCreated At: 2026-12-30T15:00:00Z\nCompleted At: 2026-12-30T15:00:01Z\n</SYSTEM_MESSAGE>"}"#,
+            #"{"role":"user","content":"<SYSTEM_MESSAGE>\nCommand exited with code 0\n</SYSTEM_MESSAGE>"}"#,
+            #"{"role":"assistant","exit_code":1,"content":"Created At: 2026-12-30T15:00:02Z"}"#,
+            #"{"role":"assistant","exit_code":0,"content":"Completed At: 2026-12-30T15:00:03Z"}"#,
+        ]
+        let turns = HarnessWatcherService.extractTurns(fromLines: soupLines, harnessId: "antigravity", repoSlug: "")
+        XCTAssertEqual(turns.filter(\.verifiedFix).count, 0)
+
+        let agyURL = URL(fileURLWithPath: "/Users/dev/.gemini/antigravity/brain/b7a8b366-1b1a-485d-aea0-66dbdcaa62e5/.system_generated/logs/transcript.jsonl")
+        XCTAssertEqual(HarnessWatcherService.inferRepoSlug(from: agyURL, harnessId: "antigravity"), "")
+
+        let codexUUID = URL(fileURLWithPath: "/Users/dev/.codex/sessions/2026/b7a8b366-1b1a-485d-aea0-66dbdcaa62e5/rollout.jsonl")
+        XCTAssertEqual(HarnessWatcherService.inferRepoSlug(from: codexUUID, harnessId: "codex"), "")
+    }
 }

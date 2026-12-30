@@ -32,6 +32,26 @@ public enum HarnessWatcherService {
         pattern: "(?:^|[\\s`'\"(])((?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]+\\.[A-Za-z0-9]+|plugger\\.lock|Package\\.swift|Cargo\\.toml|\\.ferro-memories\\.toml)",
         options: []
     )
+    private static let systemMessageBlockRegex = try? NSRegularExpression(
+        pattern: "<SYSTEM_MESSAGE>[\\s\\S]*?</SYSTEM_MESSAGE>",
+        options: [.caseInsensitive]
+    )
+    private static let systemMessagePreambleRegex = try? NSRegularExpression(
+        pattern: "The following is a <SYSTEM_MESSAGE>[\\s\\S]*?attention to\\.",
+        options: [.caseInsensitive]
+    )
+    private static let wrapperTimestampRegex = try? NSRegularExpression(
+        pattern: "(?m)^\\s*(?:Created At|Completed At|Updated At|Timestamp):\\s*[^\\n]+$",
+        options: [.caseInsensitive]
+    )
+    private static let uuidRegex = try? NSRegularExpression(
+        pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+        options: []
+    )
+    private static let exitCodeTextRegex = try? NSRegularExpression(
+        pattern: "(?:exit(?:ed with)?(?: code| status)?[:=\\s]+)(-?[0-9]+)",
+        options: []
+    )
 
     public static func defaultWatchRoots() -> [HarnessWatchRoot] {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -99,10 +119,53 @@ public enum HarnessWatcherService {
             let decoded = encoded.replacingOccurrences(of: "-", with: "/")
             let comps = decoded.split(separator: "/").map(String.init)
             if comps.count >= 2 {
-                return comps.suffix(2).joined(separator: "/")
+                let candidate = comps.suffix(2).joined(separator: "/")
+                return isNoisePathComponent(candidate) ? "" : candidate
             }
         }
-        return url.deletingLastPathComponent().lastPathComponent
+        // Never emit internal log folders ("logs", ".system_generated", "sessions", bare years, or UUIDs) as repo slugs.
+        if harnessId == "antigravity" || parts.contains(".system_generated") || parts.contains("brain") {
+            return ""
+        }
+        let leaf = url.deletingLastPathComponent().lastPathComponent
+        if isNoisePathComponent(leaf) { return "" }
+        return leaf
+    }
+
+    private static func isNoisePathComponent(_ value: String) -> Bool {
+        let low = value.lowercased()
+        if low.isEmpty || low == "logs" || low == ".system_generated" || low == "sessions" || low == "brain" || low == "projects" {
+            return true
+        }
+        if low.count == 4 && low.allSatisfy(\.isNumber) { return true }
+        if low.count == 2 && low.allSatisfy(\.isNumber) { return true }
+        if let rx = uuidRegex,
+           rx.firstMatch(in: value, options: [], range: NSRange(value.startIndex..<value.endIndex, in: value)) != nil {
+            return true
+        }
+        return false
+    }
+
+    /// Strips `<SYSTEM_MESSAGE>` notification wrappers and `Created At:` / `Completed At:` boilerplate.
+    public static func stripWrapperNoise(_ text: String) -> String {
+        var current = text
+        if let rx = systemMessageBlockRegex {
+            let range = NSRange(current.startIndex..<current.endIndex, in: current)
+            current = rx.stringByReplacingMatches(in: current, options: [], range: range, withTemplate: " ")
+        }
+        if let rx = systemMessagePreambleRegex {
+            let range = NSRange(current.startIndex..<current.endIndex, in: current)
+            current = rx.stringByReplacingMatches(in: current, options: [], range: range, withTemplate: " ")
+        }
+        if let rx = wrapperTimestampRegex {
+            let range = NSRange(current.startIndex..<current.endIndex, in: current)
+            current = rx.stringByReplacingMatches(in: current, options: [], range: range, withTemplate: "")
+        }
+        // Collapse repeated whitespace left by stripped wrapper blocks
+        let lines = current.split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("<SYSTEM_MESSAGE") && !$0.hasPrefix("</SYSTEM_MESSAGE") }
+        return lines.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Parses structured Claude Code, Codex CLI, Antigravity, OpenCode, and Cursor JSONL lines
@@ -152,25 +215,35 @@ public enum HarnessWatcherService {
             }
 
             let parsed = parseStructuredRecord(obj, harnessId: harnessId)
-            let errSig = parsed.errorSig.isEmpty ? extractErrorSig(from: parsed.text) : parsed.errorSig
-            let cited = parsed.citedPath.isEmpty ? extractCitedPath(from: parsed.text) : parsed.citedPath
-            let folded = foldLargeOutput(parsed.text)
+            let cleanedText = stripWrapperNoise(parsed.text)
+            let wasWrapperOnly = !parsed.text.isEmpty && cleanedText.isEmpty
+            let errSig = parsed.errorSig.isEmpty ? extractErrorSig(from: cleanedText) : parsed.errorSig
+            let cited = parsed.citedPath.isEmpty ? extractCitedPath(from: cleanedText) : parsed.citedPath
+            let folded = foldLargeOutput(cleanedText)
+
+            // Never promote empty wrapper noise (`<SYSTEM_MESSAGE>` / timestamps) as a FixPlaybook.
+            if wasWrapperOnly && parsed.command.isEmpty && parsed.exitCode == nil {
+                continue
+            }
 
             // Detect verified fix: exit code != 0 followed by exit code == 0 in same session
             if let exitCode = parsed.exitCode {
                 if exitCode != 0 {
-                    if var existing = pendingFailure,
-                       existing.errorSig == errSig || existing.citedPath == cited {
-                        existing.retries += 1
-                        pendingFailure = existing
-                    } else {
-                        pendingFailure = PendingFailure(
-                            command: parsed.command,
-                            errorSig: errSig.isEmpty ? "EXIT_\(exitCode)" : errSig,
-                            citedPath: cited,
-                            summary: folded,
-                            retries: 1
-                        )
+                    let hasSubstantiveSignal = !parsed.command.isEmpty || !errSig.isEmpty || !cited.isEmpty
+                    if hasSubstantiveSignal {
+                        if var existing = pendingFailure,
+                           existing.errorSig == errSig || existing.citedPath == cited {
+                            existing.retries += 1
+                            pendingFailure = existing
+                        } else {
+                            pendingFailure = PendingFailure(
+                                command: parsed.command,
+                                errorSig: errSig.isEmpty ? "EXIT_\(exitCode)" : errSig,
+                                citedPath: cited,
+                                summary: folded,
+                                retries: 1
+                            )
+                        }
                     }
                     turns.append(EpisodicTurn(
                         id: "\(harnessId)_\(runningOffset)_\(idx)",
@@ -187,12 +260,18 @@ public enum HarnessWatcherService {
                 } else if let prev = pendingFailure {
                     let fixErr = prev.errorSig
                     let fixPath = cited.isEmpty ? prev.citedPath : cited
-                    let cmdLabel = parsed.command.isEmpty ? prev.command : parsed.command
-                    let title = cmdLabel.isEmpty
-                        ? "VERIFIED FIX (\(fixErr)): resolved after \(prev.retries) retry(s)"
-                        : "VERIFIED FIX (\(fixErr)): \(String(cmdLabel.prefix(64)))"
-                    let summary = "Resolved \(fixErr) after \(prev.retries) failing attempt(s). Command: \(cmdLabel). Result: \(String(folded.prefix(180)))"
+                    let cmdLabel = (parsed.command.isEmpty ? prev.command : parsed.command).trimmingCharacters(in: .whitespacesAndNewlines)
                     pendingFailure = nil
+                    // Trap 1: Never promote a FixPlaybook with empty command and empty/wrapper result.
+                    guard (!cmdLabel.isEmpty || !fixPath.isEmpty), !folded.isEmpty else {
+                        continue
+                    }
+                    let title = cmdLabel.isEmpty
+                        ? "VERIFIED FIX (\(fixErr)): resolved in \(fixPath)"
+                        : "VERIFIED FIX (\(fixErr)): \(String(cmdLabel.prefix(64)))"
+                    let summary = cmdLabel.isEmpty
+                        ? "Resolved \(fixErr) after \(prev.retries) failing attempt(s). Result: \(String(folded.prefix(180)))"
+                        : "Resolved \(fixErr) after \(prev.retries) failing attempt(s). Command: \(cmdLabel). Result: \(String(folded.prefix(180)))"
                     turns.append(EpisodicTurn(
                         id: "\(harnessId)_fix_\(runningOffset)_\(idx)",
                         harnessId: harnessId,
@@ -210,14 +289,16 @@ public enum HarnessWatcherService {
 
             // Explicit verified flag or tool_result success after prior failure
             if parsed.isError {
-                pendingFailure = PendingFailure(
-                    command: parsed.command,
-                    errorSig: errSig.isEmpty ? "TOOL_ERROR" : errSig,
-                    citedPath: cited,
-                    summary: folded,
-                    retries: (pendingFailure?.retries ?? 0) + 1
-                )
-            } else if parsed.verifiedHint || (parsed.isToolResult && pendingFailure != nil && parsed.succeeded) {
+                if !parsed.command.isEmpty || !errSig.isEmpty || !cited.isEmpty {
+                    pendingFailure = PendingFailure(
+                        command: parsed.command,
+                        errorSig: errSig.isEmpty ? "TOOL_ERROR" : errSig,
+                        citedPath: cited,
+                        summary: folded,
+                        retries: (pendingFailure?.retries ?? 0) + 1
+                    )
+                }
+            } else if (parsed.verifiedHint || (parsed.isToolResult && pendingFailure != nil && parsed.succeeded)) && !folded.isEmpty {
                 let prev = pendingFailure
                 pendingFailure = nil
                 let fixErr = prev?.errorSig ?? errSig
@@ -240,7 +321,7 @@ public enum HarnessWatcherService {
             }
 
             // User correction extraction
-            if parsed.role == "user" && isUserCorrection(parsed.text) {
+            if parsed.role == "user" && isUserCorrection(cleanedText) {
                 turns.append(EpisodicTurn(
                     id: "\(harnessId)_corr_\(runningOffset)_\(idx)",
                     harnessId: harnessId,
@@ -378,9 +459,11 @@ public enum HarnessWatcherService {
 
         let joined = pieces.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         rec.text = joined
-        if rec.text.contains("VERIFIED FIX") { rec.verifiedHint = true }
-        if rec.exitCode == nil {
-            if let match = extractExitCodeFromText(joined) {
+        let strippedForHints = stripWrapperNoise(joined)
+        if strippedForHints.contains("VERIFIED FIX") { rec.verifiedHint = true }
+        // Only infer exit code from non-wrapper text, and never from `<SYSTEM_MESSAGE>` notifications.
+        if rec.exitCode == nil && !joined.contains("<SYSTEM_MESSAGE>") && !strippedForHints.isEmpty {
+            if let match = extractExitCodeFromText(strippedForHints) {
                 rec.exitCode = match
                 rec.isError = (match != 0)
                 rec.succeeded = (match == 0)
@@ -391,7 +474,7 @@ public enum HarnessWatcherService {
 
     private static func extractExitCodeFromText(_ text: String) -> Int? {
         let low = text.lowercased()
-        guard let rx = try? NSRegularExpression(pattern: "(?:exit(?:ed with)?(?: code| status)?[:=\\s]+)(-?[0-9]+)", options: []),
+        guard let rx = exitCodeTextRegex,
               let m = rx.firstMatch(in: low, options: [], range: NSRange(low.startIndex..<low.endIndex, in: low)),
               m.numberOfRanges >= 2,
               let r = Range(m.range(at: 1), in: low) else {
