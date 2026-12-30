@@ -136,6 +136,8 @@ final class FerroMemoriesAppModel {
     private let watcher: HarnessDirectoryWatcher
     private let sleepScheduler = RemSleepScheduler()
     private var sleepTask: Task<Void, Never>?
+    private var watcherStartTask: Task<Void, Never>?
+    private var dbReloadTask: Task<Void, Never>?
     private var dbChangeToken: DarwinNotificationToken?
     private var prefsChangeToken: DarwinNotificationToken?
     private var servicesStarted = false
@@ -374,7 +376,7 @@ final class FerroMemoriesAppModel {
 
         self.coreMlStatusText = Self.describeCoreMlStatus(modelId: coreMlModel)
         self.pluginLockstepLabel = Self.detectPluginLockstepLabel(repoRoot: resolvedRepo)
-        self.cachedHelpLlms = Self.loadHelpLlmsText(repoRoot: resolvedRepo)
+        self.cachedHelpLlms = HelpCatalog.helpLlmsString()
 
         if let firstHarness = detectedHarnesses.first {
             self.selectedHarnessId = firstHarness.id
@@ -382,6 +384,8 @@ final class FerroMemoriesAppModel {
         }
 
         launchCoreBridge()
+        syncCoreState()
+        sendCoreCommand(["op": "sys_controls", "platform": "macos"])
         observeCrossProcessChanges()
     }
 
@@ -436,8 +440,22 @@ final class FerroMemoriesAppModel {
         guard !servicesStarted else { return }
         servicesStarted = true
 
-        // Start live JSONL directory watcher
-        watcher.startWatching()
+        // Start live JSONL directory watcher asynchronously so the main window paints immediately
+        let activeWatcher = watcher
+        watcherStartTask = Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            activeWatcher.startWatching()
+        }
+
+        // Load help --llms from compiled CLI binary off the main thread
+        let repo = repoRootURL
+        Task.detached(priority: .utility) { [weak self] in
+            let text = Self.loadHelpLlmsText(repoRoot: repo)
+            await MainActor.run { [weak self] in
+                self?.cachedHelpLlms = text
+            }
+        }
 
         // Start REM sleep scheduler reading live persisted preferences
         let brain = store
@@ -460,6 +478,10 @@ final class FerroMemoriesAppModel {
     }
 
     func shutdown() {
+        watcherStartTask?.cancel()
+        watcherStartTask = nil
+        dbReloadTask?.cancel()
+        dbReloadTask = nil
         watcher.stopWatching()
         sleepTask?.cancel()
         sleepTask = nil
@@ -491,13 +513,22 @@ final class FerroMemoriesAppModel {
     private func observeCrossProcessChanges() {
         dbChangeToken = store.observeDatabaseChanges { [weak self] in
             Task { @MainActor [weak self] in
-                self?.refreshFromStore()
+                self?.scheduleDebouncedReload()
             }
         }
         prefsChangeToken = preferencesStore.observeChanges { [weak self] in
             Task { @MainActor [weak self] in
                 self?.applyExternalPreferences()
             }
+        }
+    }
+
+    private func scheduleDebouncedReload() {
+        dbReloadTask?.cancel()
+        dbReloadTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.refreshFromStore()
         }
     }
 
@@ -511,6 +542,7 @@ final class FerroMemoriesAppModel {
         if selectedOverviewAtomId == nil { selectedOverviewAtomId = store.atoms.first?.id }
         if selectedAirlockHash == nil { selectedAirlockHash = store.airlockQueue.first?.atomHash }
         runSearch()
+        syncCoreState()
         onTrayChanged?()
     }
 
@@ -877,6 +909,12 @@ final class FerroMemoriesAppModel {
 
     func testRing0EgressBlock() {
         let ep = MemoryAtom(id: "r0_live_test", kind: .openThread, title: "Raw Ring 0 local episode", summary: "Unreviewed terminal turn", vaultId: "personal", ring: .ring0Subconscious)
+        sendCoreCommand([
+            "op": "synapse_validate",
+            "ring": "0",
+            "vault": ep.vaultId,
+            "title": ep.title,
+        ])
         do {
             _ = try SynapseAirlock.prepareEnvelope(atom: ep, channel: workingContext.repoSlug)
             ring0TestFeedback = "Unexpected allow"
@@ -1088,6 +1126,12 @@ final class FerroMemoriesAppModel {
             branch: workingContext.branch,
             harness: "desktop"
         )
+        sendCoreCommand([
+            "op": "route_explain",
+            "path": simulatorPath,
+            "branch": workingContext.branch,
+            "harness": "desktop",
+        ])
     }
 
     func beginEditRule(_ rule: RouteRule) {
@@ -1163,6 +1207,7 @@ final class FerroMemoriesAppModel {
         store.activeEmbedderId = id
         persistPreferencesIfReady()
         sendCoreCommand(["op": "select", "id": "embedder", "value": id])
+        syncCoreState()
     }
 
     func rescanHarnesses() {
@@ -1800,7 +1845,7 @@ final class FerroMemoriesAppModel {
         return "Plugin Lockstep: v\(FerroMemoriesConstants.version) (\(matching)/\(checked) manifests)"
     }
 
-    private static func loadHelpLlmsText(repoRoot: URL?) -> String {
+    nonisolated private static func loadHelpLlmsText(repoRoot: URL?) -> String {
         var candidates: [String] = []
         if let res = Bundle.main.resourceURL?.appendingPathComponent("ferro-memories").path {
             candidates.append(res)
@@ -1859,7 +1904,23 @@ final class FerroMemoriesAppModel {
         }
     }
 
+    private func syncCoreState() {
+        let st = store.statusSnapshot()
+        sendCoreJSON([
+            "op": "sync_state",
+            "atoms_count": st.atomsCount,
+            "airlock_pending": st.airlockPendingCount,
+            "episodes_count": st.episodesCount,
+            "redactions_applied": st.redactionsApplied,
+            "embedder_tier": st.activeEmbedder,
+        ])
+    }
+
     private func sendCoreCommand(_ dict: [String: String]) {
+        sendCoreJSON(dict)
+    }
+
+    private func sendCoreJSON(_ dict: [String: Any]) {
         guard let stdin = coreStdin,
               let data = try? JSONSerialization.data(withJSONObject: dict),
               var line = String(data: data, encoding: .utf8) else { return }
