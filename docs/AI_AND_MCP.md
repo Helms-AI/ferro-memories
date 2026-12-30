@@ -29,7 +29,7 @@ FerroMemories never forces a giant download or proprietary API key. It probes th
   - `acp-harness` — Delegates idle consolidation to an existing detected ACP harness (`opencode`, `claude`, `codex`).
   - Configurable schedule: `Idle on AC (Recommended)`, `Nightly 02:00`, `Manual Only`, or `Deterministic Only (Off)`.
 
-## 3. Universal Harness Plugin (`ferro-memories@helms-ai`)
+## 3. Universal Harness Plugin (`ferro-memories@ferro`)
 
 All 5 plugin manifests stay in strict `0.1.0` SemVer lockstep with `VERSION` and `src/core/version.ferro`:
 

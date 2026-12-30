@@ -3,7 +3,7 @@ name: ferro-memories
 description: Local-first cross-harness cognitive memory and collective Synapse mesh. Use for bounded-token recall (`briefing`, `search`, `get`, `why`, `fix`), storing verified fixes (`remember`, `supersede`, `pin`, `forget`), graduating recurring gotchas to Rulebook (`graduate`), simulating routing (`route-explain`), running REM sleep (`sleep`), and managing Ring 1-3 Synapse airlock (`synapse`).
 ---
 
-# FerroMemories (`ferro-memories@helms-ai`)
+# FerroMemories (`ferro-memories@ferro`)
 
 ## Progressive Disclosure Rubric (Zero Context-Window Tax)
 

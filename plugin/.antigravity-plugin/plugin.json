@@ -6,6 +6,7 @@
   "repository": "https://github.com/Helms-AI/ferro-memories",
   "homepage": "https://github.com/Helms-AI/ferro-memories",
   "displayName": "Ferro Memories",
+  "logo": "assets/icon.png",
   "skills": [
     "./skills"
   ]

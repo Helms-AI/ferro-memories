@@ -95,9 +95,14 @@ else
     SIGN_ID="$(printf '%s\n' "$IDENTITIES" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)"
   fi
   if [ -z "$SIGN_ID" ]; then
-    echo "ERROR: no valid Developer ID Application signing identity found in keychain." >&2
-    echo "Install \"$DEFAULT_SIGN_ID\" or explicitly set FERRO_SIGN_IDENTITY=- for headless CI." >&2
-    exit 1
+    if [ "${GITHUB_ACTIONS:-}" = "true" ] || [ "${CI:-}" = "true" ]; then
+      echo "    CI environment without Developer ID certificate; using ad-hoc signing."
+      SIGN_ID="-"
+    else
+      echo "ERROR: no valid Developer ID Application signing identity found in keychain." >&2
+      echo "Install \"$DEFAULT_SIGN_ID\" or explicitly set FERRO_SIGN_IDENTITY=- for headless CI." >&2
+      exit 1
+    fi
   fi
 fi
 

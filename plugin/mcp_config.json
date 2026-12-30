@@ -1,8 +1,9 @@
 {
   "mcpServers": {
-    "ferro-memories": {
-      "command": "./runtime/ferro-memories",
+    "memories": {
+      "command": "/usr/bin/env",
       "args": [
+        "${PLUGIN_ROOT}/runtime/ferro-memories",
         "mcp"
       ]
     }
