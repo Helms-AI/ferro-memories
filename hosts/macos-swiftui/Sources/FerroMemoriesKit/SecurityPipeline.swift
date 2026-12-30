@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Security
 
 // MARK: - EIP GuardedPipeline, RedactorChain, DeadLetterSink & OS Keychain Secret Store
@@ -219,17 +220,43 @@ public final class RedactorChain: Sendable {
 public protocol SecretStoreProtocol: Sendable {
     func setSecret(_ value: String, account: String) throws
     func getSecret(account: String) -> String?
+    func hasSecret(account: String) -> Bool
     func deleteSecret(account: String)
+}
+
+public extension SecretStoreProtocol {
+    func hasSecret(account: String) -> Bool {
+        getSecret(account: account) != nil
+    }
 }
 
 public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable {
     private let service: String
+    private let useInMemory: Bool
+    private static let testStorage = OSAllocatedUnfairLock(initialState: [String: String]())
+
+    private static var shouldUseInMemoryFallback: Bool {
+        let env = ProcessInfo.processInfo.environment
+        if env["FERRO_MEMORIES_KEYCHAIN_IN_MEMORY"] == "1" { return true }
+        if env["XCTestConfigurationFilePath"] != nil { return true }
+        return NSClassFromString("XCTestCase") != nil
+    }
 
     public init(service: String = "ai.helms.ferromemories") {
         self.service = service
+        self.useInMemory = Self.shouldUseInMemoryFallback
+    }
+
+    private func storageKey(_ account: String) -> String {
+        "\(service)::\(account)"
     }
 
     public func setSecret(_ value: String, account: String) throws {
+        if useInMemory {
+            let key = storageKey(account)
+            Self.testStorage.withLock { $0[key] = value }
+            return
+        }
         deleteSecret(account: account)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -241,7 +268,28 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         SecItemAdd(query as CFDictionary, nil)
     }
 
+    /// Checks whether an item exists via metadata attributes only (`kSecReturnAttributes: true`),
+    /// avoiding decryption / Keychain ACL password prompts during UI status checks.
+    public func hasSecret(account: String) -> Bool {
+        if useInMemory {
+            let key = storageKey(account)
+            return Self.testStorage.withLock { $0[key] != nil }
+        }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+
     public func getSecret(account: String) -> String? {
+        if useInMemory {
+            let key = storageKey(account)
+            return Self.testStorage.withLock { $0[key] }
+        }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -258,6 +306,11 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
     }
 
     public func deleteSecret(account: String) {
+        if useInMemory {
+            let key = storageKey(account)
+            Self.testStorage.withLock { _ = $0.removeValue(forKey: key) }
+            return
+        }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

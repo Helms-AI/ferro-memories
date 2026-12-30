@@ -1243,7 +1243,7 @@ public struct ByoCloudSyncTransport: SynapseTransportProtocol {
                 latencyMs: 0.1
             )
         case .webDAV(let baseURL, _, let pwAcct):
-            let hasKey = secretStore.getSecret(account: pwAcct) != nil
+            let hasKey = secretStore.hasSecret(account: pwAcct)
             return TransportHealthStatus(
                 transport: .byoCloud,
                 healthy: hasKey,
@@ -1252,7 +1252,7 @@ public struct ByoCloudSyncTransport: SynapseTransportProtocol {
                 latencyMs: 0.1
             )
         case .s3Compatible(let ep, let bucket, _, let akAcct, let skAcct, _):
-            let ok = secretStore.getSecret(account: akAcct) != nil && secretStore.getSecret(account: skAcct) != nil
+            let ok = secretStore.hasSecret(account: akAcct) && secretStore.hasSecret(account: skAcct)
             return TransportHealthStatus(
                 transport: .byoCloud,
                 healthy: ok,

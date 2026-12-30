@@ -104,7 +104,7 @@ public enum SmartAutoDetect {
             : "Downloaded: \(coreMlDownloaded.map(\.id).joined(separator: ", "))"
 
         let byoKeyCount = ByoApiVendor.allCases.filter {
-            KeychainSecretStore().getSecret(account: $0.keychainAccount) != nil
+            KeychainSecretStore().hasSecret(account: $0.keychainAccount)
         }.count
         let byoDetail = byoKeyCount > 0
             ? "\(byoKeyCount) provider key(s) configured in macOS Keychain"

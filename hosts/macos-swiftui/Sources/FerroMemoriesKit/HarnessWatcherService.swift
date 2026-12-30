@@ -724,7 +724,11 @@ public enum LaunchAgentHelper {
     ) -> String {
         let escapedBin = xmlEscape(binaryPath)
         let escapedLabel = xmlEscape(label)
-        let safeInterval = max(5, intervalSeconds)
+        let throttle = max(5, min(60, intervalSeconds))
+        let logPath = xmlEscape(
+            FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".ferro-memories/watch.log").path
+        )
         return """
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -744,10 +748,14 @@ public enum LaunchAgentHelper {
                 <key>SuccessfulExit</key>
                 <false/>
             </dict>
-            <key>StartInterval</key>
-            <integer>\(safeInterval)</integer>
+            <key>ThrottleInterval</key>
+            <integer>\(throttle)</integer>
             <key>ProcessType</key>
             <string>Background</string>
+            <key>StandardOutPath</key>
+            <string>\(logPath)</string>
+            <key>StandardErrorPath</key>
+            <string>\(logPath)</string>
         </dict>
         </plist>
         """

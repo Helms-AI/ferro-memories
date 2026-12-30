@@ -104,18 +104,28 @@ fi
 echo "    Signing identity: $SIGN_ID"
 if [ "$SIGN_ID" = "-" ]; then
   echo "    WARNING: explicit ad-hoc signing requested (headless CI mode); skipping timestamp and Developer ID assertions."
-  codesign --force --options runtime --timestamp=none --sign "$SIGN_ID" "$CORE_BIN"
-  codesign --force --options runtime --timestamp=none --sign "$SIGN_ID" "$CLI_RUNTIME"
+  codesign --force --options runtime --timestamp=none --identifier ai.helms.ferromemories.core --sign "$SIGN_ID" "$CORE_BIN"
+  codesign --force --options runtime --timestamp=none --identifier ai.helms.ferromemories.cli --sign "$SIGN_ID" "$CLI_RUNTIME"
   codesign --force --options runtime --timestamp=none --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$APP"
 else
-  codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$CORE_BIN"
-  codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$CLI_RUNTIME"
-  codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$APP"
+  TEAM_ID="$(printf '%s\n' "$SIGN_ID" | sed -n 's/.*(\([A-Z0-9]*\))/\1/p' | head -n 1)"
+  if [ -n "$TEAM_ID" ]; then
+    SHARED_DR="designated => (identifier \"ai.helms.ferromemories\" or identifier \"ai.helms.ferromemories.cli\") and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = ${TEAM_ID}"
+    codesign --force --options runtime --timestamp --identifier ai.helms.ferromemories.core --sign "$SIGN_ID" "$CORE_BIN"
+    codesign --force --options runtime --timestamp --identifier ai.helms.ferromemories.cli -r="$SHARED_DR" --sign "$SIGN_ID" "$CLI_RUNTIME"
+    codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" -r="$SHARED_DR" --sign "$SIGN_ID" "$APP"
+  else
+    codesign --force --options runtime --timestamp --identifier ai.helms.ferromemories.core --sign "$SIGN_ID" "$CORE_BIN"
+    codesign --force --options runtime --timestamp --identifier ai.helms.ferromemories.cli --sign "$SIGN_ID" "$CLI_RUNTIME"
+    codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$APP"
+  fi
 fi
 
 echo "    Verifying signatures..."
 codesign --verify --deep --strict --verbose=2 "$APP"
 codesign --verify --strict --verbose=2 "$CLI_RUNTIME"
+codesign -d -r - "$APP"
+codesign -d -r - "$CLI_RUNTIME"
 
 SIGN_INFO="$(codesign -dvv "$APP" 2>&1)"
 printf '%s\n' "$SIGN_INFO"

@@ -681,4 +681,15 @@ final class ProductionStorageTests: XCTestCase {
         let codexUUID = URL(fileURLWithPath: "/Users/dev/.codex/sessions/2026/b7a8b366-1b1a-485d-aea0-66dbdcaa62e5/rollout.jsonl")
         XCTAssertEqual(HarnessWatcherService.inferRepoSlug(from: codexUUID, harnessId: "codex"), "")
     }
+
+    func testKeychainSecretStoreHasSecretAndInMemoryGuardUnderXCTest() throws {
+        let store = KeychainSecretStore(service: "ai.helms.ferromemories.unittest")
+        let acct = "probe.api.key"
+        XCTAssertFalse(store.hasSecret(account: acct))
+        try store.setSecret("synthetic_test_val_1234", account: acct)
+        XCTAssertTrue(store.hasSecret(account: acct))
+        XCTAssertEqual(store.getSecret(account: acct), "synthetic_test_val_1234")
+        store.deleteSecret(account: acct)
+        XCTAssertFalse(store.hasSecret(account: acct))
+    }
 }

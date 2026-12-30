@@ -51,3 +51,16 @@ Known upstream `ferro-ui` v0.3.0 gaps / bugs recorded from read-only audit (`#7`
 | **Trap 4 — Context-Window Tax** | Strict `--budget-tokens` whole-card packing, `0` truncated cards | **PASS** (`fm_04`) | **PASS** (`used_tokens <= 160`, `truncated_cards == 0`) |
 | **Trap 5 — Secret, Vault & Ring-0 Isolation** | Zero secret bytes, isolated vault isolation, `E_RING_VIOLATION`, `vector_bytes_omitted: true` | **PASS** (`fm_05`, `fm_07`) | **PASS** (`test_trap5...`, raw `.db` byte scan) |
 | **Trust Plasticity & Rulebook `graduate`** | Trust hierarchy, pinning, canonical `.rules/` YAML frontmatter | **PASS** (`fm_06`) | **PASS** (`graduate` verb wired in CLI/MCP) |
+
+## 5. Operationalization, Signing & Pre-Release Gate (`2026-12-30`)
+
+| Artifact / Gate | Status | Measured Evidence |
+| :--- | :---: | :--- |
+| `dist/FerroMemories-0.1.0-arm64.dmg` | **SIGNED (Notary Pending)** | **`3.8 MB`**, `Developer ID Application: RYAN MATTHEW HELMS (VARU69VXYA)`, SHA-256 in `dist/SHA256SUMS.txt` (`ed87aaf4...`). Script ready: [package-dmg.sh](../scripts/package-dmg.sh) |
+| Shared-DR Keychain Access (App + CLI) | **PASS (0 Prompts)** | Both `ai.helms.ferromemories` and `ai.helms.ferromemories.cli` share Developer ID DR (`subject.OU = VARU69VXYA`); `hasSecret()` uses `kSecReturnAttributes` only; `XCTest` auto-guards to in-memory |
+| `swift test --package-path hosts/macos-swiftui` | **PASS** | **`34/34` tests passed** (`FerroMemoriesKitTests`: 7, `IntelAndSynapseTests`: 10, `ProductionStorageTests`: 12, `FerroMemoriesCliTests`: 5) |
+| `ferro-ui` `HEAD` (`53eeb7d`, PR #68) Compatibility | **PASS** | `ferro check --json .` `ok: true`, `ferro test .` **`8/8`**, 3-target builds `133K` / `169K` / `163K` |
+| Local Install & Harnesses | **LIVE** | `/Applications/FerroMemories.app` + `~/.local/bin/ferro-memories` installed & verified; Antigravity, Claude Code, Codex CLI wired with `.ferro-backup-*.bak`; MCP stdio `20` tools OK |
+| LaunchAgent `ai.helms.ferromemories.watch` | **RUNNING** | `state = running`, PID `55462`, `last exit code = (never exited)`, `0` `<SYSTEM_MESSAGE>` wrapper atoms |
+| 2-Node Git Synapse Roundtrip | **PASS** | `push` (1 envelope, `vector_bytes_omitted: true`) -> `pull` (1 envelope verified) + Ring-0 blocked (`E_RING_VIOLATION`) |
+| Multi-OS CI & Release Workflows | **READY** | `.github/workflows/ci.yml` (`macos-15`, `ubuntu-24.04-arm`, `windows-latest`) & `.github/workflows/release.yml` valid YAML |

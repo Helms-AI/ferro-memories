@@ -65,6 +65,38 @@ if cmd == "tui" && TuiRunner.isInteractiveTTY && parsed.flags["json"] != "true" 
     exit(0)
 }
 
+if cmd == "install-harness" || cmd == "uninstall-harness" {
+    guard let targetId = parsed.positional.first ?? parsed.flags["target"], !targetId.isEmpty else {
+        print("{\"ok\":false,\"schema_version\":1,\"error\":{\"code\":\"E_MISSING_TARGET\",\"message\":\"Usage: ferro-memories \(cmd) <harness-id> [--command <path>] [--skill <path>]\"}}")
+        exit(1)
+    }
+    do {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        if cmd == "install-harness" {
+            let opts = HarnessInstallOptions(
+                includeMcp: parsed.flags["no_mcp"] != "true",
+                includeSkill: parsed.flags["no_skill"] != "true",
+                includePrimingHook: parsed.flags["no_hook"] != "true",
+                serverCommand: parsed.flags["command"] ?? "",
+                skillSourceURL: parsed.flags["skill"].map { URL(fileURLWithPath: $0) }
+            )
+            let res = try HarnessInstaller.install(harnessId: targetId, options: opts)
+            let data = try enc.encode(res)
+            print(String(data: data, encoding: .utf8) ?? "{\"ok\":true}")
+        } else {
+            let res = try HarnessInstaller.uninstall(harnessId: targetId)
+            let data = try enc.encode(res)
+            print(String(data: data, encoding: .utf8) ?? "{\"ok\":true}")
+        }
+        exit(0)
+    } catch {
+        let msg = error.localizedDescription.replacingOccurrences(of: "\"", with: "\\\"")
+        print("{\"ok\":false,\"schema_version\":1,\"error\":{\"code\":\"E_HARNESS_INSTALL\",\"message\":\"\(msg)\"}}")
+        exit(1)
+    }
+}
+
 if cmd == "watch"
     && parsed.flags["install_launch_agent"] != "true"
     && parsed.flags["uninstall_launch_agent"] != "true"

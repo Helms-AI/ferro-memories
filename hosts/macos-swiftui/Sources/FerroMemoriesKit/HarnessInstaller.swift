@@ -15,7 +15,7 @@ public struct HarnessInstallOptions: Sendable, Equatable {
         includeMcp: Bool = true,
         includeSkill: Bool = true,
         includePrimingHook: Bool = true,
-        serverCommand: String = "ferro-memories",
+        serverCommand: String = "",
         serverArgs: [String] = ["mcp"],
         skillSourceURL: URL? = nil,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -23,7 +23,9 @@ public struct HarnessInstallOptions: Sendable, Equatable {
         self.includeMcp = includeMcp
         self.includeSkill = includeSkill
         self.includePrimingHook = includePrimingHook
-        self.serverCommand = serverCommand
+        self.serverCommand = serverCommand.isEmpty
+            ? HarnessInstaller.resolveDefaultServerCommand(homeDirectory: homeDirectory)
+            : serverCommand
         self.serverArgs = serverArgs
         self.skillSourceURL = skillSourceURL
         self.homeDirectory = homeDirectory
@@ -57,6 +59,23 @@ public enum HarnessInstallerError: Error, Sendable, Equatable, LocalizedError {
 
 public enum HarnessInstaller {
     public static let serverKey = "ferro-memories"
+
+    /// Resolves the absolute path to the installed `ferro-memories` CLI/MCP binary so GUI harnesses
+    /// without `~/.local/bin` in `PATH` can launch it reliably.
+    public static func resolveDefaultServerCommand(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> String {
+        let fm = FileManager.default
+        let candidates = [
+            homeDirectory.appendingPathComponent(".local/bin/ferro-memories").path,
+            "/opt/homebrew/bin/ferro-memories",
+            "/usr/local/bin/ferro-memories",
+        ]
+        for path in candidates where fm.isExecutableFile(atPath: path) {
+            return path
+        }
+        return "ferro-memories"
+    }
 
     public struct HarnessLayout: Sendable {
         public let id: String
