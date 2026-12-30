@@ -3,6 +3,14 @@ import FerroMemoriesKit
 import Foundation
 import Observation
 
+public enum OverviewTab: String, CaseIterable, Identifiable, Sendable {
+    case assistant = "Assistant"
+    case memories = "Memories"
+    case health = "Health & Priming"
+
+    public var id: String { rawValue }
+}
+
 public enum AppPillar: String, CaseIterable, Identifiable, Sendable {
     case overview = "brain_overview"
     case graph = "knowledge_graph"
@@ -166,7 +174,13 @@ final class FerroMemoriesAppModel {
     var statusBanner: String = ""
 
     // Overview + Remember / Edit / Supersede / Forget Atom CRUD
-    var overviewKindFilter: String = "All"
+    var overviewTab: OverviewTab = .assistant
+    var memoriesPage: Int = 0
+    var overviewKindFilter: String = "All" {
+        didSet {
+            if memoriesPage != 0 { memoriesPage = 0 }
+        }
+    }
     var selectedOverviewAtomId: String?
     var showRememberSheet: Bool = false
     var rememberTitle: String = ""
@@ -248,6 +262,18 @@ final class FerroMemoriesAppModel {
     var activePolicyRevision: PolicyRevisionRecord?
     var policyHistory: [PolicyRevisionRecord] = []
     var lastTuningEvaluation: AdaptiveTuningEvaluation?
+
+    // Front-and-Center Streaming Intelligence Console & Filtered Live Hippocampus
+    var consoleMessages: [IntelligenceConsoleMessage] = []
+    var consoleInput: String = ""
+    var isConsoleStreaming: Bool = false
+    var consoleAutoScrollTick: Int = 0
+    var hippocampusFilter: HippocampusFilterMode = .importantOnly
+    private var knownAtomIds: Set<String> = []
+    private var knownIngestIds: Set<String> = []
+    private var knownQuarantineCount: Int = 0
+    private var knownPolicyRevision: Int = 0
+    private var consoleStreamTask: Task<Void, Never>?
 
     // Synapse Mesh, Pairing QR & 5 Transports
     var selectedAirlockHash: String?
@@ -388,6 +414,11 @@ final class FerroMemoriesAppModel {
         self.adaptiveTelemetry = AdaptiveEngineController.analyzeTelemetry(store: brainStore)
         self.activePolicyRevision = brainStore.activePolicyRevision()
         self.policyHistory = brainStore.policyRevisionHistory(limit: 20)
+        self.knownAtomIds = Set(brainStore.atoms.map(\.id))
+        self.knownIngestIds = Set(self.liveIngestEvents.map(\.id))
+        self.knownQuarantineCount = self.quarantinedAtoms.count
+        self.knownPolicyRevision = self.activePolicyRevision?.revision ?? 0
+        self.consoleMessages = MemoryDialogueEngine.buildInitialBriefing(store: brainStore)
 
         self.coreMlStatusText = Self.describeCoreMlStatus(modelId: coreMlModel)
         self.pluginLockstepLabel = Self.detectPluginLockstepLabel(repoRoot: resolvedRepo)
@@ -459,6 +490,16 @@ final class FerroMemoriesAppModel {
 
     var isTrayActive: Bool {
         isSyncing || status.airlockPendingCount > 0
+    }
+
+    var filteredHippocampusResult: (items: [HippocampusDisplayItem], hiddenNoiseCount: Int) {
+        _ = dataRevision
+        return MemoryDialogueEngine.filterHippocampusItems(
+            store: store,
+            ingestEvents: liveIngestEvents,
+            filter: hippocampusFilter,
+            limit: 25
+        )
     }
 
     var visibleOverviewAtoms: [MemoryAtom] {
@@ -534,6 +575,8 @@ final class FerroMemoriesAppModel {
         dbReloadTask = nil
         auditReloadTask?.cancel()
         auditReloadTask = nil
+        consoleStreamTask?.cancel()
+        consoleStreamTask = nil
         watcher.setOnSyncComplete(nil)
         watcher.stopWatching()
         sleepTask?.cancel()
@@ -616,6 +659,24 @@ final class FerroMemoriesAppModel {
         adaptiveTelemetry = AdaptiveEngineController.analyzeTelemetry(store: store)
         activePolicyRevision = store.activePolicyRevision()
         policyHistory = store.policyRevisionHistory(limit: 20)
+        let deltas = MemoryDialogueEngine.narrateLiveDelta(
+            previousAtomIds: knownAtomIds,
+            previousIngestIds: knownIngestIds,
+            previousQuarantineCount: knownQuarantineCount,
+            previousPolicyRevision: knownPolicyRevision,
+            store: store
+        )
+        if !deltas.isEmpty {
+            consoleMessages.append(contentsOf: deltas)
+            if consoleMessages.count > 80 {
+                consoleMessages.removeFirst(consoleMessages.count - 80)
+            }
+            consoleAutoScrollTick += 1
+        }
+        knownAtomIds = Set(store.atoms.map(\.id))
+        knownIngestIds = Set(liveIngestEvents.map(\.id))
+        knownQuarantineCount = quarantinedAtoms.count
+        knownPolicyRevision = activePolicyRevision?.revision ?? 0
         if selectedOverviewAtomId == nil { selectedOverviewAtomId = store.atoms.first?.id }
         if selectedAirlockHash == nil { selectedAirlockHash = store.airlockQueue.first?.atomHash }
         runSearch()
@@ -919,7 +980,26 @@ final class FerroMemoriesAppModel {
 
     // MARK: - Adaptive Engine, Feedback & Hygiene Actions
 
+    private func appendAssistantAction(
+        headline: String,
+        body: String,
+        tag: String,
+        citations: [CitedMemoryRef] = []
+    ) {
+        consoleMessages.append(MemoryDialogueEngine.makeAssistantAction(
+            headline: headline,
+            body: body,
+            tag: tag,
+            citations: citations
+        ))
+        if consoleMessages.count > 80 {
+            consoleMessages.removeFirst(consoleMessages.count - 80)
+        }
+        consoleAutoScrollTick += 1
+    }
+
     func submitAtomFeedback(atomId: String, rating: String, quarantine: Bool = false) {
+        let atomTitle = store.getAtom(id: atomId)?.title ?? atomId
         let ok = AdaptiveEngineController.applyFeedback(
             store: store,
             atomId: atomId,
@@ -931,6 +1011,19 @@ final class FerroMemoriesAppModel {
             statusBanner = rating == "noise"
                 ? (quarantine ? "Marked as noise & quarantined" : "Marked as noise")
                 : "Marked helpful — synaptic weight reinforced"
+            if rating == "helpful" {
+                appendAssistantAction(
+                    headline: "Reinforced memory weight",
+                    body: "Marked \"\(atomTitle)\" as helpful and increased its synaptic weight for future recall.",
+                    tag: "feedback"
+                )
+            } else if !quarantine {
+                appendAssistantAction(
+                    headline: "Marked atom as noise",
+                    body: "Lowered salience for \"\(atomTitle)\" and updated feedback signals.",
+                    tag: "feedback"
+                )
+            }
             recordAudit(command: "memories_feedback", atomId: atomId, detail: "rating=\(rating) quarantine=\(quarantine)", ok: true)
             if quarantine && selectedOverviewAtomId == atomId {
                 selectedOverviewAtomId = store.atoms.first?.id
@@ -945,6 +1038,13 @@ final class FerroMemoriesAppModel {
         statusBanner = eval.applied
             ? "Applied policy revision #\(eval.newRevision) (\(eval.adjustments.count) adjustment(s))"
             : eval.rationale
+        if !eval.applied {
+            appendAssistantAction(
+                headline: "Evaluated engine policy",
+                body: eval.rationale,
+                tag: "thought"
+            )
+        }
         recordAudit(command: "memories_tune", detail: eval.rationale, ok: !eval.rolledBack)
         refreshFromStore()
     }
@@ -956,6 +1056,13 @@ final class FerroMemoriesAppModel {
         }
         try? store.setPolicyFrozen(!currentFrozen)
         statusBanner = !currentFrozen ? "Auto-tuning frozen" : "Auto-tuning resumed"
+        appendAssistantAction(
+            headline: !currentFrozen ? "Auto-tuning frozen" : "Auto-tuning resumed",
+            body: !currentFrozen
+                ? "I will hold the current policy weights steady until you resume auto-tuning."
+                : "I will continue shadow-evaluating bounded policy adjustments during idle cycles.",
+            tag: "policy"
+        )
         recordAudit(command: "memories_tune", detail: "frozen=\(!currentFrozen)", ok: true)
         refreshFromStore()
     }
@@ -963,6 +1070,11 @@ final class FerroMemoriesAppModel {
     func rollbackPolicyRevision() {
         if let restored = AdaptiveEngineController.rollback(store: store) {
             statusBanner = "Rolled back to policy revision #\(restored.revision)"
+            appendAssistantAction(
+                headline: "Rolled back engine to Rev #\(restored.revision)",
+                body: "Restored the previous verified policy revision and its bounded weights.",
+                tag: "policy"
+            )
             recordAudit(command: "memories_tune", detail: "rollback -> rev #\(restored.revision)", ok: true)
         } else {
             statusBanner = "No earlier policy revision available"
@@ -982,6 +1094,13 @@ final class FerroMemoriesAppModel {
     func runHygieneMergeDuplicates() {
         let merged = MemoryHygieneEngine.mergeNearDuplicates(store: store)
         statusBanner = merged > 0 ? "Merged \(merged) near-duplicate atom(s)" : "No duplicate clusters found"
+        if merged > 0 {
+            appendAssistantAction(
+                headline: "Merged \(merged) near-duplicate atom(s)",
+                body: "Folded redundant memories into canonical entries while preserving provenance.",
+                tag: "hygiene"
+            )
+        }
         recordAudit(command: "memories_hygiene", detail: "merged=\(merged)", ok: true)
         refreshFromStore()
     }
@@ -1012,8 +1131,139 @@ final class FerroMemoriesAppModel {
     func runStorageMaintenanceNow() {
         let maint = store.runMaintenance(optimizeFts: true, checkpointWal: true)
         statusBanner = String(format: "DB optimized (FTS5=%@, WAL=%@) in %.1f ms", maint.optimizedFts ? "ok" : "skip", maint.walCheckpointed ? "ok" : "skip", maint.durationMs)
+        appendAssistantAction(
+            headline: "Optimized local memory index",
+            body: String(format: "FTS5 optimize=%@, WAL checkpoint=%@ completed in %.1f ms.", maint.optimizedFts ? "ok" : "skip", maint.walCheckpointed ? "ok" : "skip", maint.durationMs),
+            tag: "maintenance"
+        )
         recordAudit(command: "memories_tune", detail: "maintenance durationMs=\(String(format: "%.1f", maint.durationMs))", ok: true)
         refreshFromStore()
+    }
+
+    // MARK: - Intelligence Engine Streaming Learning & Chat Console Actions
+
+    func sendConsoleMessage(_ overrideText: String? = nil) {
+        let raw = (overrideText ?? consoleInput).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        if overrideText == nil {
+            consoleInput = ""
+        }
+        consoleStreamTask?.cancel()
+
+        consoleMessages.append(IntelligenceConsoleMessage(
+            role: .user,
+            headline: "",
+            body: raw,
+            intentTag: "prompt"
+        ))
+        consoleAutoScrollTick += 1
+
+        let vault = activeLens == .isolated ? "isolated-client" : rememberVault
+        let response = MemoryDialogueEngine.answer(
+            question: raw,
+            store: store,
+            context: workingContext,
+            lens: activeLens,
+            activeVault: vault
+        )
+
+        let msgId = "msg_\(UUID().uuidString.prefix(10).lowercased())"
+        consoleMessages.append(IntelligenceConsoleMessage(
+            id: msgId,
+            role: .engine,
+            headline: response.headline,
+            body: "",
+            citations: response.citations,
+            intentTag: response.intentTag,
+            isStreaming: true,
+            suggestedAction: response.suggestedAction
+        ))
+        isConsoleStreaming = true
+        consoleAutoScrollTick += 1
+
+        let activeStore = store
+        let citations = response.citations
+        let fallbackText = response.body
+        let shouldTryOllama = !citations.isEmpty
+            && response.intentTag == QueryIntent.conceptualDesign.rawValue
+
+        consoleStreamTask = Task { @MainActor [weak self] in
+            var streamedAny = false
+            if shouldTryOllama {
+                let modelBox = self
+                streamedAny = await MemoryDialogueEngine.streamOllamaRefinement(
+                    question: raw,
+                    citations: citations,
+                    store: activeStore,
+                    onChunk: { @Sendable chunk in
+                        Task { @MainActor in
+                            guard let idx = modelBox?.consoleMessages.firstIndex(where: { $0.id == msgId }) else { return }
+                            modelBox?.consoleMessages[idx].body += chunk
+                            modelBox?.consoleAutoScrollTick += 1
+                        }
+                    }
+                )
+            }
+            if Task.isCancelled {
+                self?.isConsoleStreaming = false
+                return
+            }
+            if !streamedAny {
+                let words = fallbackText.split(separator: " ", omittingEmptySubsequences: false)
+                var buffer = ""
+                let stride = max(3, words.count / 12)
+                var i = 0
+                while i < words.count {
+                    if Task.isCancelled { break }
+                    let end = min(words.count, i + stride)
+                    let slice = words[i..<end].joined(separator: " ")
+                    buffer += (buffer.isEmpty ? "" : " ") + slice
+                    if let idx = self?.consoleMessages.firstIndex(where: { $0.id == msgId }) {
+                        self?.consoleMessages[idx].body = buffer
+                        self?.consoleAutoScrollTick += 1
+                    }
+                    i = end
+                    try? await Task.sleep(nanoseconds: 14_000_000)
+                }
+                if let idx = self?.consoleMessages.firstIndex(where: { $0.id == msgId }) {
+                    self?.consoleMessages[idx].body = fallbackText
+                }
+            }
+            if let self, let idx = self.consoleMessages.firstIndex(where: { $0.id == msgId }) {
+                self.consoleMessages[idx].isStreaming = false
+                self.isConsoleStreaming = false
+                self.consoleAutoScrollTick += 1
+            }
+        }
+    }
+
+    func selectCitedMemory(_ atomId: String) {
+        selectedOverviewAtomId = atomId
+        overviewTab = .memories
+        _ = store.reinforceAtom(id: atomId)
+        store.recordUsageSignal(UsageSignalRecord(surface: "ui_chat", eventType: "get", atomId: atomId))
+        statusBanner = "Expanded cited memory"
+        refreshFromStore()
+    }
+
+    func executeConsoleSuggestedAction(_ action: String) {
+        switch action {
+        case "quarantine_noise":
+            runHygieneQuarantineNoise()
+        case "run_tune":
+            runAdaptiveTuneNow()
+        case "optimize_db":
+            runStorageMaintenanceNow()
+        default:
+            break
+        }
+    }
+
+    func clearConsoleMessages() {
+        consoleStreamTask?.cancel()
+        isConsoleStreaming = false
+        consoleMessages = MemoryDialogueEngine.buildInitialBriefing(store: store)
+        consoleAutoScrollTick += 1
     }
 
     func graduateAtom(_ atomId: String) {
@@ -1091,11 +1341,17 @@ final class FerroMemoriesAppModel {
     }
 
     func triggerRemSleep() {
-        lastSleepReport = store.runRemSleep(elapsedDays: 30)
+        let report = store.runRemSleep(elapsedDays: 30)
+        lastSleepReport = report
         powerState = SystemPowerMonitor.currentState()
         if selectedAirlockHash == nil { selectedAirlockHash = airlockQueue.first?.atomHash }
-        statusBanner = "REM Sleep finished in \(String(format: "%.1f", lastSleepReport?.durationMs ?? 0)) ms"
-        recordAudit(command: "memories_sleep", detail: "Deduped \(lastSleepReport?.duplicatesFolded ?? 0) · staged \(lastSleepReport?.airlockStaged ?? 0)", ok: true)
+        statusBanner = "REM Sleep finished in \(String(format: "%.1f", report.durationMs)) ms"
+        appendAssistantAction(
+            headline: "Completed REM Sleep consolidation",
+            body: String(format: "Folded %d duplicate(s), pruned %d atom(s), staged %d for Airlock in %.1f ms.", report.duplicatesFolded, report.atomsPruned, report.airlockStaged, report.durationMs),
+            tag: "sleep"
+        )
+        recordAudit(command: "memories_sleep", detail: "Deduped \(report.duplicatesFolded) · staged \(report.airlockStaged)", ok: true)
         sendCoreCommand(["op": "action", "id": "run_sleep"])
         refreshFromStore()
     }

@@ -420,13 +420,19 @@ public enum HarnessWatcherService {
             }
 
             // User correction & normative multi-kind directive extraction (Decision / Architecture / Gotcha / Preference)
-            if parsed.role == "user" || hasExplicitNormativePrefix(cleanedText) {
+            // Exclude tool_result payloads (Claude Code encodes them with role: "user") and huge file reads.
+            if !parsed.isToolResult && cleanedText.count <= 2000 && (parsed.role == "user" || hasExplicitNormativePrefix(cleanedText)) {
                 let isDirective = hasExplicitNormativePrefix(cleanedText)
                     || (parsed.role == "user" && isUserCorrection(cleanedText) && cleanedText.count >= 36)
                 if isDirective && !isDumpNoise {
                     let inferredKind = inferPromotedKind(title: cleanedText, text: cleanedText, errorSig: errSig)
                     let prefixLabel = inferredKind.rawValue
-                    let title = "\(prefixLabel): \(String(folded.prefix(72)))"
+                    var bodyForTitle = folded
+                    let lowerPrefix = "\(prefixLabel.lowercased()):"
+                    while bodyForTitle.lowercased().hasPrefix(lowerPrefix) {
+                        bodyForTitle = String(bodyForTitle.dropFirst(lowerPrefix.count)).trimmingCharacters(in: .whitespaces)
+                    }
+                    let title = "\(prefixLabel): \(String(bodyForTitle.prefix(72)))"
                     let adm = MemoryAdmissionClassifier.evaluate(
                         title: title,
                         summary: folded,
@@ -694,7 +700,10 @@ public enum HarnessWatcherService {
         let matches = rx.matches(in: text, options: [], range: NSRange(text.startIndex..<text.endIndex, in: text))
         for m in matches where m.numberOfRanges >= 2 {
             guard let r = Range(m.range(at: 1), in: text) else { continue }
-            let candidate = String(text[r])
+            var candidate = String(text[r])
+            if candidate.hasPrefix("a/") || candidate.hasPrefix("b/") {
+                candidate = String(candidate.dropFirst(2))
+            }
             if MemoryAdmissionClassifier.isCleanCitedPath(candidate) {
                 return candidate
             }

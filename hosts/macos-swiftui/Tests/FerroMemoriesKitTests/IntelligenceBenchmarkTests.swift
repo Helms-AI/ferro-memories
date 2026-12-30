@@ -279,6 +279,8 @@ final class IntelligenceBenchmarkTests: XCTestCase {
         let lines = [
             #"{"role":"user","content":"Decision: Sync Ed25519-signed BLAKE3 Merkle-DAG atoms instead of raw dense vectors across Synapse transports."}"#,
             #"{"role":"user","content":"Preference: Always create git worktrees under ~/.worktrees/<repo>/ and prune them immediately after PR merge."}"#,
+            #"{"role":"user","content":"Architecture: architecture: keep MCP strictly on stdio CLI delegation boundary so policy and audit trails match."}"#,
+            #"{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"1 # PRD 06 — Desktop, Web & TUI User Interface\n2 3 - **Product:** Ferro AI Studio\nPreference: Should NEVER promote from a Claude tool_result."}]}"#,
             #"{"role":"assistant","content":"Gotcha: URL.resolvingSymlinksInPath() strips /private from /private/var while FSEvents emits /private/var; use Darwin.realpath."}"#,
             #"{"role":"assistant","content":"Showing lines 1-320 of 790 import Darwin import Foundation"}"#,
             #"{"type":"function_call","name":"exec_command","arguments":"{\"command\":\"ferro test .\"}"}"#,
@@ -289,14 +291,17 @@ final class IntelligenceBenchmarkTests: XCTestCase {
         let turns = HarnessWatcherService.extractTurns(fromLines: lines, harnessId: "claude", repoSlug: "helms-ai/ferro-memories")
         let store = BrainStore(persistenceURL: nil, seedDemoData: false)
         let report = store.ingestSession(turns, headCommit: "abc1234", notify: false)
-        XCTAssertGreaterThanOrEqual(report.atomsPromoted, 4)
+        XCTAssertGreaterThanOrEqual(report.atomsPromoted, 5)
 
         let kinds = Set(store.atoms.map(\.kind))
         XCTAssertTrue(kinds.contains(.decision), "Expected Decision atom, got \(kinds)")
         XCTAssertTrue(kinds.contains(.preference), "Expected Preference atom, got \(kinds)")
+        XCTAssertTrue(kinds.contains(.architecture), "Expected Architecture atom, got \(kinds)")
         XCTAssertTrue(kinds.contains(.gotcha), "Expected Gotcha atom, got \(kinds)")
         XCTAssertTrue(kinds.contains(.fixPlaybook), "Expected FixPlaybook atom, got \(kinds)")
         XCTAssertFalse(store.atoms.contains(where: { $0.title.contains("Showing lines") }))
+        XCTAssertFalse(store.atoms.contains(where: { $0.title.contains("PRD 06") || $0.summary.contains("Should NEVER promote") }))
+        XCTAssertFalse(store.atoms.contains(where: { $0.title.lowercased().hasPrefix("architecture: architecture:") }))
     }
 
     func testDenseVectorCosineAndAdaptiveMultiHopGraphActivationInSearch() throws {
@@ -369,5 +374,115 @@ final class IntelligenceBenchmarkTests: XCTestCase {
         XCTAssertEqual(exp.queryIntent, QueryIntent.errorDebug.rawValue)
         XCTAssertEqual(exp.atomId, aErr.id)
         XCTAssertGreaterThan(exp.salience, 0.0)
+    }
+
+    func testMemoryDialogueEngineBriefingDeltaNarrationFilterAndGroundedQA() throws {
+        let dir = try makeTempDir("fm_dialogue")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrainStore(persistenceURL: dir.appendingPathComponent("brain.db"), seedDemoData: false)
+
+        // Empty store briefing is honest and onboarding-focused
+        let emptyBrief = MemoryDialogueEngine.buildInitialBriefing(store: store)
+        XCTAssertEqual(emptyBrief.count, 1)
+        XCTAssertEqual(emptyBrief[0].intentTag, "onboarding")
+
+        let prevAtoms = Set(store.atoms.map(\.id))
+        let prevIngest = Set(store.ingestEvents(limit: 40).map(\.id))
+
+        let good = try store.remember(MemoryAtom(
+            id: "dlg_g004",
+            kind: .fixPlaybook,
+            title: "Fix G004 digest mismatch in plugger.lock",
+            summary: "Recompute FIPS 180-4 SHA-256 digests in plugger.lock after editing provider source files.",
+            repoSlug: "helms-ai/ferro-memories",
+            citedPaths: ["plugger.lock"],
+            errorSig: "G004"
+        ))
+        let noise = try store.remember(MemoryAtom(
+            id: "dlg_noise",
+            kind: .fixPlaybook,
+            title: "VERIFIED FIX (EXIT_5): resolved in Package.swift",
+            summary: "[]",
+            repoSlug: "helms-ai/ferro-memories",
+            citedPaths: ["Package.swift"],
+            errorSig: "EXIT_5"
+        ))
+
+        let deltas = MemoryDialogueEngine.narrateLiveDelta(
+            previousAtomIds: prevAtoms,
+            previousIngestIds: prevIngest,
+            previousQuarantineCount: 0,
+            previousPolicyRevision: 0,
+            store: store
+        )
+        XCTAssertFalse(deltas.isEmpty)
+        XCTAssertEqual(deltas.first?.role, .learning)
+
+        // Live Hippocampus filtering defaults to usable non-noise items only
+        let noisyEv = IngestEvent(
+            harnessId: "codex",
+            sourcePath: "/tmp/rollout.jsonl",
+            repoSlug: "helms-ai/ferro-memories",
+            linesRead: 12,
+            bytesRead: 512,
+            episodesCount: 4,
+            fixesPromoted: 0,
+            noiseStripped: 9,
+            duplicatesFolded: 1,
+            byteOffset: 512,
+            latencyMs: 2.1
+        )
+        let importantRes = MemoryDialogueEngine.filterHippocampusItems(store: store, ingestEvents: [noisyEv], filter: .importantOnly)
+        XCTAssertTrue(importantRes.items.contains(where: { $0.atomId == good.id }))
+        XCTAssertFalse(importantRes.items.contains(where: { $0.atomId == noise.id }))
+        XCTAssertGreaterThanOrEqual(importantRes.hiddenNoiseCount, 2) // noisyEv + noise atom
+
+        let noiseRes = MemoryDialogueEngine.filterHippocampusItems(store: store, ingestEvents: [noisyEv], filter: .noiseFolded)
+        XCTAssertEqual(noiseRes.items.count, 1)
+        XCTAssertTrue(noiseRes.items[0].isNoise)
+
+        // Regression: filtered/noisy ingest events with zero promoted atoms, zero quarantine change,
+        // and zero policy revision change MUST NEVER emit messages into the Assistant chat.
+        let stableAtoms = Set(store.atoms.map(\.id))
+        let stableIngest = Set(store.ingestEvents(limit: 40).map(\.id))
+        let stableQuarantine = store.listQuarantinedAtoms(limit: 200).count
+        let stableRev = store.activePolicyRevision()?.revision ?? 0
+        try store.recordIngestEvent(noisyEv)
+        let noiseOnlyDeltas = MemoryDialogueEngine.narrateLiveDelta(
+            previousAtomIds: stableAtoms,
+            previousIngestIds: stableIngest,
+            previousQuarantineCount: stableQuarantine,
+            previousPolicyRevision: stableRev,
+            store: store
+        )
+        XCTAssertTrue(noiseOnlyDeltas.isEmpty, "Filtered noise must never appear in the Assistant chat, got \(noiseOnlyDeltas)")
+
+        // Assistant action helper produces a .learning message with matching metadata
+        let actionMsg = MemoryDialogueEngine.makeAssistantAction(
+            headline: "Evaluated engine policy",
+            body: "No changes needed.",
+            tag: "thought"
+        )
+        XCTAssertEqual(actionMsg.role, .learning)
+        XCTAssertEqual(actionMsg.headline, "Evaluated engine policy")
+        XCTAssertEqual(actionMsg.body, "No changes needed.")
+        XCTAssertEqual(actionMsg.intentTag, "thought")
+
+        // Grounded Q&A routes across fix, hygiene, tuning, and unknown topics
+        let fixAns = MemoryDialogueEngine.answer(question: "How do I fix G004?", store: store)
+        XCTAssertTrue(fixAns.citations.contains(where: { $0.atomId == good.id }))
+
+        let hygAns = MemoryDialogueEngine.answer(question: "Is there any noise to clean?", store: store)
+        XCTAssertEqual(hygAns.intentTag, "hygiene")
+        XCTAssertEqual(hygAns.suggestedAction, "quarantine_noise")
+
+        let tuneAns = MemoryDialogueEngine.answer(question: "How are you tuning?", store: store)
+        XCTAssertEqual(tuneAns.intentTag, "tuning")
+
+        let missAns = MemoryDialogueEngine.answer(question: "xyznonexistentquantumtopic", store: store)
+        XCTAssertTrue(missAns.citations.isEmpty)
+
+        // Chat interactions record Ring-0 ui_chat usage signals
+        XCTAssertTrue(store.recentUsageSignals(limit: 20).contains(where: { $0.surface == "ui_chat" }))
     }
 }

@@ -591,6 +591,10 @@ public enum MemoryAdmissionClassifier {
         pattern: "^[a-z]{3,12}[A-Z][A-Za-z0-9]*(?:Tests|Kit|Core|App|Service|View)?/",
         options: []
     )
+    private static let numberedLogOrFileLineRegex = try? NSRegularExpression(
+        pattern: "^\\d{1,6}\\s+(?:#|Warning:|Error:|import\\s|func\\s|struct\\s|class\\s|pub\\s+fn\\s|-\\s+\\*\\*)",
+        options: []
+    )
 
     private static let actionableTerms: Set<String> = [
         "fix", "fixes", "fixed", "resolve", "resolved", "root", "cause", "prevent",
@@ -619,6 +623,11 @@ public enum MemoryAdmissionClassifier {
         if low.contains("total output lines:") && low.contains("warning:") { return true }
         if low.contains("<system_message>") || low.contains("</system_message>") { return true }
         if low.contains("script completed wall time") || low.contains("\"chunk_id\"") { return true }
+        if low.contains("is still running after ") || low.contains("was moved to the background as task ") { return true }
+        if low.contains("command running in background with id:") || low.contains("output is being written to:") { return true }
+        if low.contains("you'll receive a notification with the result when it completes") { return true }
+        if low.contains("building for debugging...") { return true }
+        if text.contains("chars folded]") { return true }
         if let rx = fileReadDumpRegex {
             let range = NSRange(text.startIndex..<text.endIndex, in: text)
             if rx.firstMatch(in: text, options: [], range: range) != nil { return true }
@@ -630,6 +639,7 @@ public enum MemoryAdmissionClassifier {
         let p = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !p.isEmpty else { return false }
         if p.hasPrefix("../") || p.contains("/../") || p == ".." { return false }
+        if p.hasPrefix("a/") || p.hasPrefix("b/") { return false }
         if p.contains("…") || p.contains("...") || p.hasSuffix(".origin") { return false }
         if p.hasPrefix("feat/") || p.hasPrefix("fix/") || p.hasPrefix("chore/") || p.hasPrefix("refactor/") || p.hasPrefix("release/") || p.hasPrefix("claude/") {
             let ext = URL(fileURLWithPath: p).pathExtension.lowercased()
@@ -723,9 +733,42 @@ public enum MemoryAdmissionClassifier {
         if !citedPaths.isEmpty && citedPaths.allSatisfy({ !isCleanCitedPath($0) }) {
             flagNoise(0.50, "clipped_or_relative_path", "Only clipped or relative-traversal path cited")
         }
-        // Raw JSON/diff noise with high punctuation ratio
+        // Raw JSON/diff/background-task noise with empty or punctuation-only summaries
         let trimmedSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedSummary.count < 18 && title.trimmingCharacters(in: .whitespacesAndNewlines).count < 18 {
+        let summaryAlnumCount = trimmedSummary.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+        if summaryAlnumCount < 14 {
+            flagNoise(0.85, "empty_or_punctuation_summary", "Summary lacks substantive alphanumeric content")
+        } else if lowCombined.contains("is still running after ")
+            || lowCombined.contains("moved to the background as task")
+            || lowCombined.contains("command running in background with id:")
+            || lowCombined.contains("output is being written to:")
+            || lowCombined.contains("receive a notification with the result when it completes")
+            || trimmedSummary.lowercased().hasPrefix("building for debugging") {
+            flagNoise(0.85, "background_task_notice", "Background task or build progress wrapper")
+        } else if trimmedSummary.hasPrefix("## ") && (trimmedSummary.contains("...origin") || trimmedSummary.contains(" M ")) {
+            flagNoise(0.75, "git_status_dump", "Raw git status listing")
+        } else if combined.contains("chars folded]") {
+            flagNoise(0.80, "folded_large_dump", "Folded raw tool output dump")
+        } else if let rx = numberedLogOrFileLineRegex,
+                  rx.firstMatch(in: trimmedSummary, options: [], range: NSRange(trimmedSummary.startIndex..<trimmedSummary.endIndex, in: trimmedSummary)) != nil {
+            flagNoise(0.75, "numbered_log_or_file_line", "Numbered log or file-read dump line")
+        } else if lowCombined.contains("completed")
+            && (lowCombined.contains("success") || lowCombined.contains("failure") || lowCombined.contains("in_progress"))
+            && (lowCombined.components(separatedBy: "completed").count - 1 >= 2
+                || lowCombined.contains("in_progress")
+                || lowCombined.contains("workflow-")) {
+            flagNoise(0.75, "ci_run_table_dump", "Raw CI workflow status table dump")
+        } else if (trimmedSummary.contains("{\"") || trimmedSummary.contains("{ \""))
+            && trimmedSummary.components(separatedBy: "\":").count >= 3 {
+            flagNoise(0.75, "embedded_json_payload", "Embedded raw JSON tool status payload")
+        } else if (trimmedSummary.hasPrefix("{") || trimmedSummary.hasPrefix("["))
+            && trimmedSummary.components(separatedBy: "\":").count >= 3 {
+            flagNoise(0.75, "raw_json_stdout", "Raw JSON tool output payload")
+        } else if (trimmedSummary.hasPrefix("{") || trimmedSummary.hasPrefix("["))
+            && trimmedSummary.components(separatedBy: "\":").count >= 2
+            && trimmedSummary.components(separatedBy: ": ").count >= 2 {
+            flagNoise(0.75, "raw_json_stdout", "Raw JSON tool output payload")
+        } else if trimmedSummary.count < 18 && title.trimmingCharacters(in: .whitespacesAndNewlines).count < 18 {
             flagNoise(0.75, "low_information_body", "Summary and title too short to hold reusable knowledge")
         } else {
             let foldedMarkers = combined.components(separatedBy: "chars folded]").count - 1
@@ -1104,6 +1147,18 @@ public enum IntelligenceBenchmarkSuite {
         AdmissionCase(shouldAdmit: false, kind: .fixPlaybook, title: "Raw source dump", summary: "12│ let foo = 1\n13│ let bar = 2\n14│ let baz = 3\n15│ return foo + bar", body: "", errorSig: "", citedPaths: []),
         AdmissionCase(shouldAdmit: false, kind: .fixPlaybook, title: "Metrics dump", summary: "10 20 30 40 50 60 70 80 90 100 110 120", body: "", errorSig: "", citedPaths: []),
         AdmissionCase(shouldAdmit: false, kind: .fixPlaybook, title: "VERIFIED FIX (): generic pass", summary: "Result: completed successfully with no details.", body: "", errorSig: "", citedPaths: []),
+        // --- 6 Additional Live Screenshot Audit Noise Cases (Total = 30 cases) ---
+        AdmissionCase(shouldAdmit: false, kind: .fixPlaybook, title: "VERIFIED FIX (EXIT_5): resolved in Package.swift", summary: "[]", body: "[]", errorSig: "EXIT_5", citedPaths: ["Package.swift"]),
+        AdmissionCase(shouldAdmit: false, kind: .fixPlaybook, title: "VERIFIED FIX (EXIT_1): resolved in runtime/Host/Tests/FooTests.swift", summary: "\"}", body: "\"}", errorSig: "EXIT_1", citedPaths: ["runtime/Host/Tests/FooTests.swift"]),
+        AdmissionCase(shouldAdmit: false, kind: .fixPlaybook, title: "VERIFIED FIX (EXIT_2): resolved in a/runtime/Host/Sources/LiveAccounts.swift", summary: "Building for debugging...\n\"}", body: "Building for debugging...", errorSig: "EXIT_2", citedPaths: ["a/runtime/Host/Sources/LiveAccounts.swift"]),
+        AdmissionCase(shouldAdmit: false, kind: .fixPlaybook, title: "VERIFIED FIX (EXIT_64): resolved in Pilot/roadmap.json", summary: "MCP tool \"plugin:agent-bus:agent-bus/wait\" is still running after 120s. It was moved to the background as task kl4z10hjo and keeps running; you'll receive a notification with the result when it completes.", body: "", errorSig: "EXIT_64", citedPaths: ["Pilot/roadmap.json"]),
+        AdmissionCase(shouldAdmit: false, kind: .fixPlaybook, title: "VERIFIED FIX (EXIT_2): resolved in scripts/contracts/verify.zsh", summary: "{ \"surface\": \"terminal-pane-chrome\", \"kind\": \"component\", \"mode\": \"update\", \"liveUiHealth\": {\"inspectableOk\": true} }", body: "", errorSig: "EXIT_2", citedPaths: ["scripts/contracts/verify.zsh"]),
+        AdmissionCase(shouldAdmit: false, kind: .fixPlaybook, title: "VERIFIED FIX (EXIT_2): resolved in plugins/agent-bus/live-room.mjs", summary: "## fix/room-delivery-stream...origin/develop M plugins/agent-bus/live-room.mjs M plugins/agent-bus/live-room.test.mjs", body: "", errorSig: "EXIT_2", citedPaths: ["plugins/agent-bus/live-room.mjs"]),
+        // --- 4 Additional Screenshot #2 Noise Cases (Total = 34 cases) ---
+        AdmissionCase(shouldAdmit: false, kind: .fixPlaybook, title: "VERIFIED FIX (EXIT_1): resolved in providers/linux/app_inventory.ferro", summary: "31448 ferro / windows-object completed success ferro / linux in_progress ferro / workflow-policy-guard completed", body: "", errorSig: "EXIT_1", citedPaths: ["providers/linux/app_inventory.ferro"]),
+        AdmissionCase(shouldAdmit: false, kind: .preference, title: "Preference: 1 # PRD 06 — Desktop, Web & TUI User Interface", summary: "1 # PRD 06 — Desktop, Web & TUI User Interface ('Ferro AI Studio') 2 3 - **Product:** Ferro AI Studio ... [54308 chars folded]...", body: "", errorSig: "", citedPaths: []),
+        AdmissionCase(shouldAdmit: false, kind: .fixPlaybook, title: "VERIFIED FIX (EXIT_1): resolved in .claude-plugin/marketplace.json", summary: "83431   Warning: Missing charset in String conversion while scanning output", body: "", errorSig: "EXIT_1", citedPaths: [".claude-plugin/marketplace.json"]),
+        AdmissionCase(shouldAdmit: false, kind: .architecture, title: "Architecture: staged model matches the staged code (10.3s) commit 0", summary: "architecture: staged model matches the staged code (10.3s) commit 0 { \"baselineVersion\": \"1.1.0\", \"ok\": false, \"errors\": [] }", body: "", errorSig: "", citedPaths: []),
 
         // --- 12 Genuine High-Value Memories (shouldAdmit = true) ---
         AdmissionCase(shouldAdmit: true, kind: .fixPlaybook, title: "Fix G004 digest mismatch in plugger.lock", summary: "Recompute FIPS 180-4 SHA-256 digests in plugger.lock after editing provider files so governance G004 passes.", body: "Verified with ferro check --json .", errorSig: "G004", citedPaths: ["plugger.lock"]),

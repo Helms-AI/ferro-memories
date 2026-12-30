@@ -142,7 +142,9 @@ public final class BrainStore: @unchecked Sendable {
     private struct RuntimeCache {
         var atoms: [MemoryAtom]
         var atomPos: [String: Int]
-        var index: [String: AtomIndexEntry]
+        var entries: [AtomIndexEntry]
+        var postings: [String: [Int]]
+        var postingsDirty: Bool
         var deadLetters: [DeadLetterEntry]
         var airlock: [SynapseEnvelope]
         var episodesCount: Int
@@ -154,6 +156,33 @@ public final class BrainStore: @unchecked Sendable {
         var vectorsByAtomId: [String: (quantized: [Int8], scale: Float)]
         var graphAdjacency: [String: [(targetId: String, weight: Double)]]
         var lastDataVersion: Int
+
+        mutating func appendToPostings(index idx: Int, entry: AtomIndexEntry) {
+            @inline(__always)
+            func record(_ tk: String) {
+                if var list = postings[tk] {
+                    if list.last != idx {
+                        list.append(idx)
+                        postings[tk] = list
+                    }
+                } else {
+                    postings[tk] = [idx]
+                }
+            }
+            for tk in entry.errTerms { record(tk) }
+            for tk in entry.pathTerms { record(tk) }
+            for tk in entry.titleTerms { record(tk) }
+            for tk in entry.summaryTerms { record(tk) }
+        }
+
+        mutating func ensurePostings() {
+            guard postingsDirty else { return }
+            postings.removeAll(keepingCapacity: true)
+            for i in entries.indices {
+                appendToPostings(index: i, entry: entries[i])
+            }
+            postingsDirty = false
+        }
     }
 
     private let lock: OSAllocatedUnfairLock<RuntimeCache>
@@ -245,12 +274,18 @@ public final class BrainStore: @unchecked Sendable {
     private static func buildCache(from db: SQLiteBrainStore) -> RuntimeCache {
         let atoms = db.listAtoms()
         var pos: [String: Int] = [:]
-        var idx: [String: AtomIndexEntry] = [:]
+        var entries: [AtomIndexEntry] = []
+        var postings: [String: [Int]] = [:]
         pos.reserveCapacity(atoms.count)
-        idx.reserveCapacity(atoms.count)
+        entries.reserveCapacity(atoms.count)
         for (i, a) in atoms.enumerated() {
             pos[a.id] = i
-            idx[a.id] = AtomIndexEntry(atom: a)
+            let entry = AtomIndexEntry(atom: a)
+            entries.append(entry)
+            for tk in entry.errTerms { if postings[tk]?.last != i { postings[tk, default: []].append(i) } }
+            for tk in entry.pathTerms { if postings[tk]?.last != i { postings[tk, default: []].append(i) } }
+            for tk in entry.titleTerms { if postings[tk]?.last != i { postings[tk, default: []].append(i) } }
+            for tk in entry.summaryTerms { if postings[tk]?.last != i { postings[tk, default: []].append(i) } }
         }
         let storedRules = db.loadRouteRules()
         let storedPolicies = db.loadRepoPolicies()
@@ -277,7 +312,9 @@ public final class BrainStore: @unchecked Sendable {
         return RuntimeCache(
             atoms: atoms,
             atomPos: pos,
-            index: idx,
+            entries: entries,
+            postings: postings,
+            postingsDirty: false,
             deadLetters: db.listDeadLetters(),
             airlock: db.listAirlock(),
             episodesCount: db.episodesCount(),
@@ -407,11 +444,17 @@ public final class BrainStore: @unchecked Sendable {
             cache.redactionsApplied += totalRed
             if let idx = cache.atomPos[finalClean.id] {
                 cache.atoms[idx] = finalClean
+                cache.entries[idx] = entry
+                cache.postingsDirty = true
             } else {
-                cache.atomPos[finalClean.id] = cache.atoms.count
+                let newIdx = cache.atoms.count
+                cache.atomPos[finalClean.id] = newIdx
                 cache.atoms.append(finalClean)
+                cache.entries.append(entry)
+                if !cache.postingsDirty {
+                    cache.appendToPostings(index: newIdx, entry: entry)
+                }
             }
-            cache.index[finalClean.id] = entry
             return cache.redactionsApplied
         }
         if totalRed > 0 {
@@ -478,7 +521,8 @@ public final class BrainStore: @unchecked Sendable {
         let removed: Bool = lock.withLock { cache in
             guard let idx = cache.atomPos.removeValue(forKey: id) else { return false }
             cache.atoms.remove(at: idx)
-            cache.index.removeValue(forKey: id)
+            cache.entries.remove(at: idx)
+            cache.postingsDirty = true
             for i in idx..<cache.atoms.count {
                 cache.atomPos[cache.atoms[i].id] = i
             }
@@ -758,7 +802,8 @@ public final class BrainStore: @unchecked Sendable {
         let target: MemoryAtom? = lock.withLock { cache in
             guard let idx = cache.atomPos.removeValue(forKey: id) else { return nil }
             let atom = cache.atoms.remove(at: idx)
-            cache.index.removeValue(forKey: id)
+            cache.entries.remove(at: idx)
+            cache.postingsDirty = true
             for i in idx..<cache.atoms.count { cache.atomPos[cache.atoms[i].id] = i }
             return atom
         }
@@ -779,11 +824,17 @@ public final class BrainStore: @unchecked Sendable {
         lock.withLock { cache in
             if let idx = cache.atomPos[atom.id] {
                 cache.atoms[idx] = atom
+                cache.entries[idx] = entry
+                cache.postingsDirty = true
             } else {
-                cache.atomPos[atom.id] = cache.atoms.count
+                let newIdx = cache.atoms.count
+                cache.atomPos[atom.id] = newIdx
                 cache.atoms.append(atom)
+                cache.entries.append(entry)
+                if !cache.postingsDirty {
+                    cache.appendToPostings(index: newIdx, entry: entry)
+                }
             }
-            cache.index[atom.id] = entry
         }
         return atom
     }
@@ -1008,15 +1059,18 @@ public final class BrainStore: @unchecked Sendable {
             var stageCount = 0
             var seenHashes = Set<String>()
             var kept: [MemoryAtom] = []
+            var keptEntries: [AtomIndexEntry] = []
             var removed: [String] = []
             var stagedList: [SynapseEnvelope] = []
             var newPos: [String: Int] = [:]
+            kept.reserveCapacity(cache.atoms.count)
+            keptEntries.reserveCapacity(cache.atoms.count)
 
-            for var atom in cache.atoms {
+            for i in cache.atoms.indices {
+                var atom = cache.atoms[i]
                 if !seenHashes.insert(atom.contentHash).inserted {
                     dupCount += 1
                     removed.append(atom.id)
-                    cache.index.removeValue(forKey: atom.id)
                     continue
                 }
                 if !atom.pinned && atom.corroborationCount < 2 {
@@ -1026,12 +1080,12 @@ public final class BrainStore: @unchecked Sendable {
                     if atom.synapticWeight < 0.15 && atom.freshness == .orphaned {
                         pruneCount += 1
                         removed.append(atom.id)
-                        cache.index.removeValue(forKey: atom.id)
                         continue
                     }
                 }
                 newPos[atom.id] = kept.count
                 kept.append(atom)
+                keptEntries.append(cache.entries[i])
                 if atom.ring == .ring2Team && atom.freshness == .fresh && !cache.airlock.contains(where: { $0.atomHash == atom.contentHash }) {
                     if let env = try? SynapseAirlock.prepareEnvelope(atom: atom, channel: atom.repoSlug) {
                         cache.airlock.insert(env, at: 0)
@@ -1041,7 +1095,9 @@ public final class BrainStore: @unchecked Sendable {
                 }
             }
             cache.atoms = kept
+            cache.entries = keptEntries
             cache.atomPos = newPos
+            cache.postingsDirty = true
             return (dupCount, pruneCount, stageCount, removed, kept, stagedList)
         }
 
@@ -1083,8 +1139,17 @@ public final class BrainStore: @unchecked Sendable {
         let lowActiveFile = context.activeFile.lowercased()
         let lowActiveErr = context.activeErrorSig.lowercased()
         let now = Date()
-        let (snapshotAtoms, snapshotIndex, policy, vectors, adjacency) = lock.withLock {
-            ($0.atoms, $0.index, $0.tuningPolicy, $0.vectorsByAtomId, $0.graphAdjacency)
+        let (snapshotAtoms, snapshotAtomPos, snapshotEntries, snapshotPostings, policy, vectors, adjacency) = lock.withLock { cache -> (
+            [MemoryAtom],
+            [String: Int],
+            [AtomIndexEntry],
+            [String: [Int]],
+            EngineTuningPolicy,
+            [String: (quantized: [Int8], scale: Float)],
+            [String: [(targetId: String, weight: Double)]]
+        ) in
+            cache.ensurePostings()
+            return (cache.atoms, cache.atomPos, cache.entries, cache.postings, cache.tuningPolicy, cache.vectorsByAtomId, cache.graphAdjacency)
         }
         let weights = policy.weights(for: queryIntent)
         let fieldWeights = policy.bm25FieldWeights.clamped()
@@ -1093,8 +1158,8 @@ public final class BrainStore: @unchecked Sendable {
         var graphBoost: [String: Double] = [:]
         if !adjacency.isEmpty {
             var frontier: [String] = []
-            for atom in snapshotAtoms {
-                let entry = snapshotIndex[atom.id] ?? AtomIndexEntry(atom: atom)
+            for i in snapshotAtoms.indices {
+                let entry = snapshotEntries[i]
                 var seedMatch = false
                 if !lowActiveFile.isEmpty && entry.pathTerms.contains(lowActiveFile) { seedMatch = true }
                 if !lowActiveErr.isEmpty && entry.errTerms.contains(lowActiveErr) { seedMatch = true }
@@ -1104,7 +1169,7 @@ public final class BrainStore: @unchecked Sendable {
                         break
                     }
                 }
-                if seedMatch { frontier.append(atom.id) }
+                if seedMatch { frontier.append(snapshotAtoms[i].id) }
             }
             let maxHops = max(1, min(2, policy.spreadingActivationMaxHops))
             var visited = Set(frontier)
@@ -1131,11 +1196,13 @@ public final class BrainStore: @unchecked Sendable {
         var scored: [(MemoryAtom, AtomIndexEntry, ScoreBreakdown)] = []
         scored.reserveCapacity(64)
 
-        for atom in snapshotAtoms {
-            if let kf = kindFilter, !kf.contains(atom.kind) { continue }
-            guard MemoryRouter.isAtomVisible(atom, lens: effectiveLens, activeVault: activeVault, activeRepo: context.repoSlug) else { continue }
+        @inline(__always)
+        func evaluateCandidate(at i: Int) {
+            let atom = snapshotAtoms[i]
+            if let kf = kindFilter, !kf.contains(atom.kind) { return }
+            guard MemoryRouter.isAtomVisible(atom, lens: effectiveLens, activeVault: activeVault, activeRepo: context.repoSlug) else { return }
 
-            let idxEntry = snapshotIndex[atom.id] ?? AtomIndexEntry(atom: atom)
+            let idxEntry = snapshotEntries[i]
             let sb = scoreAtom(
                 atom,
                 entry: idxEntry,
@@ -1155,6 +1222,35 @@ public final class BrainStore: @unchecked Sendable {
             let matches = qTokens.isEmpty ? (sb.graph >= 0.35) : (sb.bm25 > 0.0 || sb.vector >= 0.35 || (graphBoost[atom.id] ?? 0.0) >= 0.25)
             if matches {
                 scored.append((atom, idxEntry, sb))
+            }
+        }
+
+        if !qTokens.isEmpty && quantizedQuery == nil {
+            var candidateFlags = [Bool](repeating: false, count: snapshotAtoms.count)
+            for tk in qTokens {
+                if let list = snapshotPostings[tk] {
+                    for i in list { candidateFlags[i] = true }
+                }
+            }
+            for tk in qAliases {
+                if let list = snapshotPostings[tk] {
+                    for i in list { candidateFlags[i] = true }
+                }
+            }
+            for i in snapshotEntries.indices where !candidateFlags[i] {
+                if CodeTokenizer.jaccard128(qSig, snapshotEntries[i].ngramSig) >= 0.35 {
+                    candidateFlags[i] = true
+                }
+            }
+            for atomId in graphBoost.keys {
+                if let i = snapshotAtomPos[atomId] { candidateFlags[i] = true }
+            }
+            for i in snapshotAtoms.indices where candidateFlags[i] {
+                evaluateCandidate(at: i)
+            }
+        } else {
+            for i in snapshotAtoms.indices {
+                evaluateCandidate(at: i)
             }
         }
 

@@ -210,6 +210,9 @@ pub fn admission_detects_noise_wrapper(text: str) -> bool {
         || text.contains("truncated due to being too long")
         || text.contains("<SYSTEM_MESSAGE>")
         || text.contains("VERIFIED FIX ()")
+        || text.contains("is still running after ")
+        || text.contains("moved to the background as task")
+        || text.contains("chars folded]")
 }
 
 pub fn compute_salience_bp(atom: MemoryAtom, positive_signals: u64, negative_signals: u64) -> u64 {

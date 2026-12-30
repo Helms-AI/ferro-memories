@@ -132,3 +132,39 @@ Inspecting `iter3-overview.png` and `iter3-activity-sleep.png` caught 5 live noi
 4. **Raw JSON stdout dumps** (`{ "surface": "terminal-pane-chrome", ... }`) and `Building for debugging...\n"}` fragments.
 5. **Raw `git status` diff lists** (`## fix/...origin/develop M ...`) leaking into summaries.
 6. **Above-the-fold layout in Activity & Sleep:** Move **Self-Adapting Policy Engine** + **Memory Hygiene & Quarantine** above the 25-row JSONL stream so live tuning/quarantine state is immediately visible on `1380×840`.
+
+---
+
+## Iterations 4–6 — Live Noise Hardening, Assistant Chat, Non-Scrolling Tabbed Overview & Inverted Posting Index
+
+**Date:** 2026-12-30  
+**Branch:** local `develop`
+
+### What Shipped
+- **Real-World Admission & Noise Hardening (`30 → 34` corpus cases):**
+  - Expanded `MemoryAdmissionClassifier` (`IntelligenceEngine.swift`) to reject empty/punctuation-only summaries (`summaryAlnumCount < 14`), `a/`/`b/` git-diff path prefixes, MCP/Claude background-task notices (`is still running after `, `moved to the background as task`, `command running in background with id:`, `output is being written to:`, `building for debugging`), raw JSON stdout payloads, `git status` listings, CI workflow run tables (`ci_run_table_dump`), folded large dumps (`chars folded]`), numbered log/PRD dump lines (`numbered_log_or_file_line`), and embedded JSON status payloads (`embedded_json_payload`).
+  - Hardened `HarnessWatcherService.extractTurns` to strip `a/`/`b/` prefixes in `extractCitedPath`, exclude Claude `role: "user"` `tool_result` blocks and huge file reads (`> 2000` chars) from directive promotion, and strip repeated duplicate leading kind prefixes (`while` loop so `Architecture: architecture:` collapses cleanly to `Architecture:`).
+  - Mirrored background-task and `chars folded]` wrapper guards in pure-Ferro `src/core/consolidation.ferro` and `tests/five_traps_tests.ferro` (`9/9` passing).
+- **Inverted Posting Index & Parallel `entries` Array (`CognitiveEngine.swift`):**
+  - Replaced per-query dictionary lookups and full-scan `Set<String>` hashing in `BrainStore.search()` with a strictly parallel `entries: [AtomIndexEntry]` array and lazily rebuilt inverted `postings: [String: [Int]]` index plus a flat contiguous `candidateFlags: [Bool]` buffer (keeping the `10.0 ms` Trap 3 ceiling intact).
+  - Reduced Release `tune benchmark` p95 latency from **`0.214 ms → 0.123 ms` (`-42.5%`, `81×` headroom under the `10 ms` Trap 3 budget)**.
+- **Front-and-Center Assistant Console & Non-Scrolling 3-Tab Overview (`MemoryDialogueEngine.swift`, `FerroCoreBridge.swift`, `ScreensCognitive.swift`):**
+  - Removed all `"filtered"` noise narration cards from the **Assistant** console (filtered noise lives exclusively in the right-rail `Live Hippocampus` defaulting to `Important Only`); added explicit Assistant action/thought narration (`makeAssistantAction`) for tuning evaluations, REM sleep, DB maintenance, duplicate merge, feedback, freeze/resume, and rollback.
+  - Restricted Ollama chat refinement to `conceptualDesign` (`2.5s` timeout) so factual prompts (`What did you learn?`, `Any noise to clean?`, `How are you tuning?`) stream grounded prose replies in `< 200 ms`.
+  - Refactored `BrainOverviewView` into a **viewport-locked, zero-outer-scroll 3-tab workspace** inside the existing 2-bar chrome ceiling: **`Assistant`** (default initial tab: left full-height chat console + right full-height `Live Hippocampus`), **`Memories`** (left `GeometryReader`-driven viewport-fit paginated atoms + right full detail inspector), and **`Health & Priming`** (4 Cognitive Strata Health Deck + Git Freshness Monitor + 1-Hop Priming Cue). Moved `+ Remember Atom`, `Edit`, `Supersede`, and `Forget` into themed modal sheets.
+
+### Measured Benchmarks & Live Store Results (Iteration 6)
+| Metric | Before (Iter 3) | After (Iter 6) | Status |
+| :--- | :---: | :---: | :---: |
+| Admission Precision / Recall / F1 (34-case corpus) | 1.00 / 1.00 / 1.00 (24 cases) | **1.00 / 1.00 / 1.00** (12 TP, 22 TN, 0 FP, 0 FN) | PASS |
+| Retrieval: Exact Hit@1 / Paraphrase Hit@1 | 1.00 / 1.00 | **1.00 / 1.00** | PASS |
+| Retrieval: NDCG@5 / MRR@1 / Unique Fact Ratio | 1.00 / 1.00 / 0.899 | **1.00 / 1.00 / 0.899** | PASS |
+| Release `tune benchmark` p95 Latency | `0.214 ms` | **`0.123 ms`** (**`-42.5%`**, `81×` headroom) | PASS |
+| Live `brain.db` Estimated Noise Rate | `0.00%` (`144` healthy, `41` quarantined) | **`0.00%`** (`69` healthy, `133` reversibly quarantined, `0` noise candidates, `0` dup clusters) | PASS |
+| Live SQLite + FTS5 + WAL Maintenance | `28.2 ms` | **`4.98 ms`** (`ok: true`) | PASS |
+| Live Self-Adaptation (`Tune` button → Policy Rev #1) | Rev #0 (baseline) | **Applied Rev #1** (4 bounded adjustments: `hebbian`, `error_sig`, `cited_path`, `FixPlaybook` decay) | PASS |
+| Cross-Platform CI (`verify-crossplatform-ci.sh`) | 6/6 PASS | **6/6 PASS** (`42/42` Kit, `7/7` CLI, `7/7` Linux, Windows XML/C#, cross-target) | PASS |
+| Pure-Ferro (`ferro check` + `ferro test`) | 9/9 PASS | **9/9 PASS**, `ok: true` | PASS |
+| Rulebook Sync (`node .rules/sync.mjs --check`) | `inSync: true` | **`inSync: true`** | PASS |
+| Apple Notarization & Gatekeeper | Notarized Developer ID | **`Notarized Developer ID`**, valid on disk | PASS |
+| Live Visual Verification (3 Tabs + Interactive Chat) | — | Zero outer scroll, zero `"filtered"` chat cards, instant grounded reply + Rev #1 narration, viewport-fit pagination (`1 / 9`) | PASS |
