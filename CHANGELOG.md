@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [0.2.0] - Unreleased
 
 ### Added
+- Separate `ferro-memories-knowledge` worker for Workshop discovery, lifecycle probes and scoped handoff. Reads require a qualified plugin identity and an independently authenticated ledger.
 - Standalone FerroScopedKnowledge dynamic library for injected, summary-only project reads, with pinned Harness SPI wire and behavior checks.
 - Preview recurring verified incidents as project Rulebook changes. Require fresh source access, exact approval and separate rollback consent. Manual macOS drafts preserve existing rules.
 - Recipient-bound Agent Bus reference exchange with durable SQLite receipts and withdrawal tracking on macOS. Legacy full-atom relay requests now fail closed on all three hosts.

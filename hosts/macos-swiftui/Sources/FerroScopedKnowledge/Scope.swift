@@ -99,19 +99,24 @@ func validDate(_ text: String) -> Bool {
 }
 
 extension ReadScope {
-    func matches(_ grant: ReadScope, dimensions supported: [String]) -> Bool {
+    func isValid(for provider: String, dimensions supported: [String]) -> Bool {
+        providerId == provider && validRef(bindingId) && contractVersion == ScopedReader.revision &&
+        validRef(scopeRef) && validRef(revision) && validName(purpose) && validDate(expiresAt) &&
+        (1...64).contains(permittedSources.count) && Set(permittedSources).count == permittedSources.count &&
+        permittedSources.allSatisfy(validRef) && (1...64).contains(dimensions.count) &&
+        Set(dimensions.map(\.id)).count == dimensions.count &&
+        dimensions.allSatisfy { supported.contains($0.id) && validRef($0.valueRef) }
+    }
+
+    func matches(_ grant: ReadScope) -> Bool {
         guard scopeRef == grant.scopeRef, bindingId == grant.bindingId, providerId == grant.providerId,
               purpose == grant.purpose, revision == grant.revision, expiresAt == grant.expiresAt,
               revocationGeneration == grant.revocationGeneration, contractVersion == grant.contractVersion,
-              (1...64).contains(permittedSources.count), (1...64).contains(grant.permittedSources.count),
+              (1...64).contains(grant.permittedSources.count),
               Set(grant.permittedSources).count == grant.permittedSources.count,
-              Set(permittedSources).count == permittedSources.count,
               Set(permittedSources).isSubset(of: Set(grant.permittedSources)),
               grant.permittedSources.allSatisfy(validRef),
-              (1...64).contains(dimensions.count), dimensions.count == grant.dimensions.count,
-              Set(dimensions.map(\.id)).count == dimensions.count else { return false }
-        return dimensions.allSatisfy {
-            supported.contains($0.id) && validRef($0.valueRef) && grant.dimensions.contains($0)
-        }
+              dimensions.count == grant.dimensions.count else { return false }
+        return dimensions.allSatisfy { grant.dimensions.contains($0) }
     }
 }
