@@ -33,7 +33,7 @@ from sqlite_brain_store import (
     TrustTier,
     load_toml_policy,
 )
-from synapse_transports import GitRefTransport, SynapseError, compute_mac_signature, prepare_synapse_envelope, verify_mac_signature
+from synapse_transports import AgentBusTransport, GitRefTransport, SynapseError, compute_mac_signature, prepare_synapse_envelope, verify_mac_signature
 from tray_sni_dbus import build_status_notifier_menu
 
 
@@ -192,6 +192,19 @@ class TestLinuxHostParity(unittest.TestCase):
         with self.assertRaises(SynapseError) as ctx:
             prepare_synapse_envelope(r0, "helms-ai", store=self.store)
         self.assertEqual(ctx.exception.code, "E_RING_VIOLATION")
+
+    def test_legacy_approval_cannot_publish_to_a_different_room(self) -> None:
+        from unittest.mock import patch
+        atom = MemoryAtom(id="team", kind=AtomKind.FIX_PLAYBOOK, title="Local", summary="Only",
+                          ring=TrustRing.RING2_TEAM, vault_id="team")
+        envelope = prepare_synapse_envelope(atom, "a", mac_key=b"test-key-32-bytes-0123456789abcd")
+        with patch("subprocess.run") as run, patch("shutil.which", return_value="/usr/bin/true"):
+            run.return_value.returncode = 0
+            with self.assertRaises(SynapseError) as ctx:
+                AgentBusTransport("b").publish(envelope)
+            self.assertEqual(ctx.exception.code, "E_REFERENCE_REQUIRED")
+            run.assert_not_called()
+
 
     def test_toml_policy_and_git_ref_transport(self) -> None:
         repo = self.tmp_dir / "polrepo"

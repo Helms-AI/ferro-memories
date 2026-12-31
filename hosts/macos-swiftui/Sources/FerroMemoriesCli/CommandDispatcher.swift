@@ -506,17 +506,7 @@ public final class CommandDispatcher: @unchecked Sendable {
                         return ids
                     }
                 case .natsAgentBus:
-                    let identity = try NodeIdentity.loadOrCreate()
-                    let key = SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
-                    let transport = NatsAgentBusTransport(channel: channel, channelKey: key)
-                    published = try awaitSync {
-                        var ids: [String] = []
-                        for env in approved {
-                            let res = try await transport.publish(env)
-                            ids.append(res.envelopeHash)
-                        }
-                        return ids
-                    }
+                    return .error(code: "E_REFERENCE_REQUIRED", message: "Agent Bus requires an authenticated reference session.")
                 case .byoCloud:
                     let folder = args["cloud_dir"].map { URL(fileURLWithPath: $0) }
                         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ferro-memories/cloud-sync", isDirectory: true)
@@ -553,10 +543,7 @@ public final class CommandDispatcher: @unchecked Sendable {
                     let transport = GitRefSynapseTransport(repoURL: repoURL, remoteName: args["remote"] ?? "origin")
                     pullResult = try awaitSync { try await transport.pull(since: args["since"]) }
                 case .natsAgentBus:
-                    let identity = try NodeIdentity.loadOrCreate()
-                    let key = SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
-                    let transport = NatsAgentBusTransport(channel: channel, channelKey: key)
-                    pullResult = try awaitSync { try await transport.pull(since: args["since"]) }
+                    return .error(code: "E_REFERENCE_REQUIRED", message: "Agent Bus requires an authenticated reference session.")
                 case .byoCloud:
                     let folder = args["cloud_dir"].map { URL(fileURLWithPath: $0) }
                         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ferro-memories/cloud-sync", isDirectory: true)

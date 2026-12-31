@@ -1081,19 +1081,8 @@ final class FerroMemoriesAppModel {
                     notes.append("Git: +\(pushed) pushed")
                 }
             }
-            if activeTransports.contains(.natsAgentBus), let identity = try? NodeIdentity.loadOrCreate(secretStore: kc) {
-                let key = SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
-                let t = NatsAgentBusTransport(channel: channel, channelKey: key)
-                let health = await t.healthCheck()
-                if health.healthy {
-                    var pushed = 0
-                    for env in approved {
-                        if (try? await t.publish(env)) != nil { pushed += 1 }
-                    }
-                    notes.append("NATS: +\(pushed) pushed")
-                } else {
-                    notes.append("NATS: \(health.detail)")
-                }
+            if activeTransports.contains(.natsAgentBus) {
+                notes.append("Agent Bus needs a destination-specific reference approval")
             }
             if activeTransports.contains(.byoCloud), let identity = try? NodeIdentity.loadOrCreate(secretStore: kc) {
                 let key = SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)

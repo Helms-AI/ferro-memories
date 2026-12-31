@@ -14,7 +14,6 @@ import hashlib
 import hmac
 import json
 import os
-import shutil
 import subprocess
 import time
 import urllib.request
@@ -255,27 +254,14 @@ class GitRefTransport:
 
 
 class AgentBusTransport:
-    """Real `agent-bus` CLI relay transport."""
+    """Legacy whole-atom relay is denied until scoped reference authority is available."""
 
     def __init__(self, room: str = "ferro-memories") -> None:
         self.room = room
 
     def publish(self, env: SynapseEnvelope) -> str:
         _assert_sendable(env)
-        bin_path = shutil.which("agent-bus")
-        if bin_path is None:
-            raise SynapseError("E_AGENT_BUS_MISSING", "agent-bus CLI is not installed on PATH")
-        body = json.dumps(env.to_dict(), sort_keys=True)
-        proc = subprocess.run(
-            [bin_path, "send", "--room", self.room, "--body", body, "--json"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-        if proc.returncode != 0:
-            raise SynapseError("E_AGENT_BUS_SEND", proc.stderr.strip() or proc.stdout.strip())
-        return env.atom_hash
+        raise SynapseError("E_REFERENCE_REQUIRED", "Agent Bus requires an approved reference")
 
 
 class EncryptedFolderWebDavTransport:

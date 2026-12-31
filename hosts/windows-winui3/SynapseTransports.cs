@@ -92,17 +92,7 @@ public static class SynapseTransports
     public static string PublishAgentBus(string room, SynapseEnvelope env)
     {
         AssertSendable(env);
-        var body = JsonSerializer.Serialize(env);
-        using var proc = Process.Start(new ProcessStartInfo("agent-bus", $"send --room \"{room}\" --body \"{body.Replace("\"", "\\\"")}\" --json")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        }) ?? throw new SynapseException("E_AGENT_BUS_MISSING", "agent-bus executable not found");
-        proc.WaitForExit(10_000);
-        if (proc.ExitCode != 0) throw new SynapseException("E_AGENT_BUS_SEND", proc.StandardError.ReadToEnd());
-        return env.AtomHash;
+        throw new SynapseException("E_REFERENCE_REQUIRED", "Agent Bus requires an approved reference");
     }
 
     public static string PublishEncryptedFolder(string targetDir, SynapseEnvelope env, byte[]? aeadKey32 = null)
