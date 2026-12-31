@@ -149,6 +149,16 @@ not establish a signed installation or a live external session.
 
 ## Workshop worker
 
+**Activation is blocked.** The injected provider declares `ferro-memories`
+as its owner. The [Workshop SDK](https://github.com/Helms-AI/workshop-sdk/blob/0.10.31/packages/workshop-manifest/Sources/WorkshopManifest/Declaration.swift)
+requires a qualified plugin ID containing a dot. This distribution has no
+approved Workshop plugin ID. The packaged worker reports the current owner
+with unavailable discovery and negative probe health. It rejects reads, and
+the public completion initializer refuses to open a session. Pin the approved
+plugin ID in `KnowledgeWorker.installed` for both components before qualifying
+a release. Never infer it from a desktop bundle, request or offer. The tests
+exercise a distinct disposable owner inside the test target only.
+
 The optional macOS 14+ product `ferro-memories-knowledge` accepts one Workshop
 invocation on stdin. It can describe this offer and request independent
 completion of a scoped read. It cannot read a ledger, a personal vault or a
@@ -173,19 +183,40 @@ this worker. The library belongs in the separate authenticated component.
 
 | Offer field | Provider declaration |
 | --- | --- |
-| Offer and scope provider ID | `ferro-memories` |
+| Offer ID and SPI response provider | `ferro-memories` |
 | Transport | `exec` |
 | Contract | `project-knowledge@0.1` revision `0.1.0`, with the schema digest above |
 | Operations | `describe`, `lookup`, `expand` |
+| Required features | `describe`, `lookup`, `expand` |
 | Contribution | `ferro-memories/retrieval` |
-| Supported dimensions | `host/installation`, `host/organization`, `host/account`, `host/project`, `host/repository`, `host/worktree`, `host/mission`, `host/assignment`, `bus/room` |
+| Required dimensions | `host/installation`, `host/project`, `host/account`, `host/target`, `host/revision` |
+| Other supported dimensions | `host/organization`, `host/repository`, `host/worktree`, `host/mission`, `host/assignment`, `bus/room` |
 | Summary kinds | `ferro-memories/decision`, `ferro-memories/fix`, `ferro-memories/finding` |
 
-The dimension and kind names are this offer's vocabulary. Resolve required
-dimensions independently for the selected project and principal. Reject an
-incompatible binding. Never translate an unknown dimension by dropping it.
+The host checks the contribution owner against the verified plugin identity.
+Use that owner in `scope.providerId` and in the independent ledger lease.
+The offer ID selects the executable in the opt-in declaration and identifies
+the SPI response. The contribution ID names the retrieval capability.
+
+Resolve each required dimension independently for the selected project and
+principal. Each must occur once, be mandatory and match the current lease.
+The value of `host/revision` must equal `scope.revision`. Every additional
+dimension must be supported and match the lease exactly.
 Require a distinct approved action and artifact-bound permission for each
 operation. Discovery metadata alone grants no access.
+
+### Lifecycle probes
+
+For both `handshake` and `health`, send a single `workshop-lifecycle-probe@1`
+challenge with a UUID `nonce`, the `phase` and a lowercase SHA-256
+`artifactDigest`. No other fields are accepted. The worker echoes the
+challenge values and supplies its own plugin ID, version, offer, ordered
+operations and local health result. Health requires a qualified identity
+and a successful direct discovery round trip through this worker. The
+digest correlates a challenge.
+The host independently verifies the archive, executable and signature and
+compares the complete response with the reviewed release. A successful
+probe cannot establish a live source connection or issue a grant.
 
 ### Invocation and completion
 
@@ -226,7 +257,7 @@ operation. Discovery metadata alone grants no access.
 
 The worker tests in `ScopedKnowledgeTests` run the executable on disposable
 frames and exercise the provider callbacks in memory. They cover neither
-Marketplace lifecycle admission nor a live authenticated channel. This
-unreleased product supplies no signed installation, lifecycle probes,
-registration, credentials or live source. Keep activation disabled until
-those pieces and two-project isolation have been independently verified.
+Marketplace admission nor a live authenticated channel. This unreleased
+product supplies no signed installation, registration, credentials or live
+source. Keep activation disabled until those pieces and two-project
+isolation have been independently verified.

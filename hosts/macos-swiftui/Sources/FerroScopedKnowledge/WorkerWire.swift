@@ -82,12 +82,12 @@ struct OriginalRead {
     let scope: ReadScope
     let payload: Data
 
-    init(_ data: Data) throws {
+    init(_ data: Data, worker: KnowledgeWorker) throws {
         let request = try WorkerWire.decode(SPIRequest<ScopedReader.Input>.self, from: data)
         try request.validate()
         let scope = request.params.scope
         guard let operation = ReadOperation(rawValue: request.op),
-              scope.isValid(for: KnowledgeWorker.offerID, dimensions: KnowledgeWorker.descriptor.dimensions),
+              worker.accepts(scope),
               scope.expiresAt > ISO8601DateFormatter().string(from: Date()) else { throw ReadFailure.denied }
         _ = try request.params.selection(for: operation)
         self.operation = operation

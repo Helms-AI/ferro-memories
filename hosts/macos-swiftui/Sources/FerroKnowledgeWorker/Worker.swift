@@ -12,8 +12,9 @@ struct Worker {
                 frame.append(chunk)
                 guard frame.count <= KnowledgeWorker.limit else { throw ReadFailure.invalid }
             }
-            let reply = try KnowledgeWorker.reply(to: frame)
-            try FileHandle.standardOutput.write(contentsOf: reply)
+            let reply = KnowledgeWorker.installed.run(frame)
+            guard reply.status == 0 else { exit(reply.status) }
+            try FileHandle.standardOutput.write(contentsOf: reply.output)
         } catch {
             // Malformed or unsupported invocations disclose no request material.
             exit(64)

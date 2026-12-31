@@ -4,13 +4,20 @@ import Foundation
 /// The protected session supplies installation identity and live ledger callbacks.
 @MainActor
 public final class WorkshopKnowledgeSession {
+    private let worker: KnowledgeWorker
     private let binding: String
     private let reader: ScopedReader
 
-    public init(binding: String, generation: UInt64, ledger: InjectedLedger) throws {
-        let descriptor = KnowledgeWorker.descriptor
+    public convenience init(binding: String, generation: UInt64, ledger: InjectedLedger) throws {
+        try self.init(worker: .installed, binding: binding, generation: generation, ledger: ledger)
+    }
+
+    init(worker: KnowledgeWorker, binding: String, generation: UInt64, ledger: InjectedLedger) throws {
+        guard worker.hasPluginIdentity else { throw ReadFailure.unavailable }
+        let descriptor = worker.descriptor
+        self.worker = worker
         self.binding = binding
-        reader = try ScopedReader(provider: KnowledgeWorker.offerID, binding: binding, generation: generation,
+        reader = try ScopedReader(provider: descriptor.owner, binding: binding, generation: generation,
                                   dimensions: descriptor.dimensions, kinds: descriptor.kinds, authority: ledger)
     }
 
@@ -21,7 +28,7 @@ public final class WorkshopKnowledgeSession {
     /// The original SPI request and scope come from the protected invocation.
     /// Neither is accepted from worker output.
     public func prepare(protectedScope: ReadScope, original: Data) throws -> PendingKnowledgeRead {
-        let request = try OriginalRead(original)
+        let request = try OriginalRead(original, worker: worker)
         guard protectedScope.bindingId == binding, request.scope == protectedScope else { throw ReadFailure.denied }
         return PendingKnowledgeRead(request: request, reader: reader)
     }

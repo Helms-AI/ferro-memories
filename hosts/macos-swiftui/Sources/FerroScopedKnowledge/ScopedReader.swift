@@ -11,14 +11,15 @@ public final class ScopedReader {
 
     struct Descriptor: Encodable {
         let id = "ferro-memories/retrieval"
-        let owner = "ferro-memories"
+        static let injectedOwner = "ferro-memories"
+        var owner = Descriptor.injectedOwner
         let versionRange = ScopedReader.revision
         let dependencies: [String] = []
         let dimensions, kinds: [String]
         let operations = ScopedReader.operations
         let permissions = ["ferro-memories/read"]
         let settingsSchemaRef = "ferro-memories/knowledge-v1"
-        let health = "healthy"
+        var health = "healthy"
         let failure = "deny-required"
     }
 
