@@ -1,0 +1,156 @@
+// Portable evidence. Host-validated receipts arrive separately from transcript text.
+namespace ferromemories;
+
+pub struct CheckReceipt {
+    pub check_id: str,
+    pub revision: str,
+    pub passed: bool,
+    pub evidence_ref: str,
+}
+
+pub fn CheckReceipt.new(check_id: str, revision: str, passed: bool, evidence_ref: str) -> CheckReceipt {
+    CheckReceipt { check_id: check_id, revision: revision, passed: passed, evidence_ref: evidence_ref }
+}
+
+pub fn matches_receipt(receipt: CheckReceipt, check_id: str, revision: str, passed: bool) -> bool {
+    valid_ref(check_id) && valid_ref(revision) && receipt.check_id == check_id &&
+        receipt.revision == revision && receipt.passed == passed && valid_ref(receipt.evidence_ref)
+}
+
+pub struct KnowledgeDimension {
+    pub id: str,
+    pub value_ref: str,
+    pub mandatory: bool,
+}
+
+pub struct ClaimOrigin {
+    pub binding_id: str,
+    pub source_id: str,
+    pub owner: str,
+    pub observed_at: str,
+    pub artifact_ref: str,
+    pub check_id: str,
+    pub failure_condition: str,
+    pub kind: str,
+    pub dimensions: Vec<KnowledgeDimension>,
+}
+
+pub enum EvidenceState {
+    Observed, Proposed, Reproduced, Verified, Reviewed, Adopted, Superseded, Withdrawn,
+}
+
+pub enum SourceChange { Changed, Deleted, Renamed }
+
+pub struct KnowledgeClaim {
+    pub atom: MemoryAtom,
+    pub origin: ClaimOrigin,
+    pub ref_id: str,
+    pub request_id: str,
+    pub state: EvidenceState,
+    pub failure_ref: str,
+    pub verification_ref: str,
+    pub reviewer: str,
+    pub review_ref: str,
+    pub replacement_ref: str,
+    pub renamed_to: str,
+}
+
+pub fn KnowledgeClaim.observe(atom: MemoryAtom, origin: ClaimOrigin, ref_id: str, request_id: str) -> KnowledgeClaim {
+    KnowledgeClaim {
+        atom: atom, origin: origin, ref_id: ref_id, request_id: request_id,
+        state: EvidenceState.Observed, failure_ref: "", verification_ref: "",
+        reviewer: "", review_ref: "", replacement_ref: "", renamed_to: "",
+    }
+}
+
+// Read-through migration. No guessed authority, rewrite or deletion of the original atom.
+pub fn legacy_observation(atom: MemoryAtom) -> KnowledgeClaim {
+    let origin: ClaimOrigin = ClaimOrigin {
+        binding_id: "", source_id: "", owner: "", observed_at: "", artifact_ref: "",
+        check_id: "", failure_condition: atom.error_sig, kind: "", dimensions: Vec.new(),
+    }
+    KnowledgeClaim.observe(atom, origin, atom.id, "")
+}
+
+pub fn evidence_state(c: KnowledgeClaim) -> str {
+    match c.state {
+        .Observed => "observed",
+        .Proposed => "proposed",
+        .Reproduced => "reproduced",
+        .Verified => "verified",
+        .Reviewed => "reviewed",
+        .Adopted => "adopted",
+        .Superseded => "superseded",
+        .Withdrawn => "withdrawn",
+    }
+}
+
+pub fn claim_available(c: KnowledgeClaim) -> bool {
+    if c.atom.superseded_by.len() != 0u64 || c.replacement_ref.len() != 0u64 { return false }
+    if match c.atom.freshness { .Orphaned => true, _ => false } { return false }
+    match c.state { .Superseded => false, .Withdrawn => false, _ => true }
+}
+
+pub fn claim_freshness(c: KnowledgeClaim) -> str {
+    if !valid_ref(c.origin.artifact_ref) || !valid_ref(c.atom.valid_as_of_commit) ||
+        c.atom.cited_path.len() == 0u64 { return "unknown" }
+    match c.atom.freshness { .Fresh => "current", .Aged => "unknown", _ => "drifted" }
+}
+
+pub fn invalidate_claim(mut c: KnowledgeClaim, path: str, change: SourceChange, new_path: str) -> bool {
+    if !claim_available(c) || path.len() == 0u64 || path != c.atom.cited_path { return false }
+    if match change { .Renamed => true, _ => false } {
+        if new_path.len() == 0u64 || new_path == path { return false }
+        c.renamed_to = new_path
+    }
+    c.atom.freshness = match change { .Deleted => FreshnessState.Orphaned, _ => FreshnessState.Drifted }
+    true
+}
+
+priv fn ready_for(c: KnowledgeClaim, state: str) -> bool {
+    claim_available(c) && claim_freshness(c) == "current" && evidence_state(c) == state
+}
+
+pub fn propose_claim(mut c: KnowledgeClaim) -> bool {
+    if !ready_for(c, "observed") { return false }
+    c.state = EvidenceState.Proposed
+    true
+}
+
+pub fn reproduce_claim(mut c: KnowledgeClaim, failure: CheckReceipt) -> bool {
+    if !ready_for(c, "proposed") || c.origin.failure_condition.len() == 0u64 ||
+        !matches_receipt(failure, c.origin.check_id, c.atom.valid_as_of_commit, false) { return false }
+    c.failure_ref = failure.evidence_ref
+    c.state = EvidenceState.Reproduced
+    true
+}
+
+pub fn verify_claim(mut c: KnowledgeClaim, success: CheckReceipt) -> bool {
+    if !ready_for(c, "reproduced") || !valid_ref(c.failure_ref) || success.evidence_ref == c.failure_ref ||
+        !matches_receipt(success, c.origin.check_id, c.atom.valid_as_of_commit, true) { return false }
+    c.verification_ref = success.evidence_ref
+    c.state = EvidenceState.Verified
+    true
+}
+
+pub fn review_claim(mut c: KnowledgeClaim, reviewer: str, revision: str, evidence: str) -> bool {
+    if !ready_for(c, "verified") || !valid_ref(c.origin.owner) || !valid_ref(reviewer) ||
+        reviewer == c.origin.owner || revision != c.atom.valid_as_of_commit || !valid_ref(evidence) ||
+        evidence == c.verification_ref || evidence == c.failure_ref { return false }
+    c.reviewer = reviewer
+    c.review_ref = evidence
+    c.state = EvidenceState.Reviewed
+    true
+}
+
+pub fn adopt_claim(mut c: KnowledgeClaim) -> bool {
+    if !ready_for(c, "reviewed") { return false }
+    c.state = EvidenceState.Adopted
+    true
+}
+
+pub fn withdraw_claim(mut c: KnowledgeClaim) -> bool {
+    if !claim_available(c) { return false }
+    c.state = EvidenceState.Withdrawn
+    true
+}

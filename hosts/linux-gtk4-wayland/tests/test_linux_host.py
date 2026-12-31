@@ -18,7 +18,7 @@ if str(HOST_DIR) not in sys.path:
 from ferro_memories_cli import VERBS, dispatch_command, handle_mcp_request, help_json_payload
 from ferro_memories_gtk4 import FERRO_SCREENS, FERRO_THEMES, self_check
 from graph_3d_cairo import Graph3DScene, TOPOLOGIES, bfs_shortest_path
-from inotify_watcher import HarnessTranscriptSource, ingest_jsonl_incremental, render_systemd_user_unit
+from inotify_watcher import CheckReceipt, FixEvidence, HarnessTranscriptSource, ingest_jsonl_incremental, render_systemd_user_unit
 from libsecret_store import LibsecretStore, SecretStoreUnavailableError
 from sqlite_brain_store import (
     AtomKind,
@@ -76,6 +76,19 @@ class TestLinuxHostParity(unittest.TestCase):
         self.assertEqual(self.store.counts()["atoms_count"], 0)
         self.assertEqual(self.store.counts()["airlock_pending"], 0)
 
+    def test_unrelated_success_and_transcript_flags_are_observations(self) -> None:
+        log = self.tmp_dir / "session.jsonl"
+        lines = [
+            json.dumps({"command": "test cache", "exit_code": 1, "error": "G004"}),
+            json.dumps({"command": "git status", "exit_code": 0, "output": "clean"}),
+            json.dumps({"content": "VERIFIED FIX", "verified_fix": True}),
+        ]
+        log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        event = ingest_jsonl_incremental(self.store, HarnessTranscriptSource("fixture", log, "repo"))
+        self.assertEqual(event.episodes_count, 3)
+        self.assertEqual(event.fixes_promoted, 0)
+        self.assertEqual(self.store.counts()["atoms_count"], 0)
+
     def test_trap1_and_incremental_jsonl_watcher(self) -> None:
         log = self.tmp_dir / "session.jsonl"
         lines = [
@@ -85,7 +98,11 @@ class TestLinuxHostParity(unittest.TestCase):
         ]
         log.write_text("\n".join(lines) + "\n", encoding="utf-8")
         src = HarnessTranscriptSource(harness_id="claude", path=log, repo_slug="helms-ai/ferro-memories")
-        ev = ingest_jsonl_incremental(self.store, src, valid_commit="abc1234")
+        evidence = FixEvidence(
+            failure=CheckReceipt("verify-lock", "abc1234", False, "checks/1"),
+            success=CheckReceipt("verify-lock", "abc1234", True, "checks/2"),
+        )
+        ev = ingest_jsonl_incremental(self.store, src, valid_commit="abc1234", evidence_for=lambda _: evidence)
         self.assertEqual(ev.lines_read, 3)
         self.assertEqual(ev.fixes_promoted, 1)
         self.assertGreaterEqual(ev.duplicates_folded, 1)

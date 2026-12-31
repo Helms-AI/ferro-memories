@@ -516,7 +516,8 @@ final class IntelAndSynapseTests: XCTestCase {
                 rawOutput: "Recomputed SHA-256 digest",
                 verifiedFix: true,
                 errorSig: "G004",
-                citedPath: "plugger.lock"
+                citedPath: "plugger.lock",
+                evidence: testReceipt()
             ),
         ]
         let record = await scheduler.runOnce(

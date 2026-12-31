@@ -73,6 +73,7 @@ pub struct EpisodicTurn {
     pub title: str,
     pub raw_output: str,
     pub verified_fix: bool,
+    pub receipts: Vec<CheckReceipt>,
     pub error_sig: str,
     pub cited_path: str,
 }
@@ -327,6 +328,7 @@ pub fn EpisodicTurn.new(
         title: title,
         raw_output: raw_output,
         verified_fix: verified_fix,
+        receipts: Vec.new(),
         error_sig: error_sig,
         cited_path: cited_path,
     }

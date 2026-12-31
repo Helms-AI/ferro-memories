@@ -169,23 +169,14 @@ public enum HarnessWatcherService {
     }
 
     /// Parses structured Claude Code, Codex CLI, Antigravity, OpenCode, and Cursor JSONL lines
-    /// into compact `EpisodicTurn` records with noise folding and verified `FixPlaybook` detection.
+    /// into compact `EpisodicTurn` records with noise folding. Transcripts are observations, including explicit verification labels.
     public static func extractTurns(
         fromLines lines: [String],
         harnessId: String,
         repoSlug: String,
         startOffset: UInt64 = 0
     ) -> [EpisodicTurn] {
-        struct PendingFailure {
-            let command: String
-            let errorSig: String
-            let citedPath: String
-            let summary: String
-            var retries: Int
-        }
-
         var turns: [EpisodicTurn] = []
-        var pendingFailure: PendingFailure?
         var runningOffset = startOffset
 
         for (idx, rawLine) in lines.enumerated() {
@@ -196,7 +187,6 @@ public enum HarnessWatcherService {
             // Legacy/plain marker fallback
             guard let jsonData = trimmed.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
-                let verified = trimmed.contains("VERIFIED FIX")
                 let folded = foldLargeOutput(trimmed)
                 let errSig = extractErrorSig(from: trimmed)
                 let cited = extractCitedPath(from: trimmed)
@@ -206,7 +196,7 @@ public enum HarnessWatcherService {
                     repoSlug: repoSlug,
                     title: String(folded.prefix(90)),
                     rawOutput: folded,
-                    verifiedFix: verified,
+                    verifiedFix: false,
                     errorSig: errSig,
                     citedPath: cited,
                     byteOffset: runningOffset
@@ -226,95 +216,16 @@ public enum HarnessWatcherService {
                 continue
             }
 
-            // Detect verified fix: exit code != 0 followed by exit code == 0 in same session
-            if let exitCode = parsed.exitCode {
-                if exitCode != 0 {
-                    let hasSubstantiveSignal = !parsed.command.isEmpty || !errSig.isEmpty || !cited.isEmpty
-                    if hasSubstantiveSignal {
-                        if var existing = pendingFailure,
-                           existing.errorSig == errSig || existing.citedPath == cited {
-                            existing.retries += 1
-                            pendingFailure = existing
-                        } else {
-                            pendingFailure = PendingFailure(
-                                command: parsed.command,
-                                errorSig: errSig.isEmpty ? "EXIT_\(exitCode)" : errSig,
-                                citedPath: cited,
-                                summary: folded,
-                                retries: 1
-                            )
-                        }
-                    }
-                    turns.append(EpisodicTurn(
-                        id: "\(harnessId)_\(runningOffset)_\(idx)",
-                        harnessId: harnessId,
-                        repoSlug: repoSlug,
-                        title: parsed.command.isEmpty ? "Failed command (exit \(exitCode))" : "Failed: \(String(parsed.command.prefix(64)))",
-                        rawOutput: folded,
-                        verifiedFix: false,
-                        errorSig: errSig.isEmpty ? "EXIT_\(exitCode)" : errSig,
-                        citedPath: cited,
-                        byteOffset: runningOffset
-                    ))
-                    continue
-                } else if let prev = pendingFailure {
-                    let fixErr = prev.errorSig
-                    let fixPath = cited.isEmpty ? prev.citedPath : cited
-                    let cmdLabel = (parsed.command.isEmpty ? prev.command : parsed.command).trimmingCharacters(in: .whitespacesAndNewlines)
-                    pendingFailure = nil
-                    // Trap 1: Never promote a FixPlaybook with empty command and empty/wrapper result.
-                    guard (!cmdLabel.isEmpty || !fixPath.isEmpty), !folded.isEmpty else {
-                        continue
-                    }
-                    let title = cmdLabel.isEmpty
-                        ? "VERIFIED FIX (\(fixErr)): resolved in \(fixPath)"
-                        : "VERIFIED FIX (\(fixErr)): \(String(cmdLabel.prefix(64)))"
-                    let summary = cmdLabel.isEmpty
-                        ? "Resolved \(fixErr) after \(prev.retries) failing attempt(s). Result: \(String(folded.prefix(180)))"
-                        : "Resolved \(fixErr) after \(prev.retries) failing attempt(s). Command: \(cmdLabel). Result: \(String(folded.prefix(180)))"
-                    turns.append(EpisodicTurn(
-                        id: "\(harnessId)_fix_\(runningOffset)_\(idx)",
-                        harnessId: harnessId,
-                        repoSlug: repoSlug,
-                        title: title,
-                        rawOutput: summary,
-                        verifiedFix: true,
-                        errorSig: fixErr,
-                        citedPath: fixPath,
-                        byteOffset: runningOffset
-                    ))
-                    continue
-                }
-            }
-
-            // Explicit verified flag or tool_result success after prior failure
-            if parsed.isError {
-                if !parsed.command.isEmpty || !errSig.isEmpty || !cited.isEmpty {
-                    pendingFailure = PendingFailure(
-                        command: parsed.command,
-                        errorSig: errSig.isEmpty ? "TOOL_ERROR" : errSig,
-                        citedPath: cited,
-                        summary: folded,
-                        retries: (pendingFailure?.retries ?? 0) + 1
-                    )
-                }
-            } else if (parsed.verifiedHint || (parsed.isToolResult && pendingFailure != nil && parsed.succeeded)) && !folded.isEmpty {
-                let prev = pendingFailure
-                pendingFailure = nil
-                let fixErr = prev?.errorSig ?? errSig
-                let fixPath = cited.isEmpty ? (prev?.citedPath ?? "") : cited
-                let title = parsed.title.isEmpty
-                    ? "VERIFIED FIX (\(fixErr)): \(String(folded.prefix(64)))"
-                    : parsed.title
+            if let exitCode = parsed.exitCode, exitCode != 0 {
                 turns.append(EpisodicTurn(
-                    id: "\(harnessId)_fix_\(runningOffset)_\(idx)",
+                    id: "\(harnessId)_\(runningOffset)_\(idx)",
                     harnessId: harnessId,
                     repoSlug: repoSlug,
-                    title: title,
+                    title: parsed.command.isEmpty ? "Failed command (exit \(exitCode))" : "Failed: \(String(parsed.command.prefix(64)))",
                     rawOutput: folded,
-                    verifiedFix: true,
-                    errorSig: fixErr,
-                    citedPath: fixPath,
+                    verifiedFix: false,
+                    errorSig: errSig.isEmpty ? "EXIT_\(exitCode)" : errSig,
+                    citedPath: cited,
                     byteOffset: runningOffset
                 ))
                 continue
@@ -361,10 +272,6 @@ public enum HarnessWatcherService {
         var command: String = ""
         var text: String = ""
         var exitCode: Int?
-        var isError: Bool = false
-        var isToolResult: Bool = false
-        var succeeded: Bool = false
-        var verifiedHint: Bool = false
         var errorSig: String = ""
         var citedPath: String = ""
     }
@@ -380,19 +287,8 @@ public enum HarnessWatcherService {
         } else if let exit = obj["exitCode"] as? Int {
             rec.exitCode = exit
         }
-        if let v = obj["verified"] as? Bool, v {
-            rec.verifiedHint = true
-        }
         if let cmd = obj["command"] as? String {
             rec.command = cmd
-        }
-        if let status = obj["status"] as? String {
-            let low = status.lowercased()
-            if low == "error" || low == "failed" { rec.isError = true }
-            if low == "ok" || low == "success" || low == "completed" { rec.succeeded = true }
-        }
-        if let isErr = obj["is_error"] as? Bool, isErr {
-            rec.isError = true
         }
         if let file = obj["file_path"] as? String ?? obj["path"] as? String {
             rec.citedPath = file
@@ -408,10 +304,6 @@ public enum HarnessWatcherService {
                 for item in arr { collect(item) }
             } else if let dict = value as? [String: Any] {
                 let dType = (dict["type"] as? String ?? "").lowercased()
-                if dType == "tool_result" {
-                    rec.isToolResult = true
-                    if (dict["is_error"] as? Bool) == true { rec.isError = true } else { rec.succeeded = true }
-                }
                 if dType == "tool_use" || dType == "function_call" {
                     if let name = dict["name"] as? String { rec.title = name }
                     if let input = dict["input"] as? [String: Any] {
@@ -426,16 +318,6 @@ public enum HarnessWatcherService {
                 if let content = dict["content"] { collect(content) }
                 if let stdout = dict["stdout"] as? String { pieces.append(stdout) }
                 if let stderr = dict["stderr"] as? String { pieces.append(stderr) }
-            }
-        }
-
-        if type == "function_call_output" || type == "tool_result" {
-            rec.isToolResult = true
-            if let ec = rec.exitCode {
-                rec.isError = (ec != 0)
-                rec.succeeded = (ec == 0)
-            } else if !rec.isError {
-                rec.succeeded = true
             }
         }
 
@@ -460,13 +342,10 @@ public enum HarnessWatcherService {
         let joined = pieces.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         rec.text = joined
         let strippedForHints = stripWrapperNoise(joined)
-        if strippedForHints.contains("VERIFIED FIX") { rec.verifiedHint = true }
         // Only infer exit code from non-wrapper text, and never from `<SYSTEM_MESSAGE>` notifications.
         if rec.exitCode == nil && !joined.contains("<SYSTEM_MESSAGE>") && !strippedForHints.isEmpty {
             if let match = extractExitCodeFromText(strippedForHints) {
                 rec.exitCode = match
-                rec.isError = (match != 0)
-                rec.succeeded = (match == 0)
             }
         }
         return rec

@@ -25,6 +25,8 @@
         "src/core/router.ferro",
         "src/core/consolidation.ferro",
         "src/core/retrieval.ferro",
+        "src/core/evidence.ferro",
+        "src/core/claim_ledger.ferro",
         "src/core/synapse.ferro"
       ],
       "link_flags": []
@@ -53,6 +55,8 @@
         "src/core/router.ferro",
         "src/core/consolidation.ferro",
         "src/core/retrieval.ferro",
+        "src/core/evidence.ferro",
+        "src/core/claim_ledger.ferro",
         "src/core/synapse.ferro"
       ],
       "link_flags": []
@@ -81,6 +85,8 @@
         "src/core/router.ferro",
         "src/core/consolidation.ferro",
         "src/core/retrieval.ferro",
+        "src/core/evidence.ferro",
+        "src/core/claim_ledger.ferro",
         "src/core/synapse.ferro"
       ],
       "link_flags": []

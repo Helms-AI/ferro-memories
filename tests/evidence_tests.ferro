@@ -1,0 +1,97 @@
+namespace ferromemories.tests;
+
+test "evidence_transcript_flag_is_not_a_check" {
+    let store: BrainStore = BrainStore.new()
+    let turns: Vec<EpisodicTurn> = Vec.new()
+    turns.push(EpisodicTurn.new("bad", "h", "repo", "test cache", "failed", false, "ERR", "cache"))
+    turns.push(EpisodicTurn.new("good", "h", "repo", "VERIFIED FIX", "git status: clean", true, "ERR", "cache"))
+    let report: SleepReport = ingest_and_extract_session(mut store, turns, "r1")
+    assert report.atoms_promoted == 0u64
+    assert store.atoms.len() == 0u64
+}
+
+priv fn example_claim(ref_id: str, request: str) -> KnowledgeClaim {
+    let a: MemoryAtom = MemoryAtom.new("local", AtomKind.Decision, "Retry delivery", "Retry only after checking delivery.", "details", "team", TrustRing.Ring2Team, "fixture", "repo", "r1", "queue", "lost", TrustTier.Codeowners)
+    let origin: ClaimOrigin = ClaimOrigin {
+        binding_id: "binding-a", source_id: "manual", owner: "author",
+        observed_at: "2026-01-01T00:00:00Z", artifact_ref: "run-1", check_id: "queue-test",
+        failure_condition: "lost", kind: "example.org/decision", dimensions: Vec.new(),
+    }
+    KnowledgeClaim.observe(a, origin, ref_id, request)
+}
+
+test "evidence_check_revision_result_and_independent_reviewer" {
+    let claim: KnowledgeClaim = example_claim("lesson-1", "one")
+    hebbian_reinforce(mut claim.atom)
+    assert evidence_state(claim) == "observed"
+    assert propose_claim(mut claim)
+    assert !verify_claim(mut claim, CheckReceipt.new("queue-test", "r1", true, "pass"))
+    assert !reproduce_claim(mut claim, CheckReceipt.new("queue-test", "r1", true, "fail"))
+    assert reproduce_claim(mut claim, CheckReceipt.new("queue-test", "r1", false, "fail"))
+    assert evidence_state(claim) == "reproduced"
+    assert !verify_claim(mut claim, CheckReceipt.new("git-status", "r1", true, "pass"))
+    assert !verify_claim(mut claim, CheckReceipt.new("queue-test", "r2", true, "pass"))
+    assert !verify_claim(mut claim, CheckReceipt.new("queue-test", "r1", false, "pass"))
+    assert !verify_claim(mut claim, CheckReceipt.new("queue-test", "r1", true, ""))
+    assert !verify_claim(mut claim, CheckReceipt.new("queue-test", "r1", true, "fail"))
+    assert verify_claim(mut claim, CheckReceipt.new("queue-test", "r1", true, "pass"))
+    assert evidence_state(claim) == "verified"
+    assert !review_claim(mut claim, "author", "r1", "review")
+    assert !review_claim(mut claim, "peer", "r2", "review")
+    assert !review_claim(mut claim, "peer", "r1", "pass")
+    assert review_claim(mut claim, "peer", "r1", "review")
+    assert evidence_state(claim) == "reviewed"
+    assert adopt_claim(mut claim)
+    assert evidence_state(claim) == "adopted"
+    assert claim.review_ref == "review"
+    assert claim.failure_ref == "fail"
+    assert claim.verification_ref == "pass"
+}
+
+test "evidence_replay_competing_claims_open_kinds_and_lineage" {
+    let book: KnowledgeLedger = KnowledgeLedger.new()
+    let a: KnowledgeClaim = example_claim("a", "one")
+    assert record_observation(mut book, a) == "accepted"
+    let b: KnowledgeClaim = example_claim("b", "two")
+    b.origin.kind = "checks.example/incident"
+    b.atom.summary = "Another explanation"
+    assert record_observation(mut book, b) == "accepted"
+    assert record_observation(mut book, b) == "replayed"
+    let conflict: KnowledgeClaim = example_claim("c", "two")
+    assert record_observation(mut book, conflict) == "CONFLICT"
+    assert book.claims.len() == 2u64
+    assert relate_claims(mut book, "binding-a", "a", "checks.example/disputes", "b")
+    assert book.edges[0u64].kind == "checks.example/disputes"
+    assert evidence_state(book.claims[0u64]) == "observed"
+    assert !replace_claim(mut book, "binding-a", "a", "missing")
+    assert !replace_claim(mut book, "binding-a", "a", "a")
+    assert replace_claim(mut book, "binding-a", "a", "b")
+    assert evidence_state(book.claims[0u64]) == "superseded"
+    assert book.claims[0u64].replacement_ref == "b"
+    assert withdraw_claim(mut book.claims[1u64])
+    assert !propose_claim(mut book.claims[1u64])
+    assert evidence_state(book.claims[1u64]) == "withdrawn"
+    assert record_observation(mut book, b) == "replayed"
+    assert evidence_state(book.claims[1u64]) == "withdrawn"
+}
+
+test "evidence_legacy_rollback_and_anchor_invalidation" {
+    let store: BrainStore = BrainStore.new()
+    let a: KnowledgeClaim = example_claim("a", "one")
+    let _ = store_add_atom(mut store, a.atom)
+    let saved: str = brain_store_dump_json(store)
+    let legacy: KnowledgeClaim = legacy_observation(store.atoms[0u64])
+    assert evidence_state(legacy) == "observed"
+    assert claim_freshness(legacy) == "unknown"
+    assert brain_store_dump_json(store) == saved
+    assert claim_freshness(a) == "current"
+    assert !invalidate_claim(mut a, "elsewhere", SourceChange.Changed, "")
+    assert invalidate_claim(mut a, "queue", SourceChange.Changed, "")
+    assert claim_freshness(a) == "drifted"
+    assert invalidate_claim(mut a, "queue", SourceChange.Renamed, "new-queue")
+    assert a.renamed_to == "new-queue"
+    assert a.atom.cited_path == "queue"
+    assert invalidate_claim(mut a, "queue", SourceChange.Deleted, "")
+    assert !claim_available(a)
+    assert !propose_claim(mut a)
+}
