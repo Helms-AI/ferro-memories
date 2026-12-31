@@ -627,6 +627,14 @@ final class IntelAndSynapseTests: XCTestCase {
         XCTAssertTrue(md.hasPrefix("---\n"))
         XCTAssertTrue(md.contains("SQLite WAL Locking"))
 
+        // A repeated manual export cannot replace the rule a developer edited.
+        try "Keep my edit".write(toFile: res.ruleFileURL, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try RulebookGraduator.graduate(RulebookGraduationRequest(
+            repoRoot: repo, slug: "sqlite-wal-locking", description: "New", title: "New",
+            body: "Unexpected overwrite", runSync: false
+        )))
+        XCTAssertEqual(try String(contentsOfFile: res.ruleFileURL, encoding: .utf8), "Keep my edit")
+
         // Traversal & invalid slugs MUST fail closed
         for bad in ["../escape", "a/b", "a\\b", "..", "/etc/passwd", "UPPERCASE", "-leading", ""] {
             XCTAssertThrowsError(try RulebookGraduator.graduate(RulebookGraduationRequest(
