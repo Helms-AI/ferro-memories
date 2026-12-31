@@ -390,6 +390,21 @@ final class ProductionStorageTests: XCTestCase {
         let count1 = watcher.syncNow()
         XCTAssertEqual(count1, 7)
 
+        XCTAssertEqual(store.episodes.count, 7)
+        XCTAssertTrue(store.atoms.isEmpty)
+        // The check adapter supplies independent receipts. The transcript alone never certifies success.
+        let checks = [("G004", "plugger.lock"), ("ERR_TIMEOUT", "Sources/Net.swift"), ("E_LINK_FAIL", "Package.swift")]
+        for (signature, path) in checks {
+            let episode = try XCTUnwrap(store.episodes.first { $0.errorSig == signature })
+            let evidence = FixEvidence(
+                failure: .init(check: signature, revision: "r1", passed: false, reference: "fail/" + signature),
+                success: .init(check: signature, revision: "r1", passed: true, reference: "pass/" + signature)
+            )
+            let checked = EpisodicTurn(id: "verified_" + episode.id, harnessId: episode.harnessId, repoSlug: episode.repoSlug,
+                                       title: "Resolved " + signature, rawOutput: "Check passed", verifiedFix: true,
+                                       errorSig: episode.errorSig, citedPath: path, evidence: evidence)
+            XCTAssertEqual(store.ingestSession([checked], headCommit: "r1").atomsPromoted, 1)
+        }
         let fixes = store.atoms.filter { $0.kind == .fixPlaybook }
         XCTAssertEqual(fixes.count, 3)
         XCTAssertTrue(fixes.contains(where: { $0.errorSig == "G004" && $0.citedPaths.contains("plugger.lock") }))

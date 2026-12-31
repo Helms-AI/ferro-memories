@@ -27,7 +27,12 @@ pub fn ingest_and_extract_session(mut store: BrainStore, turns: Vec<EpisodicTurn
         ingested = ingested + 1u64
         store.episodes_count = store.episodes_count + 1u64
 
-        if !t.verified_fix {
+        // A legacy flag is a hint. Only a trusted pair of portable check receipts can promote the turn.
+        let checked: bool = t.receipts.len() == 2u64 &&
+            matches_receipt(t.receipts[0u64], t.receipts[0u64].check_id, head_commit, false) &&
+            matches_receipt(t.receipts[1u64], t.receipts[0u64].check_id, head_commit, true) &&
+            t.receipts[0u64].evidence_ref != t.receipts[1u64].evidence_ref
+        if !checked {
             // Strip noisy stdout dumps & fold duplicate retry signatures
             let nl: u64 = count_noise_lines(t.raw_output)
             stripped = stripped + nl
@@ -66,8 +71,9 @@ pub fn ingest_and_extract_session(mut store: BrainStore, turns: Vec<EpisodicTurn
                 t.error_sig,
                 TrustTier.SelfAuthored,
             )
-            let _ = store_add_atom(mut store, atom)
-            promoted = promoted + 1u64
+            if match store_add_atom(mut store, atom) { .Ok(_) => true, _ => false } {
+                promoted = promoted + 1u64
+            }
         }
         i = i + 1u64
     }

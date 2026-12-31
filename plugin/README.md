@@ -1,6 +1,6 @@
 # FerroMemories (`ferro-memories@ferro`)
 
-Local-first cross-harness cognitive memory engine for **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Cursor** (`v0.1.0` strict lockstep). FerroMemories unifies Working Memory, Hippocampus byte-offset JSONL ingestion, a typed Neocortex associative graph, and REM Sleep consolidation behind a single 1:1 GUI == CLI == stdio JSON-RPC 2.0 MCP server.
+Local-first cross-harness cognitive memory engine for **Claude Code**, **OpenAI Codex**, **Google Antigravity**, and **Cursor** (`v0.2.0` strict lockstep). FerroMemories unifies Working Memory, Hippocampus byte-offset JSONL ingestion, a typed Neocortex associative graph, and REM Sleep consolidation behind a single 1:1 GUI == CLI == stdio JSON-RPC 2.0 MCP server.
 
 All retrieval enforces whole-card `--budget-tokens` packing with zero truncation, code-aware hybrid BM25F + dense vector + graph fusion, git-anchored freshness checks, and fail-closed `GuardedPipeline` secret redaction. Ring-0 raw transcripts never leave your machine (`E_RING_VIOLATION`); Ring 1–3 Synapse sync exchanges only signed, E2EE Merkle-DAG atoms.
 

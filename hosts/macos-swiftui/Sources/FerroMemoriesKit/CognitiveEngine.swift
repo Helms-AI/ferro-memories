@@ -655,20 +655,22 @@ public final class BrainStore: @unchecked Sendable {
             let safeOutput = RedactorChain.shared.redact(t.rawOutput).text
             let safeTitle = RedactorChain.shared.redact(t.title).text
             let safeErr = RedactorChain.shared.redact(t.errorSig).text
+            let checked = t.verifiedFix && t.evidence?.success.revision == resolvedHead
             cleanEpisodes.append(EpisodicTurn(
                 id: t.id,
                 harnessId: t.harnessId,
                 repoSlug: t.repoSlug,
                 title: safeTitle,
                 rawOutput: safeOutput,
-                verifiedFix: t.verifiedFix,
+                verifiedFix: checked,
                 errorSig: safeErr,
                 citedPath: t.citedPath,
                 byteOffset: t.byteOffset,
-                timestamp: t.timestamp
+                timestamp: t.timestamp,
+                evidence: t.evidence
             ))
 
-            if !t.verifiedFix {
+            if !checked {
                 stripped += max(1, t.rawOutput.split(separator: "\n", omittingEmptySubsequences: false).count)
                 let sigKey = "\(t.repoSlug)|\(t.errorSig)|\(t.citedPath)"
                 if !seenRetries.insert(sigKey).inserted {

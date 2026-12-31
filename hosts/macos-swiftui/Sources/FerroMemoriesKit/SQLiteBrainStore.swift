@@ -237,6 +237,15 @@ public final class SQLiteBrainStore: @unchecked Sendable {
                 """)
             }
         }
+        // Additive and rollback-safe. Existing booleans carry no portable evidence.
+        if currentVersion < 2 {
+            try withTransaction(notify: false) {
+                try exec("""
+                ALTER TABLE episodes ADD COLUMN check_evidence TEXT;
+                INSERT INTO schema_migrations(version, applied_at) VALUES (2, \(Date().timeIntervalSince1970));
+                """)
+            }
+        }
     }
 
     // MARK: - Low-Level SQLite Helpers
@@ -747,8 +756,8 @@ public final class SQLiteBrainStore: @unchecked Sendable {
         try withTransaction(notify: notify) {
             let sql = """
             INSERT OR REPLACE INTO episodes (
-                id, harness_id, repo_slug, title, raw_output, verified_fix, error_sig, cited_path, byte_offset, timestamp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                id, harness_id, repo_slug, title, raw_output, verified_fix, error_sig, cited_path, byte_offset, timestamp, check_evidence
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
             let stmt = try prepare(sql)
             defer { sqlite3_finalize(stmt) }
@@ -764,6 +773,12 @@ public final class SQLiteBrainStore: @unchecked Sendable {
                 bindText(stmt, index: 8, value: ep.citedPath)
                 sqlite3_bind_int64(stmt, 9, Int64(bitPattern: ep.byteOffset))
                 sqlite3_bind_double(stmt, 10, ep.timestamp.timeIntervalSince1970)
+                if let evidence = ep.evidence, ep.verifiedFix {
+                    let encoded = try JSONEncoder().encode(evidence)
+                    bindText(stmt, index: 11, value: String(decoding: encoded, as: UTF8.self))
+                } else {
+                    sqlite3_bind_null(stmt, 11)
+                }
                 try stepDone(stmt)
             }
         }
@@ -773,7 +788,7 @@ public final class SQLiteBrainStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let sql = """
-        SELECT id, harness_id, repo_slug, title, raw_output, verified_fix, error_sig, cited_path, byte_offset, timestamp
+        SELECT id, harness_id, repo_slug, title, raw_output, verified_fix, error_sig, cited_path, byte_offset, timestamp, check_evidence
         FROM episodes ORDER BY timestamp DESC LIMIT ?;
         """
         guard let stmt = try? prepare(sql) else { return [] }
@@ -791,7 +806,8 @@ public final class SQLiteBrainStore: @unchecked Sendable {
                 errorSig: columnText(stmt, index: 6),
                 citedPath: columnText(stmt, index: 7),
                 byteOffset: UInt64(bitPattern: sqlite3_column_int64(stmt, 8)),
-                timestamp: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 9))
+                timestamp: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 9)),
+                evidence: try? JSONDecoder().decode(FixEvidence.self, from: Data(columnText(stmt, index: 10).utf8))
             ))
         }
         return out

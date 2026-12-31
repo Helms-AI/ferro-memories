@@ -31,7 +31,7 @@ FerroMemories never forces a giant download or proprietary API key. It probes th
 
 ## 3. Universal Harness Plugin (`ferro-memories@ferro`)
 
-All 5 plugin manifests stay in strict `0.1.0` SemVer lockstep with `VERSION` and `src/core/version.ferro`:
+All 5 plugin manifests stay in strict `0.2.0` SemVer lockstep with `VERSION` and `src/core/version.ferro`:
 
 ```text
 plugin/

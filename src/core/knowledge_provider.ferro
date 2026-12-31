@@ -1,0 +1,176 @@
+// Shared retrieval never invokes personal recall, reinforcement, ingestion or exchange.
+namespace ferromemories;
+
+priv fn failed_read(code: str) -> KnowledgeResponse {
+    KnowledgeResponse { error_code: code, payload: "", tokens: 0u64 }
+}
+
+priv fn count_payload(text: str, tokenizer: str) -> u64 {
+    if tokenizer == "utf8-byte" { return text.len() }
+    // ferro/lexical-v1: ASCII alphanumeric runs, each punctuation mark and each other Unicode scalar.
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    let word: bool = false
+    while i < text.len() {
+        let b: u8 = text.byte(i)
+        if is_alnum(b) {
+            if !word { n = n + 1u64 }
+            word = true
+        } else {
+            if b < 128u8 || b >= 192u8 { n = n + 1u64 }
+            word = false
+        }
+        i = i + 1u64
+    }
+    n
+}
+
+priv fn push_names(mut out: str, names: Vec<str>) {
+    let i: u64 = 0u64
+    while i < names.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("\"")
+        out.push(names[i])
+        out.push("\"")
+        i = i + 1u64
+    }
+}
+
+priv fn describe_knowledge(provider: KnowledgeProvider) -> KnowledgeResponse {
+    let out: str = "{\"contributions\":[{\"id\":\"ferro-memories/retrieval\",\"owner\":\"ferro-memories\",\"versionRange\":\"0.1.0\",\"dependencies\":[],\"dimensions\":["
+    push_names(mut out, provider.dimensions)
+    out.push("],\"kinds\":[")
+    push_names(mut out, provider.kinds)
+    out.push("],\"operations\":[\"describe\",\"lookup\",\"expand\"],\"permissions\":[\"ferro-memories/read\"],\"settingsSchemaRef\":\"ferro-memories/knowledge-v1\",\"health\":\"healthy\",\"failure\":\"deny-required\"}]}")
+    KnowledgeResponse { error_code: "", payload: out, tokens: 0u64 }
+}
+
+priv fn cited_card(c: KnowledgeClaim, expand: bool) -> str {
+    let summary: str = if expand && c.atom.body.len() > 0u64 { c.atom.body } else { c.atom.summary }
+    if !expand && c.atom.body.len() > 0u64 && summary.contains(c.atom.body) { return "" }
+    if summary.len() == 0u64 || summary.len() > 2048u64 || has_secret_pattern(summary) { return "" }
+    let out: str = "{\"ref\":\""
+    out.push(c.ref_id)
+    out.push("\",\"kind\":\"")
+    out.push(c.origin.kind)
+    out.push("\",\"sourceId\":\"")
+    out.push(c.origin.source_id)
+    out.push("\",\"owner\":\"")
+    out.push(c.origin.owner)
+    out.push("\",\"revision\":\"")
+    out.push(c.atom.valid_as_of_commit)
+    out.push("\",\"observedAt\":\"")
+    out.push(c.origin.observed_at)
+    out.push("\",\"summary\":\"")
+    fm_push_json_esc(mut out, summary)
+    out.push("\",\"freshness\":\"")
+    out.push(claim_freshness(c))
+    out.push("\",\"evidenceState\":\"")
+    let state: str = evidence_state(c)
+    out.push(state)
+    let evidence: str = if state == "reviewed" || state == "adopted" { c.review_ref }
+        else if state == "verified" { c.success.evidence_ref }
+        else if state == "reproduced" { c.failure.evidence_ref }
+        else { c.origin.artifact_ref }
+    if valid_ref(evidence) {
+        out.push("\",\"evidenceRef\":\"")
+        out.push(evidence)
+    }
+    out.push("\"}")
+    out
+}
+
+priv fn compact_result(outcome: str, cards: str) -> str {
+    let out: str = "{\"outcome\":\""
+    out.push(outcome)
+    out.push("\",\"cards\":[")
+    out.push(cards)
+    out.push("]}")
+    out
+}
+
+priv fn pack_cards(book: KnowledgeLedger, req: KnowledgeRequest, top: Vec<CandidateScore>, expand: bool, omitted: bool) -> KnowledgeResponse {
+    let budget: u64 = if req.operation == "briefing" && req.max_tokens > 150u64 { 150u64 } else { req.max_tokens }
+    let cards: str = ""
+    let skipped: bool = omitted
+    let i: u64 = 0u64
+    while i < top.len() {
+        let card: str = cited_card(book.claims[top[i].idx], expand)
+        let candidate: str = cards.clone()
+        if candidate.len() > 0u64 { candidate.push(",") }
+        candidate.push(card)
+        let status: str = if skipped { "omitted" } else { "complete" }
+        if card.len() > 0u64 && count_payload(compact_result(status, candidate), req.tokenizer) <= budget {
+            cards = candidate
+        } else {
+            skipped = true
+        }
+        i = i + 1u64
+    }
+    let status: str = if skipped { "omitted" } else if cards.len() == 0u64 { "abstained" } else { "complete" }
+    let payload: str = compact_result(status, cards)
+    let count: u64 = count_payload(payload, req.tokenizer)
+    if count > budget { return failed_read("INVALID_PARAMS") }
+    KnowledgeResponse { payload: payload, tokens: count, error_code: "" }
+}
+
+priv fn rank_authorized(provider: KnowledgeProvider, book: KnowledgeLedger, req: KnowledgeRequest, grant: KnowledgeGrant, expand: bool) -> KnowledgeResponse {
+    let ctx: WorkingContext = WorkingContext.new("", "", "", "")
+    let tokens: Vec<str> = tokenize_code_query(req.query)
+    let q1: u64 = ngram_bitmask_seeded(req.query, 7u64, 128u64)
+    let q2: u64 = ngram_bitmask_seeded(req.query, 53u64, 128u64)
+    let top: Vec<CandidateScore> = Vec.new()
+    let omitted: bool = false
+    let i: u64 = 0u64
+    while i < book.claims.len() {
+        let c: KnowledgeClaim = book.claims[i]
+        if visible_claim(provider, req.scope, grant, c) && (!expand || req.ref_id == c.ref_id) {
+            if expand && top.len() > 0u64 { return failed_read("CONFLICT") }
+            let sc: ScoreBreakdown = score_atom(c.atom, ctx, tokens, q1, q2)
+            if expand || sc.bm25_bp > 0u64 || (tokens.len() == 0u64 && c.atom.summary.contains(req.query)) {
+                let item: CandidateScore = CandidateScore { idx: i, scores: sc }
+                if top.len() < 16u64 { top.push(item) }
+                else {
+                    omitted = true
+                    if sc.rrf_score_bp > top[15u64].scores.rrf_score_bp { top[15u64] = item }
+                }
+                let j: u64 = top.len() - 1u64
+                while j > 0u64 && top[j].scores.rrf_score_bp > top[j - 1u64].scores.rrf_score_bp {
+                    let before: CandidateScore = top[j - 1u64]
+                    top[j - 1u64] = top[j]
+                    top[j] = before
+                    j = j - 1u64
+                }
+            }
+        }
+        i = i + 1u64
+    }
+    pack_cards(book, req, top, expand, omitted)
+}
+
+pub fn read_knowledge<H: KnowledgeAuthority>(mut host: H, provider: KnowledgeProvider, book: KnowledgeLedger, req: KnowledgeRequest) -> KnowledgeResponse {
+    if !valid_ref(provider.provider_id) || !valid_ids(provider.dimensions, 64u64, true) ||
+        !valid_ids(provider.kinds, 128u64, true) { return failed_read("UNAVAILABLE") }
+    let op: str = req.operation
+    if op == "describe" { return describe_knowledge(provider) }
+    let expand: bool = op == "expand" || op == "get"
+    if !expand && op != "lookup" && op != "briefing" && op != "why" && op != "fix" && op != "search" {
+        return failed_read("UNSUPPORTED_OP")
+    }
+    if !valid_ref(req.scope.scope_ref) { return failed_read("PERMISSION_DENIED") }
+    let operation: str = if expand { "expand" } else { "lookup" }
+    let grant: KnowledgeGrant = host.resolve(req.scope.scope_ref, operation)
+    if grant.snapshot == 0u64 || grant.snapshot != book.snapshot || !allows_read(provider, req, grant, expand) { return failed_read("PERMISSION_DENIED") }
+    if (req.mode != "read" && req.mode != "preview" && req.mode != "explain" && req.mode != "replay") ||
+        (req.tokenizer != "utf8-byte" && req.tokenizer != "ferro/lexical-v1") ||
+        req.max_tokens == 0u64 || req.max_tokens > 32768u64 ||
+        (expand && (!valid_ref(req.ref_id) || req.query.len() > 0u64)) ||
+        (!expand && (req.query.len() == 0u64 || req.query.len() > 2048u64 || req.ref_id.len() != 0u64)) {
+        return failed_read("INVALID_PARAMS")
+    }
+    let response: KnowledgeResponse = rank_authorized(provider, book, req, grant, expand)
+    let delivery: KnowledgeGrant = host.resolve(req.scope.scope_ref, operation)
+    if !allows_read(provider, req, delivery, expand) || grant.snapshot != delivery.snapshot ||
+        !same_ids(grant.vaults, delivery.vaults) { return failed_read("PERMISSION_DENIED") }
+    response
+}

@@ -1,10 +1,10 @@
 import CryptoKit
 import Foundation
 
-// MARK: - Canonical Contracts & Version Lockstep (`0.1.0`)
+// MARK: - Canonical Contracts & Version Lockstep (`0.2.0`)
 
 public enum FerroMemoriesConstants {
-    public static let version: String = "0.1.0"
+    public static let version: String = "0.2.0"
     public static let contractId: String = "@ferro/memories@1"
     public static let embedderContractId: String = "@ferro/embedder@1"
     public static let synapseContractId: String = "@ferro/synapse-transport@1"
@@ -206,13 +206,48 @@ public struct MemoryAtom: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// The trusted check adapter supplies receipts independently of transcript parsers.
+public struct FixEvidence: Codable, Sendable, Equatable {
+    public struct Receipt: Codable, Sendable, Equatable {
+        public let check: String
+        public let revision: String
+        public let passed: Bool
+        public let reference: String
+
+        public init(check: String, revision: String, passed: Bool, reference: String) {
+            self.check = check
+            self.revision = revision
+            self.passed = passed
+            self.reference = reference
+        }
+    }
+
+    public let failure: Receipt
+    public let success: Receipt
+
+    public init(failure: Receipt, success: Receipt) {
+        self.failure = failure
+        self.success = success
+    }
+
+    var matches: Bool {
+        guard !failure.passed, success.passed, failure.check == success.check,
+              failure.revision == success.revision, failure.reference != success.reference else { return false }
+        return [failure.check, failure.revision, failure.reference, success.reference].allSatisfy {
+            $0.wholeMatch(of: /[a-zA-Z0-9][a-zA-Z0-9._:\/-]{0,255}/) != nil &&
+                RedactorChain.shared.redact($0).text == $0
+        }
+    }
+}
+
 public struct EpisodicTurn: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let harnessId: String
     public let repoSlug: String
     public let title: String
     public let rawOutput: String
-    public let verifiedFix: Bool
+    public let evidence: FixEvidence?
+    public var verifiedFix: Bool { evidence?.matches == true }
     public let errorSig: String
     public let citedPath: String
     public let byteOffset: UInt64
@@ -228,14 +263,15 @@ public struct EpisodicTurn: Codable, Sendable, Equatable, Identifiable {
         errorSig: String = "",
         citedPath: String = "",
         byteOffset: UInt64 = 0,
-        timestamp: Date = Date()
+        timestamp: Date = Date(),
+        evidence: FixEvidence? = nil
     ) {
         self.id = id
         self.harnessId = harnessId
         self.repoSlug = repoSlug
         self.title = title
         self.rawOutput = rawOutput
-        self.verifiedFix = verifiedFix
+        self.evidence = verifiedFix && evidence?.matches == true ? evidence : nil
         self.errorSig = errorSig
         self.citedPath = citedPath
         self.byteOffset = byteOffset
