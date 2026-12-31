@@ -186,3 +186,275 @@ pub fn graduate_atom_to_rulebook_md(atom: MemoryAtom) -> str {
     out.push("`)\n")
     out
 }
+
+// Shared evidence must have independent, revision-bound failure and success receipts.
+pub fn graduation_candidate(c: KnowledgeClaim) -> bool {
+    let state: str = evidence_state(c)
+    let revision: str = c.atom.valid_as_of_commit
+    return (state == "verified" || state == "reviewed" || state == "adopted") &&
+        claim_available(c) && claim_freshness(c) == "current" &&
+        ring_to_u8(c.atom.ring) == 2u8 && valid_ref(c.atom.vault_id) &&
+        !is_isolated_vault_id(c.atom.vault_id) && !is_hard_excluded_path(c.atom.cited_path) &&
+        valid_ref(c.ref_id) && valid_ref(c.origin.source_id) && valid_ref(c.origin.owner) &&
+        matches_receipt(c.failure, c.origin.check_id, revision, false) &&
+        matches_receipt(c.success, c.origin.check_id, revision, true) &&
+        c.failure.evidence_ref != c.success.evidence_ref &&
+        c.origin.failure_condition.len() > 0u64 && c.atom.summary.len() > 0u64 && review_text(c.atom.summary)
+}
+
+// Project-only Rulebook commands. The host resolves the binding to a project
+// and owns authorization, atomic revision checks, receipts, and synchronization.
+pub struct GraduationPolicy {
+    pub binding_id: str,
+    pub project: str,
+    pub name: str,
+    pub threshold: u64,
+}
+
+pub struct RuleTarget {
+    pub online: bool,
+    pub revision: str,
+    pub before: str,
+    pub conflicts: str,
+    pub affected: str,
+    pub effective: str,
+}
+
+pub struct IncidentLink {
+    pub claim_ref: str,
+    pub source: str,
+    pub artifact: str,
+    pub revision: str,
+    pub failure: str,
+    pub success: str,
+}
+
+pub struct RuleChange {
+    pub snapshot: u64,
+    pub status: str,
+    pub policy: GraduationPolicy,
+    pub target: RuleTarget,
+    pub evidence: Vec<IncidentLink>,
+    pub after: str,
+    pub exact_diff: str,
+}
+
+pub trait GraduationAuthority {
+    fn inspect(self, policy: GraduationPolicy, command: RuleMutation) -> RuleTarget
+    fn allows(self, policy: GraduationPolicy, c: KnowledgeClaim) -> bool
+    fn authorized(self, approval: str, change: RuleChange) -> bool
+    fn committed_revision(self, approval: str, change: RuleChange) -> str
+    fn apply_once(mut self, approval: str, change: RuleChange, command: RuleMutation) -> str
+}
+
+priv fn distinct_occurrence(links: Vec<IncidentLink>, c: KnowledgeClaim) -> bool {
+    let i: u64 = 0u64
+    while i < links.len() {
+        let prev: IncidentLink = links[i]
+        if prev.claim_ref == c.ref_id || prev.artifact == c.origin.artifact_ref ||
+            prev.failure == c.failure.evidence_ref || prev.success == c.success.evidence_ref ||
+            prev.failure == c.success.evidence_ref || prev.success == c.failure.evidence_ref { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn rule_name(name: str) -> bool {
+    if !valid_ref(name) || name.len() > 64u64 || name.byte(name.len() - 1u64) == 45u8 { return false }
+    let i: u64 = 0u64
+    while i < name.len() {
+        let b: u8 = name.byte(i)
+        if !is_alnum(b) && b != 45u8 { return false }
+        if is_upper(b) { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+// Ordered escaped fields make line breaks and separators unambiguous in the
+// reviewed diff. Hidden claims, bodies and grants never enter the projection.
+priv fn rule_diff(plan: RuleChange, snapshot: u64) -> str {
+    let command: RuleMutation = rule_mutation(plan.policy, plan.after)
+    let out: str = "operation "
+    out.push(command.operation)
+    out.push("\nscope project\nsync true")
+    if command.operation == "rules_upsert" { out.push("\nmode on-demand") }
+    out.push("\nproject ")
+    out.push(plan.policy.project)
+    out.push("\nbinding ")
+    out.push(plan.policy.binding_id)
+    out.push("\nrule ")
+    out.push(plan.policy.name)
+    out.push("\nrevision ")
+    out.push(plan.target.revision)
+    out.push("\nsnapshot ")
+    out.push_u64(snapshot)
+    out.push("\nthreshold ")
+    out.push_u64(plan.policy.threshold)
+    out.push("\naffected ")
+    fm_push_json_esc(mut out, plan.target.affected)
+    out.push("\neffective ")
+    fm_push_json_esc(mut out, plan.target.effective)
+    out.push("\nconflicts ")
+    fm_push_json_esc(mut out, plan.target.conflicts)
+    out.push("\n- ")
+    fm_push_json_esc(mut out, plan.target.before)
+    out.push("\n+ ")
+    fm_push_json_esc(mut out, plan.after)
+    let i: u64 = 0u64
+    while i < plan.evidence.len() {
+        let e: IncidentLink = plan.evidence[i]
+        out.push("\nevidence ")
+        out.push(e.claim_ref)
+        out.push(" ")
+        out.push(e.source)
+        out.push(" ")
+        out.push(e.artifact)
+        out.push(" ")
+        out.push(e.revision)
+        out.push(" ")
+        out.push(e.failure)
+        out.push(" ")
+        out.push(e.success)
+        i = i + 1u64
+    }
+    out
+}
+
+priv fn accessible_finding<H: GraduationAuthority>(host: H, policy: GraduationPolicy, c: KnowledgeClaim) -> bool {
+    policy.binding_id == c.origin.binding_id && policy.project == c.atom.repo_slug &&
+        graduation_candidate(c) && host.allows(policy, c)
+}
+
+pub fn preview_graduation<H: GraduationAuthority>(
+    host: H, policy: GraduationPolicy, book: KnowledgeLedger, anchor: str,
+) -> RuleChange {
+    let empty: RuleTarget = RuleTarget {
+        online: false, revision: "", before: "", conflicts: "", affected: "", effective: "",
+    }
+    let plan: RuleChange = RuleChange {
+        snapshot: book.snapshot, status: "invalid", policy: policy, target: empty, evidence: Vec.new(), after: "", exact_diff: "",
+    }
+    if book.snapshot == 0u64 || !valid_ref(anchor) || policy.threshold < 2u64 ||
+        !valid_ref(policy.binding_id) || !valid_ref(policy.project) || !rule_name(policy.name) { return plan }
+    plan.status = "insufficient"
+    let i: u64 = 0u64
+    let index: u64 = book.claims.len()
+    while i < book.claims.len() {
+        let c: KnowledgeClaim = book.claims[i]
+        if c.ref_id == anchor && accessible_finding(host, policy, c) { index = i }
+        i = i + 1u64
+    }
+    if index >= book.claims.len() { return plan }
+    let root: KnowledgeClaim = book.claims[index]
+    i = 0u64
+    while i < book.claims.len() {
+        let c: KnowledgeClaim = book.claims[i]
+        if accessible_finding(host, policy, c) && c.atom.summary == root.atom.summary &&
+            c.origin.kind == root.origin.kind && c.origin.check_id == root.origin.check_id &&
+            c.origin.failure_condition == root.origin.failure_condition &&
+            c.atom.vault_id == root.atom.vault_id && same_dimensions(c.origin.dimensions, root.origin.dimensions) &&
+            distinct_occurrence(plan.evidence, c) {
+            plan.evidence.push(IncidentLink {
+                claim_ref: c.ref_id, source: c.origin.source_id, artifact: c.origin.artifact_ref,
+                revision: c.atom.valid_as_of_commit, failure: c.failure.evidence_ref, success: c.success.evidence_ref,
+            })
+        }
+        i = i + 1u64
+    }
+    if plan.evidence.len() < policy.threshold { return plan }
+    let target: RuleTarget = host.inspect(policy, rule_mutation(policy, root.atom.summary))
+    if !readable_target(target) {
+        plan.status = "offline"
+        return plan
+    }
+    plan.target = target
+    plan.after = root.atom.summary
+    plan.status = if target.conflicts.len() > 0u64 { "conflict" } else { "ready" }
+    plan.exact_diff = rule_diff(plan, book.snapshot)
+    plan
+}
+
+pub fn apply_graduation<H: GraduationAuthority>(
+    mut host: H, policy: GraduationPolicy, book: KnowledgeLedger, anchor: str, approval: str,
+) -> str {
+    let plan: RuleChange = preview_graduation(host, policy, book, anchor)
+    if plan.status != "ready" { return plan.status }
+    if !valid_ref(approval) || !host.authorized(approval, plan) { return "denied" }
+    host.apply_once(approval, plan, rule_mutation(plan.policy, plan.after))
+}
+
+// Check the original host receipt and current installed revision before proposing
+// the inverse. Reverting is a new policy change with its own exact approval.
+pub fn preview_rollback<H: GraduationAuthority>(
+    host: H, original: RuleChange, receipt: str,
+) -> RuleChange {
+    let revision: str = host.committed_revision(receipt, original)
+    let plan: RuleChange = RuleChange {
+        snapshot: 0u64, status: "changed", policy: original.policy, target: original.target,
+        evidence: Vec.new(), after: "", exact_diff: "",
+    }
+    if !valid_ref(receipt) || !valid_ref(revision) || original.status != "ready" { return plan }
+    if !readable_target(original.target) || !review_text(original.after) { return plan }
+    if original.snapshot == 0u64 || original.exact_diff != rule_diff(original, original.snapshot) { return plan }
+    let target: RuleTarget = host.inspect(original.policy, rule_mutation(original.policy, original.target.before))
+    if !readable_target(target) {
+        plan.status = "offline"
+        return plan
+    }
+    if target.revision != revision || target.before != original.after { return plan }
+    plan.target = target
+    plan.after = original.target.before
+    plan.status = if target.conflicts.len() > 0u64 { "conflict" } else { "ready" }
+    let out: str = "rollback "
+    out.push(receipt)
+    out.push("\n")
+    out.push(rule_diff(plan, 0u64))
+    plan.exact_diff = out
+    plan
+}
+
+pub fn rollback_graduation<H: GraduationAuthority>(
+    mut host: H, original: RuleChange, receipt: str, approval: str,
+) -> str {
+    let plan: RuleChange = preview_rollback(host, original, receipt)
+    if plan.status != "ready" { return plan.status }
+    if approval == receipt || !valid_ref(approval) || !host.authorized(approval, plan) { return "denied" }
+    host.apply_once(approval, plan, rule_mutation(plan.policy, plan.after))
+}
+
+// Supported project operations are deliberately narrow. No force, overrides,
+// global paths, or policy metadata are accepted from the finding.
+pub struct RuleMutation {
+    pub operation: str,
+    pub scope: str,
+    pub name: str,
+    pub mode: str,
+    pub body: str,
+    pub sync: bool,
+}
+
+priv fn rule_mutation(policy: GraduationPolicy, body: str) -> RuleMutation {
+    RuleMutation {
+        operation: if body.len() == 0u64 { "rules_remove" } else { "rules_upsert" },
+        scope: "project", name: policy.name, mode: "on-demand", body: body, sync: true,
+    }
+}
+
+// Reject bytes that would otherwise normalize to spaces during JSON escaping.
+priv fn review_text(value: str) -> bool {
+    if value.len() > 65536u64 || has_secret_pattern(value) { return false }
+    let i: u64 = 0u64
+    while i < value.len() {
+        let b: u8 = value.byte(i)
+        if b < 32u8 && b != 9u8 && b != 10u8 && b != 13u8 { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn readable_target(target: RuleTarget) -> bool {
+    target.online && valid_ref(target.revision) && target.affected.len() > 0u64 &&
+        target.effective.len() > 0u64 && review_text(target.before) && review_text(target.conflicts) &&
+        review_text(target.affected) && review_text(target.effective)
+}

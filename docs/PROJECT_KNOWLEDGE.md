@@ -37,3 +37,48 @@ Only an authenticated evidence adapter may supply receipts and review identity. 
 ## Reproduce with synthetic fixtures
 
 Run `ferro check --json .`, `ferro test .`, and `node .rules/sync.mjs --check`. The tests in `tests/knowledge_tests.ferro` exercise the required [published conformance vectors](https://harness-spi.helms.ai/v0.1/contracts/project-knowledge@0.1/0.1.0/tck.json) and additional authorization boundaries. `tests/evidence_tests.ferro` covers lifecycle, retries, rollback and extension kinds. Run `sh scripts/verify-crossplatform-ci.sh` with the released compiler selected through `FERRO_BIN` and the local plugger lock configured for the target builds.
+
+## Reviewing a recurring finding for Rulebook
+
+Use `preview_graduation(host, policy, ledger, anchor)` with the intended project,
+binding, canonical rule name, and incident threshold (minimum two). Supply a
+fresh authorized ledger and an anchor claim reference. The shared path only
+considers current team findings with matching access dimensions, vault, check,
+failure condition, kind and proposed summary. Each incident needs a distinct
+artifact and distinct failed and passing receipts for its revision. Personal
+notes, pinning, repeated recall, stale findings and inaccessible claims cannot
+meet the threshold. Hidden evidence does not appear in exclusion diagnostics.
+
+A ready `RuleChange` contains the proposed body, authorized evidence links,
+previous body, target revision, affected scopes, effective policy change and
+exact diff. An insufficient result exposes the eligible links and required
+threshold. Conflicts block application. Discarding a preview has no side
+effects. The separate manual macOS draft exporter now refuses to replace an
+existing file and never supplies approval for this path.
+
+The authenticated host implements `GraduationAuthority` through Rulebook's
+supported operations. It owns identity, the project root, authorization and
+the durable mutation ledger.
+
+- `allows` checks current source and evidence access in that project.
+  `inspect` performs read-only target inspection and impact simulation.
+  Mark unavailable if any operation, revision or permission is unknown.
+  This adapter supports project-scoped on-demand rules only. Report a conflict
+  for protected rules, other modes, unmanaged metadata or an existing empty
+  rule that would be indistinguishable from an absent target.
+- Ask the operator to review the entire diff. Keep the authenticated decision
+  local. On `apply_graduation`, provide the latest ledger. Verify the operator
+  and exact diff, including the ledger snapshot and target revision.
+- `apply_once` must serialize updates, recheck both revisions, source access
+  and the approval at the write boundary, and persist one receipt per decision.
+  Map `RuleMutation` to project `rules_upsert` with name, mode, body and sync,
+  or `rules_remove` with name and sync for undo of a new rule. Never force.
+  Reconcile an uncertain outcome by receipt before retry. A bare write without
+  these guarantees is unsupported. Keep writes disabled without this adapter.
+- For rollback, `committed_revision` retrieves the authenticated outcome for
+  the original exact change. Use `preview_rollback` to inspect the inverse,
+  then `rollback_graduation` with a separate human decision. An intervening
+  edit stops the rollback.
+
+The disposable authority in `tests/graduation_tests.ferro` exercises these
+boundaries without changing a live repository or synchronizing user rules.
