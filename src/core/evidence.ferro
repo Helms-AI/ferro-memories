@@ -47,8 +47,8 @@ pub struct KnowledgeClaim {
     pub ref_id: str,
     pub request_id: str,
     pub state: EvidenceState,
-    pub failure_ref: str,
-    pub verification_ref: str,
+    pub failure: CheckReceipt,
+    pub success: CheckReceipt,
     pub reviewer: str,
     pub review_ref: str,
     pub replacement_ref: str,
@@ -58,7 +58,8 @@ pub struct KnowledgeClaim {
 pub fn KnowledgeClaim.observe(atom: MemoryAtom, origin: ClaimOrigin, ref_id: str, request_id: str) -> KnowledgeClaim {
     KnowledgeClaim {
         atom: atom, origin: origin, ref_id: ref_id, request_id: request_id,
-        state: EvidenceState.Observed, failure_ref: "", verification_ref: "",
+        state: EvidenceState.Observed, failure: CheckReceipt.new("", "", false, ""),
+        success: CheckReceipt.new("", "", false, ""),
         reviewer: "", review_ref: "", replacement_ref: "", renamed_to: "",
     }
 }
@@ -120,15 +121,15 @@ pub fn propose_claim(mut c: KnowledgeClaim) -> bool {
 pub fn reproduce_claim(mut c: KnowledgeClaim, failure: CheckReceipt) -> bool {
     if !ready_for(c, "proposed") || c.origin.failure_condition.len() == 0u64 ||
         !matches_receipt(failure, c.origin.check_id, c.atom.valid_as_of_commit, false) { return false }
-    c.failure_ref = failure.evidence_ref
+    c.failure = failure
     c.state = EvidenceState.Reproduced
     true
 }
 
 pub fn verify_claim(mut c: KnowledgeClaim, success: CheckReceipt) -> bool {
-    if !ready_for(c, "reproduced") || !valid_ref(c.failure_ref) || success.evidence_ref == c.failure_ref ||
+    if !ready_for(c, "reproduced") || !matches_receipt(c.failure, c.origin.check_id, c.atom.valid_as_of_commit, false) || success.evidence_ref == c.failure.evidence_ref ||
         !matches_receipt(success, c.origin.check_id, c.atom.valid_as_of_commit, true) { return false }
-    c.verification_ref = success.evidence_ref
+    c.success = success
     c.state = EvidenceState.Verified
     true
 }
@@ -136,7 +137,7 @@ pub fn verify_claim(mut c: KnowledgeClaim, success: CheckReceipt) -> bool {
 pub fn review_claim(mut c: KnowledgeClaim, reviewer: str, revision: str, evidence: str) -> bool {
     if !ready_for(c, "verified") || !valid_ref(c.origin.owner) || !valid_ref(reviewer) ||
         reviewer == c.origin.owner || revision != c.atom.valid_as_of_commit || !valid_ref(evidence) ||
-        evidence == c.verification_ref || evidence == c.failure_ref { return false }
+        evidence == c.success.evidence_ref || evidence == c.failure.evidence_ref { return false }
     c.reviewer = reviewer
     c.review_ref = evidence
     c.state = EvidenceState.Reviewed

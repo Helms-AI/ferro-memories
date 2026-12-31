@@ -1,4 +1,4 @@
-# FerroMemories — Linux GTK4 / Wayland Host (`0.1.0`)
+# FerroMemories — Linux GTK4 / Wayland Host (`0.2.0`)
 
 Full-parity Linux desktop host, CLI, and stdio JSON-RPC 2.0 MCP server sharing the exact
 macOS SQLite WAL + FTS5 schema (`~/.ferro-memories/brain.db`) and 5-Trap security invariants.

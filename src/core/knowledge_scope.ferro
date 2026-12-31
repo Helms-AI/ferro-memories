@@ -1,0 +1,179 @@
+// Injected transport for project-knowledge@0.1. Only the host supplies the live resolver.
+namespace ferromemories;
+
+pub fn project_knowledge_contract() -> str { "project-knowledge@0.1" }
+
+pub struct KnowledgeProvider {
+    pub provider_id: str,
+    pub dimensions: Vec<str>,
+    pub kinds: Vec<str>,
+}
+
+pub struct KnowledgeScope {
+    pub scope_ref: str,
+    pub binding_id: str,
+    pub provider_id: str,
+    pub contract_version: str,
+    pub purpose: str,
+    pub permitted_sources: Vec<str>,
+    pub revision: str,
+    pub expires_at: str,
+    pub revocation_generation: u64,
+    pub dimensions: Vec<KnowledgeDimension>,
+}
+
+pub struct KnowledgeGrant {
+    pub scope: KnowledgeScope,
+    pub vaults: Vec<str>,
+    pub lookup: bool,
+    pub expand: bool,
+    pub now: str,
+    pub snapshot: u64,
+    pub online: bool,
+}
+
+pub trait KnowledgeAuthority {
+    fn resolve(mut self, scope_ref: str, operation: str) -> KnowledgeGrant
+}
+
+pub struct KnowledgeRequest {
+    pub operation: str,
+    pub scope: KnowledgeScope,
+    pub mode: str,
+    pub max_tokens: u64,
+    pub tokenizer: str,
+    pub query: str,
+    pub ref_id: str,
+}
+
+pub struct KnowledgeResponse {
+    pub error_code: str,
+    pub payload: str,
+    pub tokens: u64,
+}
+
+// RFC 3339 UTC seconds are canonicalized by the injecting host. Reject malformed dates.
+priv fn utc_stamp(value: str) -> u64 {
+    if value.len() != 20u64 { return 0u64 }
+    let stamp: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 20u64 {
+        let b: u8 = value.byte(i)
+        if i == 4u64 || i == 7u64 {
+            if b != 45u8 { return 0u64 }
+        } else if i == 10u64 {
+            if b != 84u8 { return 0u64 }
+        } else if i == 13u64 || i == 16u64 {
+            if b != 58u8 { return 0u64 }
+        } else if i == 19u64 {
+            if b != 90u8 { return 0u64 }
+        } else {
+            if b < 48u8 || b > 57u8 { return 0u64 }
+            stamp = stamp * 10u64 + b.to_u64() - 48u64
+        }
+        i = i + 1u64
+    }
+    let year: u64 = stamp / 10000000000u64
+    let month: u64 = (stamp / 100000000u64) % 100u64
+    let day: u64 = (stamp / 1000000u64) % 100u64
+    if year == 0u64 || month == 0u64 || month > 12u64 || day == 0u64 || day > 31u64 { return 0u64 }
+    if day > 30u64 && (month == 4u64 || month == 6u64 || month == 9u64 || month == 11u64) { return 0u64 }
+    if month == 2u64 {
+        let leap: bool = year % 4u64 == 0u64 && (year % 100u64 != 0u64 || year % 400u64 == 0u64)
+        if day > 29u64 || (day > 28u64 && !leap) { return 0u64 }
+    }
+    if (stamp / 10000u64) % 100u64 >= 24u64 || (stamp / 100u64) % 100u64 >= 60u64 ||
+        stamp % 100u64 >= 60u64 { return 0u64 }
+    stamp
+}
+
+priv fn valid_ids(values: Vec<str>, limit: u64, contribution: bool) -> bool {
+    if values.len() == 0u64 || values.len() > limit { return false }
+    let i: u64 = 0u64
+    while i < values.len() {
+        if !valid_ref(values[i]) || (contribution && !valid_contribution(values[i])) { return false }
+        let j: u64 = 0u64
+        while j < i {
+            if values[j] == values[i] { return false }
+            j = j + 1u64
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn same_ids(a: Vec<str>, b: Vec<str>) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if !vec_contains_str(b, a[i]) { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn same_dimensions(a: Vec<KnowledgeDimension>, b: Vec<KnowledgeDimension>) -> bool {
+    if a.len() != b.len() || a.len() == 0u64 || a.len() > 64u64 { return false }
+    let i: u64 = 0u64
+    while i < a.len() {
+        let found: bool = false
+        let j: u64 = 0u64
+        while j < b.len() {
+            if a[i].id == b[j].id {
+                if found || a[i].value_ref != b[j].value_ref || a[i].mandatory != b[j].mandatory { return false }
+                found = true
+            }
+            if j < i && a[i].id == a[j].id { return false }
+            j = j + 1u64
+        }
+        if !found { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn allows_read(provider: KnowledgeProvider, req: KnowledgeRequest, grant: KnowledgeGrant, expand: bool) -> bool {
+    let s: KnowledgeScope = req.scope
+    let live: KnowledgeScope = grant.scope
+    if !grant.online || (expand && !grant.expand) || (!expand && !grant.lookup) ||
+        !valid_ref(s.scope_ref) || s.scope_ref != live.scope_ref ||
+        !valid_ref(s.binding_id) || s.binding_id != live.binding_id ||
+        s.provider_id != provider.provider_id || s.provider_id != live.provider_id ||
+        s.contract_version != "0.1.0" || s.contract_version != live.contract_version ||
+        !valid_contribution(s.purpose) || s.purpose != live.purpose ||
+        !valid_ref(s.revision) || s.revision != live.revision ||
+        s.revocation_generation != live.revocation_generation || s.expires_at != live.expires_at { return false }
+    let now: u64 = utc_stamp(grant.now)
+    if now == 0u64 || now >= utc_stamp(s.expires_at) || !valid_ids(grant.vaults, 64u64, false) ||
+        !valid_ids(s.permitted_sources, 64u64, false) || !valid_ids(live.permitted_sources, 64u64, false) ||
+        !same_dimensions(s.dimensions, live.dimensions) { return false }
+    let i: u64 = 0u64
+    while i < s.permitted_sources.len() {
+        if !vec_contains_str(live.permitted_sources, s.permitted_sources[i]) { return false }
+        i = i + 1u64
+    }
+    i = 0u64
+    while i < s.dimensions.len() {
+        let d: KnowledgeDimension = s.dimensions[i]
+        if !vec_contains_str(provider.dimensions, d.id) || !valid_ref(d.value_ref) { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn visible_claim(provider: KnowledgeProvider, s: KnowledgeScope, grant: KnowledgeGrant, c: KnowledgeClaim) -> bool {
+    if c.origin.binding_id != s.binding_id || !vec_contains_str(s.permitted_sources, c.origin.source_id) ||
+        !vec_contains_str(grant.vaults, c.atom.vault_id) || !same_dimensions(s.dimensions, c.origin.dimensions) ||
+        c.atom.valid_as_of_commit != s.revision || !claim_available(c) || ring_to_u8(c.atom.ring) < 2u8 ||
+        !vec_contains_str(provider.kinds, c.origin.kind) || !valid_ref(c.ref_id) ||
+        !valid_ref(c.origin.owner) || utc_stamp(c.origin.observed_at) == 0u64 ||
+        is_hard_excluded_path(c.atom.cited_path) { return false }
+    let state: str = evidence_state(c)
+    if state == "observed" || state == "proposed" { return true }
+    if !matches_receipt(c.failure, c.origin.check_id, s.revision, false) { return false }
+    if state == "reproduced" { return true }
+    if !matches_receipt(c.success, c.origin.check_id, s.revision, true) || c.failure.evidence_ref == c.success.evidence_ref { return false }
+    if state == "verified" { return true }
+    valid_ref(c.review_ref) && valid_ref(c.reviewer) && c.reviewer != c.origin.owner &&
+        c.review_ref != c.failure.evidence_ref && c.review_ref != c.success.evidence_ref
+}

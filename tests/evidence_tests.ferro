@@ -44,8 +44,8 @@ test "evidence_check_revision_result_and_independent_reviewer" {
     assert adopt_claim(mut claim)
     assert evidence_state(claim) == "adopted"
     assert claim.review_ref == "review"
-    assert claim.failure_ref == "fail"
-    assert claim.verification_ref == "pass"
+    assert claim.failure.evidence_ref == "fail"
+    assert claim.success.evidence_ref == "pass"
 }
 
 test "evidence_replay_competing_claims_open_kinds_and_lineage" {

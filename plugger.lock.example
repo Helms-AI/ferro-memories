@@ -27,6 +27,8 @@
         "src/core/retrieval.ferro",
         "src/core/evidence.ferro",
         "src/core/claim_ledger.ferro",
+        "src/core/knowledge_scope.ferro",
+        "src/core/knowledge_provider.ferro",
         "src/core/synapse.ferro"
       ],
       "link_flags": []
@@ -57,6 +59,8 @@
         "src/core/retrieval.ferro",
         "src/core/evidence.ferro",
         "src/core/claim_ledger.ferro",
+        "src/core/knowledge_scope.ferro",
+        "src/core/knowledge_provider.ferro",
         "src/core/synapse.ferro"
       ],
       "link_flags": []
@@ -87,6 +91,8 @@
         "src/core/retrieval.ferro",
         "src/core/evidence.ferro",
         "src/core/claim_ledger.ferro",
+        "src/core/knowledge_scope.ferro",
+        "src/core/knowledge_provider.ferro",
         "src/core/synapse.ferro"
       ],
       "link_flags": []

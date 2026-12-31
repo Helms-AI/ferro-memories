@@ -9,12 +9,14 @@ pub struct ClaimEdge {
 }
 
 pub struct KnowledgeLedger {
+    // Set by the host when publishing an immutable view. Zero is never readable.
+    pub snapshot: u64,
     pub claims: Vec<KnowledgeClaim>,
     pub edges: Vec<ClaimEdge>,
 }
 
 pub fn KnowledgeLedger.new() -> KnowledgeLedger {
-    KnowledgeLedger { claims: Vec.new(), edges: Vec.new() }
+    KnowledgeLedger { snapshot: 0u64, claims: Vec.new(), edges: Vec.new() }
 }
 
 pub fn valid_ref(value: str) -> bool {

@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [0.2.0] - Unreleased
 
 ### Added
+- Injected `project-knowledge@0.1` provider for live authorized reads, cited cards, bounded expansion and non-learning replay.
 - Portable checks, independent review, source invalidation and replacement history for project knowledge. Existing records are preserved as observations.
 
 ### Fixed
