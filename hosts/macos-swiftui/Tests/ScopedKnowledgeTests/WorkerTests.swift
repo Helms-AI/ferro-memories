@@ -22,7 +22,7 @@ private struct Frame: Codable {
 private struct Discovery: Decodable {
     struct Result: Decodable {
         struct Contribution: Decodable {
-            let id: String
+            let id, owner: String
             let operations, dimensions, kinds: [String]
         }
         let contributions: [Contribution]
@@ -122,7 +122,10 @@ private let fixtureScope = """
 {"scopeRef":"scope-a","bindingId":"binding-a","providerId":"ferro-memories","contractVersion":"0.1.0",\
 "purpose":"host/investigate","permittedSources":["manual"],"revision":"r1","expiresAt":"2099-01-01T00:00:00Z",\
 "revocationGeneration":3,"dimensions":[{"id":"host/project","valueRef":"alpha","mandatory":true},\
-{"id":"host/account","valueRef":"first","mandatory":true}]}
+{"id":"host/account","valueRef":"first","mandatory":true},\
+{"id":"host/installation","valueRef":"installation-a","mandatory":true},\
+{"id":"host/target","valueRef":"target-a","mandatory":true},\
+{"id":"host/revision","valueRef":"r1","mandatory":true}]}
 """
 
 private func parameters(_ operation: String, scope: String = fixtureScope, budget: Int = 600) -> String {
@@ -179,8 +182,8 @@ private let handoff = Data(#"{"schema":"workshop-knowledge-handoff@1","id":"spi-
     var calls: [LedgerCall] = []
     let scope: ReadScope
 
-    init() throws {
-        scope = try JSONDecoder().decode(ReadScope.self, from: Data(fixtureScope.utf8))
+    init(scopeJSON: String = fixtureScope) throws {
+        scope = try JSONDecoder().decode(ReadScope.self, from: Data(scopeJSON.utf8))
     }
 
     func session() throws -> WorkshopKnowledgeSession {
@@ -318,4 +321,136 @@ private let handoff = Data(#"{"schema":"workshop-knowledge-handoff@1","id":"spi-
     let reply = try JSONDecoder().decode(Frame.self, from: response.output)
     let discovery = try JSONDecoder().decode(Discovery.self, from: Data(reply.text.utf8))
     #expect(metadata == ["schema": "workshop-knowledge-handoff@1", "offerID": discovery.provider])
+}
+
+private struct ProbeResponse: Decodable {
+    struct Offer: Decodable {
+        let id, contract, contractVersion, schemaDigest, transport, entrypoint: String
+        let operations, features: [String]
+    }
+    struct Operation: Decodable {
+        let contractID, version, operation: String
+    }
+    let schema, nonce, phase, artifactDigest, pluginID, version: String
+    let offers: [Offer]
+    let operations: [Operation]
+    let healthy: Bool
+}
+
+private let nonce = "9AEF3541-8888-4111-9111-001122334455"
+private let digest = String(repeating: "a7", count: 32)
+
+private func challenge(_ phase: String) -> String {
+    #"{"schema":"workshop-lifecycle-probe@1","nonce":"\#(nonce)","phase":"\#(phase)","artifactDigest":"\#(digest)"}"#
+}
+
+private func discover() throws -> Discovery {
+    let response = try invoke(Frame("describe"))
+    let frame = try JSONDecoder().decode(Frame.self, from: response.output)
+    return try JSONDecoder().decode(Discovery.self, from: Data(frame.text.utf8))
+}
+
+@Test func handshakeAndHealthReportTheWorkerDeclaration() throws {
+    let catalog = try discover()
+    let declared = try #require(catalog.result.contributions.first)
+    for phase in ["handshake", "health"] {
+        let response = try invoke(bytes: Data(challenge(phase).utf8))
+        try #require(response.status == 0)
+        let reply = try JSONDecoder().decode(ProbeResponse.self, from: response.output)
+        #expect(reply.schema == "workshop-lifecycle-probe@1" && reply.phase == phase)
+        #expect(reply.nonce == nonce && reply.artifactDigest == digest)
+        #expect(reply.pluginID == declared.owner && reply.version == ScopedReader.version)
+        try #require(reply.offers.count == 1)
+        let offer = reply.offers[0]
+        #expect(offer.id == catalog.provider && offer.id == "ferro-memories")
+        #expect(offer.contract == ScopedReader.contract && offer.contractVersion == ScopedReader.revision)
+        #expect(offer.schemaDigest == ScopedReader.schemaDigest && offer.operations == ScopedReader.operations)
+        #expect(offer.transport == "exec" && offer.entrypoint == "bin/ferro-memories-knowledge")
+        #expect(offer.features.isEmpty)
+        #expect(reply.operations.map(\.operation) == ScopedReader.operations)
+        #expect(reply.operations.allSatisfy { $0.contractID == offer.contract && $0.version == offer.contractVersion })
+        #expect(reply.healthy)
+    }
+}
+
+@Test func lifecycleRejectsMalformedOrReflectedClaims() throws {
+    for (before, after) in [
+        ("probe@1", "probe@2"), (nonce, "not-a-uuid"), (digest, digest.uppercased()),
+        (digest, String(digest.dropLast())), (digest, String(repeating: "g", count: 64)),
+        ("health", "unknown"), (#""phase""#, #""phase":"handshake","phase""#),
+        (#""phase""#, #""pluginID":"substituted.owner","phase""#),
+        (#""phase""#, #""healthy":true,"phase""#), (#""phase""#, #""offers":[],"phase""#),
+        (#""phase""#, #""token":"private","phase""#)
+    ] {
+        let input = challenge("health").replacingOccurrences(of: before, with: after)
+        let response = try invoke(bytes: Data(input.utf8))
+        #expect(response.status != 0 && response.output.isEmpty)
+    }
+}
+
+@Test func workshopRequiresTheCompleteHistoricalScope() throws {
+    let catalog = try discover()
+    let item = try #require(catalog.result.contributions.first)
+    let required = ["host/installation", "host/project", "host/account", "host/target", "host/revision"]
+    for id in required {
+        #expect(item.dimensions.contains(id))
+        let absent = fixtureScope.replacingOccurrences(of: id, with: "host/worktree")
+        let field = try #require(fixtureScope.range(of: id))
+        let offset = try #require(fixtureScope.range(of: #""mandatory":true"#, range: field.upperBound..<fixtureScope.endIndex))
+        let optional = fixtureScope.replacingCharacters(in: offset, with: #""mandatory":false"#)
+        for scope in [absent, optional] {
+            let reply = try invoke(Frame("lookup", params: parameters("lookup", scope: scope)))
+            #expect(reply.status != 0 && reply.output.isEmpty)
+        }
+    }
+    let inconsistent = fixtureScope.replacingOccurrences(of: #""revision":"r1""#, with: #""revision":"r2""#)
+    let invalid = try invoke(Frame("expand", params: parameters("expand", scope: inconsistent)))
+    #expect(invalid.status != 0 && invalid.output.isEmpty)
+}
+
+@Test @MainActor func scopeUsesThePluginOwnerAndNeverAnOfferOrAnotherPrincipal() async throws {
+    let catalog = try discover()
+    let entry = try #require(catalog.result.contributions.first)
+    #expect(entry.owner != catalog.provider)
+    #expect(entry.owner.contains("."))
+    func replacingOwner(_ owner: String) -> String {
+        fixtureScope.replacingOccurrences(of: #""providerId":"ferro-memories""#, with: #""providerId":"\#(owner)""#)
+    }
+    for owner in [catalog.provider, entry.id, "other.provider"] {
+        let scope = replacingOwner(owner)
+        let frame = Frame("lookup", params: parameters("lookup", scope: scope))
+        let reply = try invoke(frame)
+        #expect(reply.status != 0 && reply.output.isEmpty)
+        // Even mutually consistent caller fields and a substituted lease cannot select the provider.
+        let authority = try FixtureAuthority(scopeJSON: scope)
+        authority.authorized = true
+        let session = try authority.session()
+        await #expect(throws: ReadFailure.denied) {
+            try await session.prepare(protectedScope: authority.scope, original: Data(frame.text.utf8)).complete()
+        }
+        #expect(authority.calls.isEmpty)
+    }
+    let scope = replacingOwner(entry.owner)
+    let frame = Frame("lookup", params: parameters("lookup", scope: scope))
+    let authority = try FixtureAuthority(scopeJSON: scope)
+    authority.authorized = true
+    let session = try authority.session()
+    let pending = try session.prepare(protectedScope: authority.scope, original: Data(frame.text.utf8))
+    let output = try await pending.complete()
+    #expect(String(decoding: output, as: UTF8.self).contains(#""provider":"ferro-memories""#))
+    #expect(authority.calls.count == 1)
+}
+
+@Test @MainActor func changedTargetOrRevisionGrantCannotLoadTheLedger() async throws {
+    let original = Data(Frame("lookup", params: parameters("lookup")).text.utf8)
+    let protected = try FixtureAuthority()
+    for (before, after) in [("target-a", "target-b"), ("r1", "r2"), ("host/revision", "host/worktree")] {
+        let grant = fixtureScope.replacingOccurrences(of: before, with: after)
+        let authority = try FixtureAuthority(scopeJSON: grant)
+        authority.authorized = true
+        let session = try authority.session()
+        let pending = try session.prepare(protectedScope: protected.scope, original: original)
+        await #expect(throws: ReadFailure.denied) { try await pending.complete() }
+        #expect(authority.calls.isEmpty)
+    }
 }
