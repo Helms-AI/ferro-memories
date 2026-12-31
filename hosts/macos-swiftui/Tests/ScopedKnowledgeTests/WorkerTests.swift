@@ -141,3 +141,89 @@ private func parameters(_ operation: String, scope: String = fixtureScope, budge
         #expect(response.status != 0 && response.output.isEmpty)
     }
 }
+
+private let handoff = Data(#"{"schema":"workshop-knowledge-handoff@1","id":"spi-7"}"#.utf8)
+
+@MainActor private final class FixtureAuthority {
+    var authorized = false
+    var snapshot: UInt64 = 5
+    var revokeDuringLoad = false
+    var allowCard = true
+    var calls: [LedgerCall] = []
+    let scope: ReadScope
+
+    init() throws {
+        scope = try JSONDecoder().decode(ReadScope.self, from: Data(fixtureScope.utf8))
+    }
+
+    func session() throws -> WorkshopKnowledgeSession {
+        let ledger = InjectedLedger(resolve: { reference, operation in
+            guard self.authorized, reference == self.scope.scopeRef, operation == .lookup else {
+                throw ReadFailure.denied
+            }
+            return ReadLease(scope: self.scope, generation: 1, snapshot: self.snapshot, now: "2026-01-01T00:00:00Z")
+        }, load: { call in
+            self.calls.append(call)
+            if self.revokeDuringLoad { self.snapshot += 1 }
+            let projection = """
+            {"outcome":"complete","cards":[{"ref":"private-reference","kind":"ferro-memories/decision",\
+            "sourceId":"manual","owner":"author","revision":"r1","observedAt":"2025-01-01T00:00:00Z",\
+            "summary":"Authorized summary","freshness":"current","evidenceState":"observed"}]}
+            """
+            return LedgerResult(snapshot: call.snapshot, payload: Data(projection.utf8))
+        }, validate: { card, request in
+            self.allowCard && request.scope == self.scope && card.summary == "Authorized summary"
+        })
+        return try WorkshopKnowledgeSession(binding: "binding-a", generation: 1, ledger: ledger)
+    }
+}
+
+@Test @MainActor func completionRequiresIndependentAuthorityAndOriginalRequest() async throws {
+    let authority = try FixtureAuthority()
+    let session = try authority.session()
+    let original = Data(Frame("lookup", params: parameters("lookup")).text.utf8)
+    let denied = try session.prepare(original: original)
+    await #expect(throws: ReadFailure.denied) { try await denied.complete(control: handoff) }
+    authority.authorized = true
+    for forged in [
+        #"{"schema":"workshop-knowledge-handoff@1","id":"different"}"#,
+        #"{"schema":"workshop-knowledge-handoff@2","id":"spi-7"}"#,
+        #"{"schema":"workshop-knowledge-handoff@1","id":"spi-7","query":"changed"}"#,
+        #"{"schema":"workshop-knowledge-handoff@1","id":"spi-7","endpoint":"other"}"#,
+        #"{"schema":"workshop-knowledge-handoff@1","id":"spi-7","grant":true}"#,
+        #"{"schema":"workshop-knowledge-handoff@1","id":"spi-7","id":"spi-7"}"#
+    ] {
+        let pending = try session.prepare(original: original)
+        await #expect(throws: ReadFailure.denied) { try await pending.complete(control: Data(forged.utf8)) }
+    }
+    let expand = try session.prepare(original: Data(Frame("expand", params: parameters("expand")).text.utf8))
+    await #expect(throws: ReadFailure.denied) { try await expand.complete(control: handoff) }
+    for (before, after) in [("first", "second"), ("alpha", "beta"), ("binding-a", "binding-b")] {
+        let changed = fixtureScope.replacingOccurrences(of: before, with: after)
+        let frame = Frame("lookup", params: parameters("lookup", scope: changed))
+        await #expect(throws: ReadFailure.denied) {
+            try await session.prepare(original: Data(frame.text.utf8)).complete(control: handoff)
+        }
+    }
+    #expect(authority.calls.isEmpty)
+    let pending = try session.prepare(original: original)
+    let result = try await pending.complete(control: handoff)
+    #expect(String(decoding: result, as: UTF8.self).contains("Authorized summary"))
+    await #expect(throws: ReadFailure.denied) { try await pending.complete(control: handoff) }
+    try #require(authority.calls.count == 1)
+    #expect(authority.calls[0].operation == .lookup)
+    #expect(String(decoding: authority.calls[0].payload, as: UTF8.self).contains("private question"))
+    authority.allowCard = false
+    await #expect(throws: ReadFailure.denied) {
+        try await session.prepare(original: original).complete(control: handoff)
+    }
+    authority.allowCard = true
+    authority.revokeDuringLoad = true
+    await #expect(throws: ReadFailure.denied) {
+        try await session.prepare(original: original).complete(control: handoff)
+    }
+    let retired = try session.prepare(original: original)
+    session.disconnect()
+    await #expect(throws: ReadFailure.unavailable) { try await retired.complete(control: handoff) }
+    #expect(authority.calls.count == 3)
+}
