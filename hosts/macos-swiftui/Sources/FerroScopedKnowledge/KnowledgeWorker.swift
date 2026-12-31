@@ -6,9 +6,8 @@ package struct KnowledgeWorker: Sendable {
     static let offerID = "ferro-memories"
     static let required = ["host/installation", "host/project", "host/account", "host/target", "host/revision"]
 
-    // No Workshop plugin identity has been assigned to this source distribution.
-    // Until it is pinned, expose only unavailable metadata and negative health.
-    package static let installed = KnowledgeWorker(pluginID: nil)
+    // The worker and authenticated reader share this owner. SPI routing uses offerID.
+    package static let installed = KnowledgeWorker(pluginID: "ferro.memories")
     let descriptor: ScopedReader.Descriptor
     let hasPluginIdentity: Bool
 

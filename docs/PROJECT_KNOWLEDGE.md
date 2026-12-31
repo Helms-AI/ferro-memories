@@ -149,15 +149,12 @@ not establish a signed installation or a live external session.
 
 ## Workshop worker
 
-**Activation is blocked.** The injected provider declares `ferro-memories`
-as its owner. The [Workshop SDK](https://github.com/Helms-AI/workshop-sdk/blob/0.10.31/packages/workshop-manifest/Sources/WorkshopManifest/Declaration.swift)
-requires a qualified plugin ID containing a dot. This distribution has no
-approved Workshop plugin ID. The packaged worker reports the current owner
-with unavailable discovery and negative probe health. It rejects reads, and
-the public completion initializer refuses to open a session. Pin the approved
-plugin ID in `KnowledgeWorker.installed` for both components before qualifying
-a release. Never infer it from a desktop bundle, request or offer. The tests
-exercise a distinct disposable owner inside the test target only.
+The chosen Workshop plugin ID is **`ferro.memories`**. The worker and
+authenticated completion component pin this ID in `KnowledgeWorker.installed`.
+The executable offer, SPI routing ID and existing personal plugin name remain
+`ferro-memories`. The standalone injected reader keeps its original owner.
+This source configuration establishes no Marketplace namespace assignment,
+registration, release signature or permission to read a project.
 
 The optional macOS 14+ product `ferro-memories-knowledge` accepts one Workshop
 invocation on stdin. It can describe this offer and request independent
@@ -183,6 +180,7 @@ this worker. The library belongs in the separate authenticated component.
 
 | Offer field | Provider declaration |
 | --- | --- |
+| Workshop plugin ID, contribution owner and `scope.providerId` | `ferro.memories` |
 | Offer ID and SPI response provider | `ferro-memories` |
 | Transport | `exec` |
 | Contract | `project-knowledge@0.1` revision `0.1.0`, with the schema digest above |
@@ -194,7 +192,8 @@ this worker. The library belongs in the separate authenticated component.
 | Summary kinds | `ferro-memories/decision`, `ferro-memories/fix`, `ferro-memories/finding` |
 
 The host checks the contribution owner against the verified plugin identity.
-Use that owner in `scope.providerId` and in the independent ledger lease.
+Use `ferro.memories` in both the protected scope and the independent ledger
+lease. Substituting the offer ID in either location denies the read.
 The offer ID selects the executable in the opt-in declaration and identifies
 the SPI response. The contribution ID names the retrieval capability.
 
@@ -210,7 +209,7 @@ operation. Discovery metadata alone grants no access.
 For both `handshake` and `health`, send a single `workshop-lifecycle-probe@1`
 challenge with a UUID `nonce`, the `phase` and a lowercase SHA-256
 `artifactDigest`. No other fields are accepted. The worker echoes the
-challenge values and supplies its own plugin ID, version, offer, ordered
+challenge values and supplies `ferro.memories` as `pluginID`, its version, offer, ordered
 operations and local health result. Health requires a qualified identity
 and a successful direct discovery round trip through this worker. The
 digest correlates a challenge.
