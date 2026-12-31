@@ -545,80 +545,11 @@ public struct NatsAgentBusTransport: SynapseTransportProtocol {
 
     public func publish(_ envelope: SynapseEnvelope) async throws -> TransportPublishResult {
         try validateOutboundEnvelope(envelope)
-        guard let bin = executableURL else { throw TransportError.toolMissing("agent-bus") }
-
-        let sealed = try SynapseAEAD.sealForChannel(
-            plaintext: Data(envelope.payloadJson.utf8),
-            channelKey: channelKey,
-            channel: channel
-        )
-        let blindEnvelope = SynapseEnvelope(
-            schemaVersion: envelope.schemaVersion,
-            contractId: envelope.contractId,
-            atomId: envelope.atomId,
-            atomHash: envelope.atomHash,
-            envelopeHash: envelope.envelopeHash,
-            title: "[E2EE Blind Relay]",
-            ring: envelope.ring,
-            channel: envelope.channel,
-            validAsOfCommit: envelope.validAsOfCommit,
-            generalizedPath: "",
-            airlockMode: envelope.airlockMode,
-            approved: envelope.approved,
-            vectorBytesOmitted: true,
-            authorPubkey: envelope.authorPubkey,
-            parentHashes: envelope.parentHashes,
-            causalEdge: envelope.causalEdge,
-            signatureHex: envelope.signatureHex,
-            payloadJson: "",
-            sealedPayload: sealed,
-            createdAt: envelope.createdAt
-        )
-        let data = try JSONEncoder().encode(blindEnvelope)
-        guard let wireB64 = String(data: data, encoding: .utf8) else {
-            throw TransportError.invalidPayload("Failed to encode blind relay envelope")
-        }
-
-        let out = try SubprocessRunner.run(
-            executable: bin,
-            arguments: ["--json", "send", "--room", roomName, wireB64],
-            timeoutSeconds: 6.0
-        )
-        guard out.exitCode == 0 else {
-            throw TransportError.commandFailed(tool: "agent-bus", exitCode: out.exitCode, stderr: out.stderrString)
-        }
-        return TransportPublishResult(
-            transport: .natsAgentBus,
-            envelopeHash: envelope.envelopeHash,
-            remoteSynced: true,
-            reference: "room:\(roomName)",
-            detail: "Sent AEAD-sealed envelope (zero plaintext) to \(roomName)"
-        )
+        throw TransportError.peerNotAuthorized("Use a destination-specific reference approval")
     }
 
     public func pull(since cursor: String?) async throws -> TransportPullResult {
-        guard let bin = executableURL else { throw TransportError.toolMissing("agent-bus") }
-        let out = try SubprocessRunner.run(
-            executable: bin,
-            arguments: ["--json", "inbox", "--room", roomName],
-            timeoutSeconds: 5.0
-        )
-        guard out.exitCode == 0 else {
-            throw TransportError.commandFailed(tool: "agent-bus", exitCode: out.exitCode, stderr: out.stderrString)
-        }
-
-        let (accepted, rejected) = Self.decodeBlindInbox(
-            data: out.stdout,
-            channelKey: channelKey,
-            channel: channel,
-            trustedAuthorKeys: trustedAuthorKeys
-        )
-        return TransportPullResult(
-            transport: .natsAgentBus,
-            envelopes: accepted,
-            rejectedCount: rejected,
-            nextCursor: cursor
-        )
+        throw TransportError.peerNotAuthorized("Use an authenticated reference inbox")
     }
 
     /// Exposed for deterministic unit testing of blind relay unwrapping.
