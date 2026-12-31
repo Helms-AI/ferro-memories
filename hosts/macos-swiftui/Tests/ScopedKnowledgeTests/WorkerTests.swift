@@ -91,3 +91,53 @@ private func invoke(_ frame: Frame) throws -> ProcessReply {
         #expect(response.output.isEmpty)
     }
 }
+
+private let fixtureScope = """
+{"scopeRef":"scope-a","bindingId":"binding-a","providerId":"ferro-memories","contractVersion":"0.1.0",\
+"purpose":"host/investigate","permittedSources":["manual"],"revision":"r1","expiresAt":"2099-01-01T00:00:00Z",\
+"revocationGeneration":3,"dimensions":[{"id":"host/project","valueRef":"alpha","mandatory":true},\
+{"id":"host/account","valueRef":"first","mandatory":true}]}
+"""
+
+private func parameters(_ operation: String, scope: String = fixtureScope, budget: Int = 600) -> String {
+    let selection = operation == "lookup" ? #""query":"private question""# : #""ref":"private-reference""#
+    return #"{"scope":\#(scope),"mode":"read","tokenizer":"utf8-byte","maxTokens":\#(budget),\#(selection)}"#
+}
+
+@Test func workerReturnsOnlyTheOriginalCorrelation() throws {
+    for name in ["lookup", "expand"] {
+        let frame = Frame(name, params: parameters(name))
+        let response = try invoke(frame)
+        try #require(response.status == 0)
+        let reply = try JSONDecoder().decode(Frame.self, from: response.output)
+        #expect(reply.schema == frame.schema)
+        #expect(reply.operation == frame.operation)
+        #expect(reply.id == frame.id)
+        let control = try JSONDecoder().decode([String: String].self, from: Data(reply.text.utf8))
+        #expect(control == ["schema": "workshop-knowledge-handoff@1", "id": "spi-7"])
+        #expect(!String(decoding: response.output, as: UTF8.self).contains("private"))
+    }
+}
+
+@Test func workerChecksIdentityAndAllScopeFieldsBeforeHandoff() throws {
+    for (before, after) in [
+        ("ferro-memories", "other"), ("0.1.0", "0.1.1"), ("binding-a", ""),
+        ("scope-a", ""), ("2099-", "2000-"), ("host/project", "unknown/project"),
+        ("host/account", "host/project"), ("first", ""), ("[\"manual\"]", "[]"),
+        ("\"revision\"", "\"grant\":true,\"revision\"")
+    ] {
+        let scope = fixtureScope.replacingOccurrences(of: before, with: after)
+        let response = try invoke(Frame("lookup", params: parameters("lookup", scope: scope)))
+        #expect(response.status != 0 && response.output.isEmpty)
+    }
+    for invalid in [
+        parameters("expand"), parameters("lookup", budget: 0), parameters("lookup", budget: 32769),
+        parameters("lookup").replacingOccurrences(of: "utf8-byte", with: "unknown"),
+        parameters("lookup").replacingOccurrences(of: "private question", with: ""),
+        parameters("lookup").replacingOccurrences(of: #""query""#, with: #""query":"override","query""#),
+        parameters("lookup").replacingOccurrences(of: #""query""#, with: #""endpoint":"untrusted","query""#)
+    ] {
+        let response = try invoke(Frame("lookup", params: invalid))
+        #expect(response.status != 0 && response.output.isEmpty)
+    }
+}
