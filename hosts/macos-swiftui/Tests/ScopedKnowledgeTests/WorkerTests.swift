@@ -83,6 +83,8 @@ private func invoke(_ frame: Frame) throws -> ProcessReply {
         Frame("lookup", params: #"{"query":"private"}"#),
         Frame("expand", params: #"{"ref":"private"}"#),
         Frame("describe", params: #"{"grant":"private"}"#),
+        Frame("describe", params: "[]"),
+        Frame("describe", params: #""private""#),
         Frame("lookup", innerName: "describe"),
         Frame("ingest")
     ] {
@@ -182,7 +184,7 @@ private let handoff = Data(#"{"schema":"workshop-knowledge-handoff@1","id":"spi-
     let authority = try FixtureAuthority()
     let session = try authority.session()
     let original = Data(Frame("lookup", params: parameters("lookup")).text.utf8)
-    let denied = try session.prepare(original: original)
+    let denied = try session.prepare(protectedScope: authority.scope, original: original)
     await #expect(throws: ReadFailure.denied) { try await denied.complete(control: handoff) }
     authority.authorized = true
     for forged in [
@@ -193,20 +195,20 @@ private let handoff = Data(#"{"schema":"workshop-knowledge-handoff@1","id":"spi-
         #"{"schema":"workshop-knowledge-handoff@1","id":"spi-7","grant":true}"#,
         #"{"schema":"workshop-knowledge-handoff@1","id":"spi-7","id":"spi-7"}"#
     ] {
-        let pending = try session.prepare(original: original)
+        let pending = try session.prepare(protectedScope: authority.scope, original: original)
         await #expect(throws: ReadFailure.denied) { try await pending.complete(control: Data(forged.utf8)) }
     }
-    let expand = try session.prepare(original: Data(Frame("expand", params: parameters("expand")).text.utf8))
+    let expand = try session.prepare(protectedScope: authority.scope, original: Data(Frame("expand", params: parameters("expand")).text.utf8))
     await #expect(throws: ReadFailure.denied) { try await expand.complete(control: handoff) }
     for (before, after) in [("first", "second"), ("alpha", "beta"), ("binding-a", "binding-b")] {
         let changed = fixtureScope.replacingOccurrences(of: before, with: after)
         let frame = Frame("lookup", params: parameters("lookup", scope: changed))
         await #expect(throws: ReadFailure.denied) {
-            try await session.prepare(original: Data(frame.text.utf8)).complete(control: handoff)
+            try await session.prepare(protectedScope: authority.scope, original: Data(frame.text.utf8)).complete(control: handoff)
         }
     }
     #expect(authority.calls.isEmpty)
-    let pending = try session.prepare(original: original)
+    let pending = try session.prepare(protectedScope: authority.scope, original: original)
     let result = try await pending.complete(control: handoff)
     #expect(String(decoding: result, as: UTF8.self).contains("Authorized summary"))
     await #expect(throws: ReadFailure.denied) { try await pending.complete(control: handoff) }
@@ -215,15 +217,58 @@ private let handoff = Data(#"{"schema":"workshop-knowledge-handoff@1","id":"spi-
     #expect(String(decoding: authority.calls[0].payload, as: UTF8.self).contains("private question"))
     authority.allowCard = false
     await #expect(throws: ReadFailure.denied) {
-        try await session.prepare(original: original).complete(control: handoff)
+        try await session.prepare(protectedScope: authority.scope, original: original).complete(control: handoff)
     }
     authority.allowCard = true
     authority.revokeDuringLoad = true
     await #expect(throws: ReadFailure.denied) {
-        try await session.prepare(original: original).complete(control: handoff)
+        try await session.prepare(protectedScope: authority.scope, original: original).complete(control: handoff)
     }
-    let retired = try session.prepare(original: original)
+    let retired = try session.prepare(protectedScope: authority.scope, original: original)
     session.disconnect()
     await #expect(throws: ReadFailure.unavailable) { try await retired.complete(control: handoff) }
     #expect(authority.calls.count == 3)
+}
+
+@Test @MainActor func protectedCompletionCorrelatesAndPreservesTheBudget() async throws {
+    struct Receipt: Decodable {
+        struct Result: Decodable {
+            let cards: [KnowledgeSummary]
+            let outcome: String
+        }
+        let ok: Bool
+        let id, spi, provider, contractVersion: String
+        let result: Result
+    }
+    let authority = try FixtureAuthority()
+    authority.authorized = true
+    let session = try authority.session()
+    let original = Data(Frame("lookup", params: parameters("lookup", budget: 150)).text.utf8)
+    let other = fixtureScope.replacingOccurrences(of: "alpha", with: "beta")
+    let wrongScope = try JSONDecoder().decode(ReadScope.self, from: Data(other.utf8))
+    #expect(throws: ReadFailure.denied) {
+        try session.prepare(protectedScope: wrongScope, original: original)
+    }
+    #expect(authority.calls.isEmpty)
+    let pending = try session.prepare(protectedScope: authority.scope, original: original)
+    let reply = try await pending.complete()
+    let receipt = try JSONDecoder().decode(Receipt.self, from: reply)
+    #expect(receipt.ok && receipt.id == "spi-7")
+    #expect(receipt.spi == "0.2" && receipt.provider == "ferro-memories")
+    #expect(receipt.contractVersion == "0.1.0")
+    #expect(receipt.result.cards.isEmpty && receipt.result.outcome == "omitted")
+    #expect(!String(decoding: reply, as: UTF8.self).contains("private"))
+    await #expect(throws: ReadFailure.denied) { try await pending.complete() }
+    #expect(authority.calls.count == 1)
+}
+
+@Test func workerDeclarationMatchesDiscovery() throws {
+    let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let sidecar = package.appendingPathComponent("Workshop/Resources/knowledge-handoff.json")
+    let metadata = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: sidecar))
+    let response = try invoke(Frame("describe"))
+    let reply = try JSONDecoder().decode(Frame.self, from: response.output)
+    let discovery = try JSONDecoder().decode(Discovery.self, from: Data(reply.text.utf8))
+    #expect(metadata == ["schema": "workshop-knowledge-handoff@1", "offerID": discovery.provider])
 }
