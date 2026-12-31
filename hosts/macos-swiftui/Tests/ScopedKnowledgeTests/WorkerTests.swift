@@ -22,7 +22,7 @@ private struct Frame: Codable {
 private struct Discovery: Decodable {
     struct Result: Decodable {
         struct Contribution: Decodable {
-            let id, owner: String
+            let id, owner, health: String
             let operations, dimensions, kinds: [String]
         }
         let contributions: [Contribution]
@@ -94,10 +94,11 @@ private func invoke(bytes inputBytes: Data) throws -> ProcessReply {
     #expect(discovery.spi == "0.2")
     #expect(discovery.id == "spi-7")
     #expect(discovery.contractVersion == ScopedReader.revision)
-    #expect(!discovery.provider.isEmpty)
+    #expect(discovery.provider == "ferro-memories")
     try #require(discovery.result.contributions.count == 1)
     let entry = discovery.result.contributions[0]
     #expect(entry.id == "ferro-memories/retrieval")
+    #expect(entry.owner == "ferro.memories" && entry.health == "healthy")
     #expect(entry.operations == ScopedReader.operations)
     #expect(!entry.dimensions.isEmpty && !entry.kinds.isEmpty)
 }
@@ -119,7 +120,7 @@ private func invoke(bytes inputBytes: Data) throws -> ProcessReply {
 }
 
 private let fixtureScope = """
-{"scopeRef":"scope-a","bindingId":"binding-a","providerId":"fixture.knowledge","contractVersion":"0.1.0",\
+{"scopeRef":"scope-a","bindingId":"binding-a","providerId":"ferro.memories","contractVersion":"0.1.0",\
 "purpose":"host/investigate","permittedSources":["manual"],"revision":"r1","expiresAt":"2099-01-01T00:00:00Z",\
 "revocationGeneration":3,"dimensions":[{"id":"host/project","valueRef":"alpha","mandatory":true},\
 {"id":"host/account","valueRef":"first","mandatory":true},\
@@ -136,7 +137,7 @@ private func parameters(_ operation: String, scope: String = fixtureScope, budge
 @Test func workerReturnsOnlyTheOriginalCorrelation() throws {
     for name in ["lookup", "expand"] {
         let frame = Frame(name, params: parameters(name))
-        let response = try invokeFixture(frame)
+        let response = try invoke(frame)
         try #require(response.status == 0)
         let reply = try JSONDecoder().decode(Frame.self, from: response.output)
         #expect(reply.schema == frame.schema)
@@ -150,13 +151,13 @@ private func parameters(_ operation: String, scope: String = fixtureScope, budge
 
 @Test func workerChecksIdentityAndAllScopeFieldsBeforeHandoff() throws {
     for (before, after) in [
-        ("fixture.knowledge", "other"), ("0.1.0", "0.1.1"), ("binding-a", ""),
+        ("ferro.memories", "other"), ("0.1.0", "0.1.1"), ("binding-a", ""),
         ("scope-a", ""), ("2099-", "2000-"), ("host/project", "unknown/project"),
         ("host/account", "host/project"), ("first", ""), ("[\"manual\"]", "[]"),
         ("\"revision\"", "\"grant\":true,\"revision\"")
     ] {
         let scope = fixtureScope.replacingOccurrences(of: before, with: after)
-        let response = try invokeFixture(Frame("lookup", params: parameters("lookup", scope: scope)))
+        let response = try invoke(Frame("lookup", params: parameters("lookup", scope: scope)))
         #expect(response.status != 0 && response.output.isEmpty)
     }
     for invalid in [
@@ -166,7 +167,7 @@ private func parameters(_ operation: String, scope: String = fixtureScope, budge
         parameters("lookup").replacingOccurrences(of: #""query""#, with: #""query":"override","query""#),
         parameters("lookup").replacingOccurrences(of: #""query""#, with: #""endpoint":"untrusted","query""#)
     ] {
-        let response = try invokeFixture(Frame("lookup", params: invalid))
+        let response = try invoke(Frame("lookup", params: invalid))
         #expect(response.status != 0 && response.output.isEmpty)
     }
 }
@@ -204,7 +205,7 @@ private let handoff = Data(#"{"schema":"workshop-knowledge-handoff@1","id":"spi-
         }, validate: { card, request in
             self.allowCard && request.scope == self.scope && card.summary == "Authorized summary"
         })
-        return try WorkshopKnowledgeSession(worker: fixtureWorker, binding: "binding-a", generation: 1, ledger: ledger)
+        return try WorkshopKnowledgeSession(binding: "binding-a", generation: 1, ledger: ledger)
     }
 }
 
@@ -265,7 +266,7 @@ private let handoff = Data(#"{"schema":"workshop-knowledge-handoff@1","id":"spi-
     authority.permitted = .expand
     let session = try authority.session()
     let frame = Frame("expand", params: parameters("expand"))
-    let worker = try invokeFixture(frame)
+    let worker = try invoke(frame)
     try #require(worker.status == 0)
     let response = try JSONDecoder().decode(Frame.self, from: worker.output)
     let pending = try session.prepare(protectedScope: authority.scope, original: Data(frame.text.utf8))
@@ -345,7 +346,7 @@ private func challenge(_ phase: String) -> String {
 }
 
 private func discover() throws -> Discovery {
-    let response = try invokeFixture(Frame("describe"))
+    let response = try invoke(Frame("describe"))
     let frame = try JSONDecoder().decode(Frame.self, from: response.output)
     return try JSONDecoder().decode(Discovery.self, from: Data(frame.text.utf8))
 }
@@ -354,7 +355,7 @@ private func discover() throws -> Discovery {
     let catalog = try discover()
     let declared = try #require(catalog.result.contributions.first)
     for phase in ["handshake", "health"] {
-        let response = try invokeFixture(bytes: Data(challenge(phase).utf8))
+        let response = try invoke(bytes: Data(challenge(phase).utf8))
         try #require(response.status == 0)
         let reply = try JSONDecoder().decode(ProbeResponse.self, from: response.output)
         #expect(reply.schema == "workshop-lifecycle-probe@1" && reply.phase == phase)
@@ -399,12 +400,12 @@ private func discover() throws -> Discovery {
         let offset = try #require(fixtureScope.range(of: #""mandatory":true"#, range: field.upperBound..<fixtureScope.endIndex))
         let optional = fixtureScope.replacingCharacters(in: offset, with: #""mandatory":false"#)
         for scope in [absent, optional] {
-            let reply = try invokeFixture(Frame("lookup", params: parameters("lookup", scope: scope)))
+            let reply = try invoke(Frame("lookup", params: parameters("lookup", scope: scope)))
             #expect(reply.status != 0 && reply.output.isEmpty)
         }
     }
     let inconsistent = fixtureScope.replacingOccurrences(of: #""revision":"r1""#, with: #""revision":"r2""#)
-    let invalid = try invokeFixture(Frame("expand", params: parameters("expand", scope: inconsistent)))
+    let invalid = try invoke(Frame("expand", params: parameters("expand", scope: inconsistent)))
     #expect(invalid.status != 0 && invalid.output.isEmpty)
 }
 
@@ -414,12 +415,12 @@ private func discover() throws -> Discovery {
     #expect(entry.owner != catalog.provider)
     #expect(entry.owner.contains("."))
     func replacingOwner(_ owner: String) -> String {
-        fixtureScope.replacingOccurrences(of: #""providerId":"fixture.knowledge""#, with: #""providerId":"\#(owner)""#)
+        fixtureScope.replacingOccurrences(of: #""providerId":"ferro.memories""#, with: #""providerId":"\#(owner)""#)
     }
     for owner in [catalog.provider, entry.id, "other.provider"] {
         let scope = replacingOwner(owner)
         let frame = Frame("lookup", params: parameters("lookup", scope: scope))
-        let reply = try invokeFixture(frame)
+        let reply = try invoke(frame)
         #expect(reply.status != 0 && reply.output.isEmpty)
         // Even mutually consistent caller fields and a substituted lease cannot select the provider.
         let authority = try FixtureAuthority(scopeJSON: scope)
@@ -455,25 +456,13 @@ private func discover() throws -> Discovery {
     }
 }
 
-// A distinct plugin identity is available only in this test target. The executable
-// has no argument, environment variable or wire field to select an owner.
-private let fixtureWorker = KnowledgeWorker(pluginID: "fixture.knowledge")
-
-private func invokeFixture(_ frame: Frame) throws -> ProcessReply {
-    try invokeFixture(bytes: JSONEncoder().encode(frame))
-}
-
-private func invokeFixture(bytes: Data) throws -> ProcessReply {
-    let result = fixtureWorker.run(bytes)
-    return ProcessReply(status: result.status, output: result.output)
-}
-
-@Test func packagedProbesNeverAssumeAQualifiedOwner() throws {
+@Test func packagedProbesPinOwnerAndPreserveRouting() throws {
     let response = try invoke(Frame("describe"))
     let frame = try JSONDecoder().decode(Frame.self, from: response.output)
     let catalog = try JSONDecoder().decode(Discovery.self, from: Data(frame.text.utf8))
     let owner = try #require(catalog.result.contributions.first?.owner)
-    #expect(owner != "fixture.knowledge")
+    #expect(owner == "ferro.memories")
+    #expect(catalog.provider == "ferro-memories")
     for phase in ["handshake", "health"] {
         let worker = try invoke(bytes: Data(challenge(phase).utf8))
         try #require(worker.status == 0)
@@ -481,10 +470,10 @@ private func invokeFixture(bytes: Data) throws -> ProcessReply {
         #expect(probe.pluginID == owner && probe.version == ScopedReader.version)
         #expect(probe.offers.map(\.id) == [catalog.provider])
         #expect(probe.phase == phase && probe.artifactDigest == digest && probe.nonce == nonce)
-        #expect(!probe.healthy)
+        #expect(probe.healthy)
     }
-    for id in [catalog.provider, "fixture.knowledge", "other.owner"] {
-        let scope = fixtureScope.replacingOccurrences(of: "fixture.knowledge", with: id)
+    for id in [catalog.provider, "fixture.knowledge", "other.owner", "Ferro.memories"] {
+        let scope = fixtureScope.replacingOccurrences(of: "ferro.memories", with: id)
         for op in ["lookup", "expand"] {
             let reply = try invoke(Frame(op, params: parameters(op, scope: scope)))
             #expect(reply.status == 64 && reply.output.isEmpty)
@@ -497,7 +486,49 @@ private func invokeFixture(bytes: Data) throws -> ProcessReply {
         Issue.record("An unqualified build must never consult the ledger.")
         throw ReadFailure.denied
     }, load: { _ in throw ReadFailure.denied }, validate: { _, _ in false })
-    #expect(throws: ReadFailure.unavailable) {
-        try WorkshopKnowledgeSession(binding: "binding-a", generation: 1, ledger: ledger)
+    for id in [nil, "ferro-memories", "", ".invalid"] {
+        let worker = KnowledgeWorker(pluginID: id)
+        for phase in ["handshake", "health"] {
+            let response = worker.run(Data(challenge(phase).utf8))
+            try #require(response.status == 0)
+            let probe = try JSONDecoder().decode(ProbeResponse.self, from: response.output)
+            #expect(!probe.healthy)
+        }
+        #expect(throws: ReadFailure.unavailable) {
+            try WorkshopKnowledgeSession(worker: worker, binding: "binding-a", generation: 1, ledger: ledger)
+        }
     }
+}
+
+@Test @MainActor func installedIdentityCannotSubstituteForCurrentAuthority() async throws {
+    let principal = try FixtureAuthority()
+    let frame = Frame("lookup", params: parameters("lookup"))
+    let original = Data(frame.text.utf8)
+    let response = try invoke(frame)
+    try #require(response.status == 0)
+    let control = try JSONDecoder().decode(Frame.self, from: response.output)
+    let session = try principal.session()
+    let pending = try session.prepare(protectedScope: principal.scope, original: original)
+    await #expect(throws: ReadFailure.denied) {
+        try await pending.complete(control: Data(control.text.utf8))
+    }
+    #expect(principal.calls.isEmpty)
+
+    for substitute in ["ferro-memories", "other.owner"] {
+        let foreign = try FixtureAuthority(scopeJSON: fixtureScope.replacingOccurrences(of: "ferro.memories", with: substitute))
+        foreign.authorized = true
+        let other = try foreign.session()
+        let valid = try other.prepare(protectedScope: principal.scope, original: original)
+        await #expect(throws: ReadFailure.denied) { try await valid.complete() }
+        #expect(foreign.calls.isEmpty)
+    }
+
+    principal.authorized = true
+    let revoked = try session.prepare(protectedScope: principal.scope, original: original)
+    principal.authorized = false
+    await #expect(throws: ReadFailure.denied) { try await revoked.complete() }
+    #expect(principal.calls.isEmpty)
+    principal.authorized = true
+    await #expect(throws: ReadFailure.denied) { try await revoked.complete() }
+    #expect(principal.calls.isEmpty)
 }
