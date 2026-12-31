@@ -345,3 +345,53 @@ test "knowledge_budget_omits_an_entire_oversize_card_and_retains_smaller_citatio
     req.ref_id = "lesson-1"
     assert read_knowledge(mut host, provider, book, req).payload.contains("abstained")
 }
+
+test "shared_wire_summary_never_substitutes_private_body" {
+    let book: KnowledgeLedger = manual()
+    let provider: KnowledgeProvider = sample_provider()
+    let host: TestAuthority = test_authority()
+    let req: KnowledgeRequest = sample_request()
+    req.operation = "expand"
+    req.ref_id = "lesson-1"
+    req.query = ""
+    let response: KnowledgeResponse = read_shared_summary(mut host, provider, book, req)
+    assert !response.payload.contains("details")
+    assert response.payload.contains("Retry only after checking delivery.")
+}
+
+test "shared_wire_conflict_requires_visible_peer" {
+    let book: KnowledgeLedger = manual()
+    let other: KnowledgeClaim = example_claim("lesson-2", "two")
+    other.origin.dimensions = sample_scope().dimensions
+    assert record_observation(mut book, other) == "accepted"
+    assert relate_claims(mut book, "binding-a", "lesson-2", "ferro-memories/disputes", "lesson-1")
+    let req: KnowledgeRequest = sample_request()
+    req.operation = "expand"
+    req.query = ""
+    req.ref_id = "lesson-1"
+    let host: TestAuthority = test_authority()
+    let provider: KnowledgeProvider = sample_provider()
+    assert read_shared_summary(mut host, provider, book, req).payload.contains("conflicting")
+    book.claims[1u64].atom.vault_id = "isolated"
+    assert !read_shared_summary(mut host, provider, book, req).payload.contains("conflicting")
+    req.operation = "get"
+    assert read_shared_summary(mut host, provider, book, req).error_code == "UNSUPPORTED_OP"
+}
+
+test "shared_wire_counts_query_scalars_and_serialized_bytes_separately" {
+    let provider: KnowledgeProvider = sample_provider()
+    let host: TestAuthority = test_authority()
+    let book: KnowledgeLedger = manual()
+    let req: KnowledgeRequest = sample_request()
+    let text: str = ""
+    let n: u64 = 0u64
+    while n < 2048u64 {
+        text.push("é")
+        n = n + 1u64
+    }
+    req.query = text
+    assert read_shared_summary(mut host, provider, book, req).error_code == ""
+    text.push("é")
+    req.query = text
+    assert read_shared_summary(mut host, provider, book, req).error_code == "INVALID_PARAMS"
+}

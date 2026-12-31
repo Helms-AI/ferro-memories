@@ -45,7 +45,7 @@ priv fn describe_knowledge(provider: KnowledgeProvider) -> KnowledgeResponse {
     KnowledgeResponse { error_code: "", payload: out, tokens: 0u64 }
 }
 
-priv fn cited_card(c: KnowledgeClaim, expand: bool) -> str {
+priv fn cited_card(c: KnowledgeClaim, expand: bool, conflict: bool) -> str {
     let summary: str = if expand && c.atom.body.len() > 0u64 { c.atom.body } else { c.atom.summary }
     if !expand && c.atom.body.len() > 0u64 && summary.contains(c.atom.body) { return "" }
     if summary.len() == 0u64 || summary.len() > 2048u64 || has_secret_pattern(summary) { return "" }
@@ -64,7 +64,7 @@ priv fn cited_card(c: KnowledgeClaim, expand: bool) -> str {
     out.push("\",\"summary\":\"")
     fm_push_json_esc(mut out, summary)
     out.push("\",\"freshness\":\"")
-    out.push(claim_freshness(c))
+    out.push(if conflict { "conflicting" } else { claim_freshness(c) })
     out.push("\",\"evidenceState\":\"")
     let state: str = evidence_state(c)
     out.push(state)
@@ -89,13 +89,15 @@ priv fn compact_result(outcome: str, cards: str) -> str {
     out
 }
 
-priv fn pack_cards(book: KnowledgeLedger, req: KnowledgeRequest, top: Vec<CandidateScore>, expand: bool, omitted: bool) -> KnowledgeResponse {
+priv fn pack_cards(book: KnowledgeLedger, req: KnowledgeRequest, top: Vec<CandidateScore>, expand: bool, omitted: bool, provider: KnowledgeProvider, grant: KnowledgeGrant, shared: bool) -> KnowledgeResponse {
     let budget: u64 = if req.operation == "briefing" && req.max_tokens > 150u64 { 150u64 } else { req.max_tokens }
     let cards: str = ""
     let skipped: bool = omitted
     let i: u64 = 0u64
     while i < top.len() {
-        let card: str = cited_card(book.claims[top[i].idx], expand)
+        let c: KnowledgeClaim = book.claims[top[i].idx]
+        let conflict: bool = shared && visible_conflict(provider, book, req.scope, grant, c)
+        let card: str = cited_card(c, expand && !shared, conflict)
         let candidate: str = cards.clone()
         if candidate.len() > 0u64 { candidate.push(",") }
         candidate.push(card)
@@ -114,7 +116,7 @@ priv fn pack_cards(book: KnowledgeLedger, req: KnowledgeRequest, top: Vec<Candid
     KnowledgeResponse { payload: payload, tokens: count, error_code: "" }
 }
 
-priv fn rank_authorized(provider: KnowledgeProvider, book: KnowledgeLedger, req: KnowledgeRequest, grant: KnowledgeGrant, expand: bool) -> KnowledgeResponse {
+priv fn rank_authorized(provider: KnowledgeProvider, book: KnowledgeLedger, req: KnowledgeRequest, grant: KnowledgeGrant, expand: bool, shared: bool) -> KnowledgeResponse {
     let ctx: WorkingContext = WorkingContext.new("", "", "", "")
     let tokens: Vec<str> = tokenize_code_query(req.query)
     let q1: u64 = ngram_bitmask_seeded(req.query, 7u64, 128u64)
@@ -145,10 +147,10 @@ priv fn rank_authorized(provider: KnowledgeProvider, book: KnowledgeLedger, req:
         }
         i = i + 1u64
     }
-    pack_cards(book, req, top, expand, omitted)
+    pack_cards(book, req, top, expand, omitted, provider, grant, shared)
 }
 
-pub fn read_knowledge<H: KnowledgeAuthority>(mut host: H, provider: KnowledgeProvider, book: KnowledgeLedger, req: KnowledgeRequest) -> KnowledgeResponse {
+priv fn scoped_read<H: KnowledgeAuthority>(mut host: H, provider: KnowledgeProvider, book: KnowledgeLedger, req: KnowledgeRequest, shared: bool) -> KnowledgeResponse {
     if !valid_ref(provider.provider_id) || !valid_ids(provider.dimensions, 64u64, true) ||
         !valid_ids(provider.kinds, 128u64, true) { return failed_read("UNAVAILABLE") }
     let op: str = req.operation
@@ -165,12 +167,55 @@ pub fn read_knowledge<H: KnowledgeAuthority>(mut host: H, provider: KnowledgePro
         (req.tokenizer != "utf8-byte" && req.tokenizer != "ferro/lexical-v1") ||
         req.max_tokens == 0u64 || req.max_tokens > 32768u64 ||
         (expand && (!valid_ref(req.ref_id) || req.query.len() > 0u64)) ||
-        (!expand && (req.query.len() == 0u64 || req.query.len() > 2048u64 || req.ref_id.len() != 0u64)) {
+        (!expand && (req.query.len() == 0u64 || !allowed_query(req.query, shared) || req.ref_id.len() != 0u64)) {
         return failed_read("INVALID_PARAMS")
     }
-    let response: KnowledgeResponse = rank_authorized(provider, book, req, grant, expand)
+    let response: KnowledgeResponse = rank_authorized(provider, book, req, grant, expand, shared)
     let delivery: KnowledgeGrant = host.resolve(req.scope.scope_ref, operation)
     if !allows_read(provider, req, delivery, expand) || grant.snapshot != delivery.snapshot ||
         !same_ids(grant.vaults, delivery.vaults) { return failed_read("PERMISSION_DENIED") }
     response
+}
+
+// The local API retains its separately authorized detail path. Only the
+// summary projection is suitable for the shared project knowledge adapter.
+pub fn read_knowledge<H: KnowledgeAuthority>(mut host: H, provider: KnowledgeProvider, book: KnowledgeLedger, req: KnowledgeRequest) -> KnowledgeResponse {
+    scoped_read(mut host, provider, book, req, false)
+}
+
+pub fn read_shared_summary<H: KnowledgeAuthority>(mut host: H, provider: KnowledgeProvider, book: KnowledgeLedger, req: KnowledgeRequest) -> KnowledgeResponse {
+    if req.operation != "describe" && req.operation != "lookup" && req.operation != "expand" {
+        return failed_read("UNSUPPORTED_OP")
+    }
+    scoped_read(mut host, provider, book, req, true)
+}
+
+priv fn visible_conflict(provider: KnowledgeProvider, book: KnowledgeLedger, scope: KnowledgeScope, grant: KnowledgeGrant, c: KnowledgeClaim) -> bool {
+    let i: u64 = 0u64
+    while i < book.edges.len() {
+        let edge: ClaimEdge = book.edges[i]
+        if edge.binding_id == scope.binding_id && edge.kind == "ferro-memories/disputes" &&
+            (edge.from_ref == c.ref_id || edge.to_ref == c.ref_id) {
+            let peer: str = if edge.from_ref == c.ref_id { edge.to_ref } else { edge.from_ref }
+            let index: u64 = active_index(book, scope.binding_id, peer)
+            if index < book.claims.len() && visible_claim(provider, scope, grant, book.claims[index]) { return true }
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+// The schema limits query text by Unicode scalar. Token budgets are checked
+// independently on the exact encoded result.
+priv fn allowed_query(text: str, shared: bool) -> bool {
+    if !shared { return text.len() <= 2048u64 }
+    if text.len() > 8192u64 { return false }
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < text.len() {
+        let b: u8 = text.byte(i)
+        if b < 128u8 || b >= 192u8 { count = count + 1u64 }
+        i = i + 1u64
+    }
+    count <= 2048u64
 }

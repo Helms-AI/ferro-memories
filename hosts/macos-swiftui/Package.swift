@@ -7,11 +7,14 @@ let package = Package(
         .macOS(.v14),
     ],
     products: [
+        .library(name: "FerroScopedKnowledge", type: .dynamic, targets: ["FerroScopedKnowledge"]),
         .executable(name: "FerroMemories", targets: ["FerroMemories"]),
         .executable(name: "ferro-memories", targets: ["FerroMemoriesCli"]),
         .library(name: "FerroMemoriesKit", targets: ["FerroMemoriesKit"]),
     ],
     targets: [
+        .target(name: "FerroScopedKnowledge"),
+        .testTarget(name: "ScopedKnowledgeTests", dependencies: ["FerroScopedKnowledge"], resources: [.copy("Vectors")]),
         .target(
             name: "FerroMemoriesKit",
             linkerSettings: [

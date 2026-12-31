@@ -13,7 +13,7 @@ The request can narrow permitted sources. Every dimension must match exactly acr
 
 ## Payloads and budgets
 
-The typed adapter accepts `briefing`, `search`, `why` and `fix` as local aliases for `lookup`, and `get` for `expand`. They all use the same resolution path. Only the three contract operations appear in discovery. Every read mode is non-learning. Lookup ranks only eligible matches and omits bodies. Expansion can return a body as the card's `summary` field after fresh authorization. The published schema does not include a separate body field. This implementation conservatively limits each summary to 2,048 UTF-8 bytes. Oversized cards are omitted whole.
+The typed adapter accepts `briefing`, `search`, `why` and `fix` as local aliases for `lookup`, and `get` for `expand`. They all use the same resolution path. Only the three contract operations appear in discovery. Every read mode is non-learning. Lookup ranks only eligible matches and omits bodies. Only the internal read_knowledge API can return a body as the card's `summary` field after fresh authorization. The published schema does not include a separate body field. This implementation conservatively limits each summary to 2,048 UTF-8 bytes. Oversized cards are omitted whole.
 
 The budget covers the exact compact JSON result including escaped strings, citations and the outcome. Transport metadata and the local token count stay outside that result. `utf8-byte` counts bytes as specified in the TCK. `ferro/lexical-v1` counts each ASCII alphanumeric run as one token and every other Unicode scalar, including spaces, separately. It is a deterministic local tokenizer. Callers must select an agreed tokenizer. A 150-token briefing may omit even one card under the byte tokenizer. A budget too small for the result envelope returns `INVALID_PARAMS`.
 
@@ -82,3 +82,67 @@ the durable mutation ledger.
 
 The disposable authority in `tests/graduation_tests.ferro` exercises these
 boundaries without changing a live repository or synchronizing user rules.
+
+## Installing the injected reader
+
+`FerroScopedKnowledge` is a separately selectable SwiftPM dynamic library for
+macOS 14 and later, with Foundation as its only import. Building the library
+does not link the desktop, CLI, MCP server, a database or a consumer SDK.
+Build from the verified source distribution with the same Swift toolchain as
+the installing host.
+
+```sh
+swift build --package-path hosts/macos-swiftui -c release --product FerroScopedKnowledge
+swift test --package-path hosts/macos-swiftui --filter ScopedKnowledgeTests
+```
+
+For installation, select the library product in `hosts/macos-swiftui` at the
+exact approved release and embed it with the provider component. The public
+`ScopedReader` metadata identifies version `0.2.0` (unreleased), transport
+`injected`, experimental `project-knowledge@0.1` revision `0.1.0`, and exactly
+`describe`, `lookup`, `expand`. The schema digest is
+`6aca2f35f26df2c6a005332266a88d27a58d7585a81c6e977ac52ef211caba0a`.
+Neither the schema digest nor a local build verifies the publisher. The
+installation authority must verify the actual release, its signer, capabilities,
+selection and the installation receipt. Never promote a development checkout
+to an approved release.
+
+1. Create one `ScopedReader` per verified provider ID, binding ID and nonzero
+   installation generation. Supply the public dimension and kind names and an
+   authenticated `SummaryAuthority`. For a provider-owned Ferro ledger use
+   `InjectedLedger` and bind the following callbacks in the host session.
+2. `resolve` checks the selected installation, required policy stages, operation
+   permission, room membership where applicable and current revocation. Return
+   a trusted `ReadLease` with UTC time and immutable ledger snapshot. Construct
+   its `ReadScope` from the authenticated authority. Never echo request data.
+3. `load` receives the operation, canonical payload bytes and required snapshot.
+   Translate these to a `KnowledgeRequest` at the local provider boundary and
+   invoke `read_shared_summary` against that exact ledger. Return `LedgerResult`
+   with its actual snapshot and compact result bytes. Throw a `ReadFailure`
+   without private data on any error. Do not use personal recall or
+   `read_knowledge` for this callback. Only a visible peer connected by
+   `ferro-memories/disputes` makes a shared result conflicting. Expansion
+   returns the authorized summary and never substitutes the atom body.
+4. `validate` checks the exact returned card, provenance and evidence against
+   the currently authorized source, including vault isolation and withdrawal.
+   Increment the snapshot on every source or permission change. Call
+   `disconnect()` on replacement or disable, retire the installation generation
+   and create a new reader on reconnection. The host rechecks access again at
+   any subsequent asynchronous delivery.
+5. Invoke `try await reader.read(operation, payload: payload)` on the main actor.
+   The payload contains only the operation parameters, encoded as compact
+   sorted-key JSON with unescaped slashes. Supply `{}` for discovery. Use
+   `utf8-byte` for exact serialized result budgets, including JSON escapes and
+   citations. Supported modes are read, preview, explain and replay. The
+   library has no write, fallback, installation or credential-loading path.
+
+The host supplies the callbacks and local projection. This product does not
+provide a network service or open a personal vault. Native provider tests cover
+the Ferro projection separately. Swift tests use disposable in-process sources
+and the SHA-256-pinned [wire checks](https://harness-spi.helms.ai/v0.1/contracts/project-knowledge@0.1/0.1.0/tck.json)
+and [behavior cases](https://harness-spi.helms.ai/v0.1/tck/project-knowledge/1.0.0/behavior.json)
+in the test-only Vectors directory. All 22 required wire checks apply. The
+eight optional mutation cases exercise refusal because the reader advertises
+no mutation capabilities. All 37 behavior cases run, including cancellation,
+missing stages, conflicts and the 325-byte exact-fit example. These tests do
+not establish a signed installation or a live external session.
