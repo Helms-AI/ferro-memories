@@ -38,6 +38,10 @@ private struct ProcessReply {
 }
 
 private func invoke(_ frame: Frame) throws -> ProcessReply {
+    try invoke(bytes: JSONEncoder().encode(frame))
+}
+
+private func invoke(bytes inputBytes: Data) throws -> ProcessReply {
     let products = Bundle.module.bundleURL.deletingLastPathComponent()
     let executable = products.appendingPathComponent("ferro-memories-knowledge")
     try #require(FileManager.default.isExecutableFile(atPath: executable.path),
@@ -50,11 +54,31 @@ private func invoke(_ frame: Frame) throws -> ProcessReply {
     task.standardInput = input
     task.standardOutput = output
     try task.run()
-    try input.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(frame))
+    try input.fileHandleForWriting.write(contentsOf: inputBytes)
     try input.fileHandleForWriting.close()
     let bytes = try output.fileHandleForReading.readToEnd() ?? Data()
     task.waitUntilExit()
     return ProcessReply(status: task.terminationStatus, output: bytes)
+}
+
+@Test func workerRequiresOneBoundedAndCorrelatedFrame() throws {
+    let original = try JSONEncoder().encode(Frame("describe"))
+    let text = String(decoding: original, as: UTF8.self)
+    for (before, after) in [
+        ("workshop-worker@1", "workshop-worker@2"), ("9aef3541", "invalid"),
+        ("0.1.0", "0.2.0"), ("project-knowledge@0.1", "other@0.1"),
+        ("spi-7", ""), ("0.2", "0.3")
+    ] {
+        let bytes = Data(text.replacingOccurrences(of: before, with: after).utf8)
+        let response = try invoke(bytes: bytes)
+        #expect(response.status != 0 && response.output.isEmpty)
+    }
+    let exact = original + Data(repeating: 32, count: 65_536 - original.count)
+    #expect(try invoke(bytes: exact).status == 0)
+    for bytes in [original + original, exact + Data([32]), Data([255])] {
+        let response = try invoke(bytes: bytes)
+        #expect(response.status != 0 && response.output.isEmpty)
+    }
 }
 
 @Test func workerDescribesWithoutPrivateState() throws {
@@ -148,6 +172,7 @@ private let handoff = Data(#"{"schema":"workshop-knowledge-handoff@1","id":"spi-
 
 @MainActor private final class FixtureAuthority {
     var authorized = false
+    var permitted: ReadOperation = .lookup
     var snapshot: UInt64 = 5
     var revokeDuringLoad = false
     var allowCard = true
@@ -160,7 +185,7 @@ private let handoff = Data(#"{"schema":"workshop-knowledge-handoff@1","id":"spi-
 
     func session() throws -> WorkshopKnowledgeSession {
         let ledger = InjectedLedger(resolve: { reference, operation in
-            guard self.authorized, reference == self.scope.scopeRef, operation == .lookup else {
+            guard self.authorized, reference == self.scope.scopeRef, operation == self.permitted else {
                 throw ReadFailure.denied
             }
             return ReadLease(scope: self.scope, generation: 1, snapshot: self.snapshot, now: "2026-01-01T00:00:00Z")
@@ -198,7 +223,8 @@ private let handoff = Data(#"{"schema":"workshop-knowledge-handoff@1","id":"spi-
         let pending = try session.prepare(protectedScope: authority.scope, original: original)
         await #expect(throws: ReadFailure.denied) { try await pending.complete(control: Data(forged.utf8)) }
     }
-    let expand = try session.prepare(protectedScope: authority.scope, original: Data(Frame("expand", params: parameters("expand")).text.utf8))
+    let expansion = Frame("expand", params: parameters("expand"))
+    let expand = try session.prepare(protectedScope: authority.scope, original: Data(expansion.text.utf8))
     await #expect(throws: ReadFailure.denied) { try await expand.complete(control: handoff) }
     for (before, after) in [("first", "second"), ("alpha", "beta"), ("binding-a", "binding-b")] {
         let changed = fixtureScope.replacingOccurrences(of: before, with: after)
@@ -228,6 +254,27 @@ private let handoff = Data(#"{"schema":"workshop-knowledge-handoff@1","id":"spi-
     session.disconnect()
     await #expect(throws: ReadFailure.unavailable) { try await retired.complete(control: handoff) }
     #expect(authority.calls.count == 3)
+}
+
+@Test @MainActor func expansionUsesTheOriginalReferenceAndItsOwnGrant() async throws {
+    let authority = try FixtureAuthority()
+    authority.authorized = true
+    authority.permitted = .expand
+    let session = try authority.session()
+    let frame = Frame("expand", params: parameters("expand"))
+    let worker = try invoke(frame)
+    try #require(worker.status == 0)
+    let response = try JSONDecoder().decode(Frame.self, from: worker.output)
+    let pending = try session.prepare(protectedScope: authority.scope, original: Data(frame.text.utf8))
+    let result = try await pending.complete(control: Data(response.text.utf8))
+    #expect(String(decoding: result, as: UTF8.self).contains("Authorized summary"))
+    try #require(authority.calls.count == 1)
+    #expect(authority.calls[0].operation == .expand)
+    #expect(String(decoding: authority.calls[0].payload, as: UTF8.self).contains("private-reference"))
+    let other = parameters("expand").replacingOccurrences(of: "private-reference", with: "other")
+    let changed = Data(Frame("expand", params: other).text.utf8)
+    let rejected = try session.prepare(protectedScope: authority.scope, original: changed)
+    await #expect(throws: ReadFailure.denied) { try await rejected.complete() }
 }
 
 @Test @MainActor func protectedCompletionCorrelatesAndPreservesTheBudget() async throws {

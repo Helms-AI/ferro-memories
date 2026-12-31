@@ -4,17 +4,18 @@ Cross-harness **Cognitive Memory Engine & Collective Brain Mesh** built on **Fer
 
 Local-first 4-strata living brain for AI coding agents — zero transcript soup, zero zombie stale facts, zero secret leakage, zero raw vectors on the wire, zero Electron.
 
-## Three Distinct Binaries
+## Binaries
 
 | Binary | Role | Edited in This Repo? |
 | :--- | :--- | :---: |
 | **`ferro`** | External Ferro language compiler toolchain (`Helms-AI/ferro v0.2.0`) | **No** (read-only toolchain) |
 | **`ferro-memories-core`** | Compiled pure-Ferro MVU + cognitive engine (`116.5 KB` macOS arm64, `129.8 KB` Linux aarch64, `131.2 KB` Windows x86_64; `61/61` `UiAuditVisitor` envelopes `audit_ok: true` across 9 views × 6 themes) | **Yes** (`src/core/`, `src/app/main.ferro`) |
 | **`ferro-memories`** / **`FerroMemories.app`** | Native SwiftUI 6 desktop app (`2.18 MB`) + persistent Menu-Bar Brain HUD + 1:1 AI-native CLI & stdio JSON-RPC 2.0 MCP server (`plugin/runtime/ferro-memories-macos-arm64`, `914 KB`, `20` verbs) | **Yes** (`hosts/`, `plugin/`) |
+| **`ferro-memories-knowledge`** | Optional Workshop worker for scoped project knowledge. Requires a separate authenticated provider for reads. | **Yes** (`hosts/macos-swiftui/`) |
 
 ## Project knowledge
 
-See [Scoped reads and evidence](docs/PROJECT_KNOWLEDGE.md) for the read-only provider, supported tokenizers, host authorization, evidence receipts and rollback.
+See [Scoped reads and evidence](docs/PROJECT_KNOWLEDGE.md) for the read-only provider, supported tokenizers, host authorization, evidence receipts and rollback. The [Workshop worker](docs/PROJECT_KNOWLEDGE.md#workshop-worker) builds separately from the personal CLI and MCP server.
 
 ## Highlights (`v0.2.0`)
 

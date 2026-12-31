@@ -146,3 +146,87 @@ eight optional mutation cases exercise refusal because the reader advertises
 no mutation capabilities. All 37 behavior cases run, including cancellation,
 missing stages, conflicts and the 325-byte exact-fit example. These tests do
 not establish a signed installation or a live external session.
+
+## Workshop worker
+
+The optional macOS 14+ product `ferro-memories-knowledge` accepts one Workshop
+invocation on stdin. It can describe this offer and request independent
+completion of a scoped read. It cannot read a ledger, a personal vault or a
+credential. The personal app, CLI and MCP server do not install or invoke it.
+
+### Packaging the offer
+
+Build the worker and the authenticated component's library separately from
+the same reviewed revision.
+
+```sh
+swift build --package-path hosts/macos-swiftui -c release --product ferro-memories-knowledge
+swift build --package-path hosts/macos-swiftui -c release --product FerroScopedKnowledge
+```
+
+Package the executable as `bin/ferro-memories-knowledge` and include the
+[opt-in declaration](../hosts/macos-swiftui/Workshop/Resources/knowledge-handoff.json)
+at `Resources/knowledge-handoff.json` in the reviewed artifact. Both files
+must be covered by release verification. The declaration contains only the
+handoff schema and the offer ID. Removing it cannot enable direct reads from
+this worker. The library belongs in the separate authenticated component.
+
+| Offer field | Provider declaration |
+| --- | --- |
+| Offer and scope provider ID | `ferro-memories` |
+| Transport | `exec` |
+| Contract | `project-knowledge@0.1` revision `0.1.0`, with the schema digest above |
+| Operations | `describe`, `lookup`, `expand` |
+| Contribution | `ferro-memories/retrieval` |
+| Supported dimensions | `host/installation`, `host/organization`, `host/account`, `host/project`, `host/repository`, `host/worktree`, `host/mission`, `host/assignment`, `bus/room` |
+| Summary kinds | `ferro-memories/decision`, `ferro-memories/fix`, `ferro-memories/finding` |
+
+The dimension and kind names are this offer's vocabulary. Resolve required
+dimensions independently for the selected project and principal. Reject an
+incompatible binding. Never translate an unknown dimension by dropping it.
+Require a distinct approved action and artifact-bound permission for each
+operation. Discovery metadata alone grants no access.
+
+### Invocation and completion
+
+1. Send one UTF-8 `workshop-worker@1` object of at most 65,536 bytes, then
+   close stdin. The object contains `schema`, a UUID `id`, `operation`
+   with `contract`, `version` and `name`, and a `text` string containing the
+   [SPI 0.2 request](https://github.com/Helms-AI/workshop-sdk/blob/0.10.31/packages/spi-kernel/Sources/SPIKernel/SpiKernel.swift).
+   Include the exact contract and operation in both layers. Use an opaque
+   reference for the SPI ID. Malformed input, unsupported operations and
+   inconsistent identity fail with exit 64 and no reply.
+2. Check successful exit and match the outer schema, UUID and operation.
+   For `describe`, send empty parameters. The reply text is a direct SPI
+   success with the public catalog. For `lookup` and `expand`, the worker
+   checks the offer, scope shape, expiry, selection, tokenizer and budget.
+   The only successful reply text is a control object such as
+   `{"schema":"workshop-knowledge-handoff@1","id":"spi-7"}`. Match the
+   original **inner** ID. Never let this message select a source, override
+   a query or supply authorization.
+3. In a separately authenticated provider session, construct
+   `WorkshopKnowledgeSession(binding:generation:ledger:)` with the verified
+   binding, current installation generation and the `InjectedLedger`
+   callbacks described above. Keep the original SPI request bytes and
+   protected scope with the authorized invocation. Recheck the active
+   receipt, selection, scope and operation permission before completion.
+   Refuse the read if this session or its authority is missing.
+4. Call `session.prepare(protectedScope:original:)` once for that invocation.
+   After the host checks the control and process exit, call
+   `try await pending.complete()`. A component also receiving the control
+   bytes can use `complete(control:)` to check them again. Both methods
+   consume the same pending read, even on denial. The host must prevent
+   reissuing an invocation. The reader checks the live lease, snapshot,
+   source and evidence and meters the whole operation result. Return the
+   resulting full SPI response unchanged. Discard errors and cancelled or
+   late replies without retrying through another provider.
+5. Recheck authority at delivery. On disable, replacement or revocation,
+   call `session.disconnect()` and retire the generation. Require a fresh
+   session before the next read.
+
+The worker tests in `ScopedKnowledgeTests` run the executable on disposable
+frames and exercise the provider callbacks in memory. They cover neither
+Marketplace lifecycle admission nor a live authenticated channel. This
+unreleased product supplies no signed installation, lifecycle probes,
+registration, credentials or live source. Keep activation disabled until
+those pieces and two-project isolation have been independently verified.
