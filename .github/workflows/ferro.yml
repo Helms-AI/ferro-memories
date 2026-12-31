@@ -23,5 +23,8 @@ jobs:
       install-ferro: true
       run-ferro-tests: true
       vendor-on-main: true
-      prebuild: 'rm -rf /tmp/ferro-ui && git clone --depth 1 --branch develop https://github.com/Helms-AI/ferro-ui.git /tmp/ferro-ui && sed "s|<FERRO_UI_ROOT>|/tmp/ferro-ui|g" plugger.lock.example > plugger.lock'
+      prebuild: >-
+        git clone --depth 1 --branch v0.4.0 https://github.com/Helms-AI/ferro-ui.git .build/ferro-ui &&
+        test "$(git -C .build/ferro-ui rev-parse HEAD)" = fb478f4bea5ce1fb117bee864bbb00e241b7e8ab &&
+        sed "s|<FERRO_UI_ROOT>|$PWD/.build/ferro-ui|g" plugger.lock.example > plugger.lock
     secrets: inherit

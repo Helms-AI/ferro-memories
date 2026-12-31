@@ -37,7 +37,7 @@ node .rules/sync.mjs --check
 
 ### 2. 3-Target Pure-Ferro MVU Core (`ferro-memories-core`)
 
-Copy `plugger.lock.example` to `plugger.lock` (replacing `<FERRO_UI_ROOT>` with your local `Helms-AI/ferro-ui` checkout), then compile:
+Copy `plugger.lock.example` to `plugger.lock` (replacing `<FERRO_UI_ROOT>` with the released `Helms-AI/ferro-ui` v0.4.0 source directory at `fb478f4bea5ce1fb117bee864bbb00e241b7e8ab`), then compile:
 
 ```sh
 FERRO=/Users/ryan/GitHub/helms-ai/ferro/ferro/target/release/ferro
