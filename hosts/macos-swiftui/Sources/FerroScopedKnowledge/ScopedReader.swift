@@ -9,7 +9,7 @@ public final class ScopedReader {
     nonisolated public static let transport = "injected"
     nonisolated public static let version = "0.2.0"
 
-    private struct Descriptor: Encodable {
+    struct Descriptor: Encodable {
         let id = "ferro-memories/retrieval"
         let owner = "ferro-memories"
         let versionRange = ScopedReader.revision
@@ -22,16 +22,27 @@ public final class ScopedReader {
         let failure = "deny-required"
     }
 
-    private struct Catalog: Encodable { let contributions: [Descriptor] }
-    private struct Input: Codable {
+    struct Catalog: Encodable { let contributions: [Descriptor] }
+    struct Input: Codable {
         let scope: ReadScope
         let mode: ReadMode
         let maxTokens: Int
         let tokenizer: String
         let query, ref: String?
+
+        func selection(for operation: ReadOperation) throws -> Selection {
+            guard tokenizer == "utf8-byte", (1...32768).contains(maxTokens) else { throw ReadFailure.invalid }
+            switch (operation, query, ref) {
+            case (.lookup, let query?, nil) where (1...2048).contains(query.unicodeScalars.count):
+                return .query(query)
+            case (.expand, nil, let ref?) where validRef(ref):
+                return .reference(ref)
+            default: throw ReadFailure.invalid
+            }
+        }
     }
-    private struct Response: Encodable {
-        enum Outcome: String, Encodable { case complete, omitted, abstained }
+    struct Response: Codable {
+        enum Outcome: String, Codable { case complete, omitted, abstained }
         let outcome: Outcome
         let cards: [KnowledgeSummary]
     }
@@ -82,29 +93,20 @@ public final class ScopedReader {
     }
 
     private func authorize(_ scope: ReadScope, operation: ReadOperation) throws -> UInt64 {
-        guard !retired, scope.providerId == provider, scope.bindingId == binding,
-              scope.contractVersion == Self.revision, validRef(scope.scopeRef), validRef(scope.revision),
-              validName(scope.purpose), validDate(scope.expiresAt) else { throw ReadFailure.denied }
+        guard !retired, scope.bindingId == binding, scope.isValid(for: provider, dimensions: descriptor.dimensions)
+        else { throw ReadFailure.denied }
         let lease = try authority.resolve(scope.scopeRef, operation: operation)
         guard lease.generation == generation else {
             retired = true
             throw ReadFailure.unavailable
         }
         guard lease.snapshot > 0, validDate(lease.now), lease.now < scope.expiresAt,
-              scope.matches(lease.scope, dimensions: descriptor.dimensions) else { throw ReadFailure.denied }
+              scope.matches(lease.scope) else { throw ReadFailure.denied }
         return lease.snapshot
     }
 
     private func respond(_ op: ReadOperation, _ input: Input, _ payload: Data) async throws -> Data {
-        guard input.tokenizer == "utf8-byte", (1...32768).contains(input.maxTokens) else { throw ReadFailure.invalid }
-        let selection: Selection
-        switch (op, input.query, input.ref) {
-        case (.lookup, let query?, nil) where (1...2048).contains(query.unicodeScalars.count):
-            selection = .query(query)
-        case (.expand, nil, let ref?) where validRef(ref):
-            selection = .reference(ref)
-        default: throw ReadFailure.invalid
-        }
+        let selection = try input.selection(for: op)
         let snapshot = try authorize(input.scope, operation: op)
         let call = LedgerCall(operation: op, payload: payload, snapshot: snapshot)
         let request = SummaryRequest(call: call, scope: input.scope, selection: selection, mode: input.mode,

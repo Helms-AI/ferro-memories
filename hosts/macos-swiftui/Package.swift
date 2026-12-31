@@ -8,12 +8,14 @@ let package = Package(
     ],
     products: [
         .library(name: "FerroScopedKnowledge", type: .dynamic, targets: ["FerroScopedKnowledge"]),
+        .executable(name: "ferro-memories-knowledge", targets: ["FerroKnowledgeWorker"]),
         .executable(name: "FerroMemories", targets: ["FerroMemories"]),
         .executable(name: "ferro-memories", targets: ["FerroMemoriesCli"]),
         .library(name: "FerroMemoriesKit", targets: ["FerroMemoriesKit"]),
     ],
     targets: [
         .target(name: "FerroScopedKnowledge"),
+        .executableTarget(name: "FerroKnowledgeWorker", dependencies: ["FerroScopedKnowledge"]),
         .testTarget(name: "ScopedKnowledgeTests", dependencies: ["FerroScopedKnowledge"], resources: [.copy("Vectors")]),
         .target(
             name: "FerroMemoriesKit",
