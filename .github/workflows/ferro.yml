@@ -13,9 +13,10 @@ permissions:
 
 jobs:
   ferro:
-    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-ci-plugin.yml@v1.0.3
+    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-ci-plugin.yml@v1.4.0
     with:
-      ferro-version: "0.2.0"
+      ferro-version: "0.5.2"
+      workflows-ref: v1.4.0
       plugin-path: plugin
       marketplace: Helms-AI/ferro-marketplace
       pure-ferro-dirs: "src tests"
@@ -27,4 +28,12 @@ jobs:
         git clone --depth 1 --branch v0.4.0 https://github.com/Helms-AI/ferro-ui.git .build/ferro-ui &&
         test "$(git -C .build/ferro-ui rev-parse HEAD)" = fb478f4bea5ce1fb117bee864bbb00e241b7e8ab &&
         sed "s|<FERRO_UI_ROOT>|$PWD/.build/ferro-ui|g" plugger.lock.example > plugger.lock
+    secrets: inherit
+  backmerge:
+    needs: [ferro]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-backmerge-develop.yml@v1.4.0
     secrets: inherit
