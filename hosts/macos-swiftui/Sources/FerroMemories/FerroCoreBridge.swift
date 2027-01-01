@@ -1116,13 +1116,13 @@ final class FerroMemoriesAppModel {
             let arrived = copies.filter { !incomplete.contains($0.envelopeHash) }
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                isSyncingSynapse = false
-                sharingOutcomes = done
+                self.isSyncingSynapse = false
+                self.sharingOutcomes = done
                 let succeeded = done.allSatisfy(\.succeeded)
-                try? store.markSent(arrived)
-                refreshFromStore()
-                statusBanner = succeeded ? "Sent" : "Some memories were not sent"
-                recordAudit(
+                try? self.store.markSent(arrived)
+                self.refreshFromStore()
+                self.statusBanner = succeeded ? "Sent" : "Some memories were not sent"
+                self.recordAudit(
                     command: "memories_synapse", detail: done.map(\.text).joined(separator: "; "),
                     ok: succeeded, errorCode: succeeded ? "" : "E_SHARE_INCOMPLETE"
                 )
