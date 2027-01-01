@@ -60,7 +60,7 @@ section p a.button { min-height: 50px; color: #fff; }
 .noise span { display: block; white-space: nowrap; overflow: clip; transition: opacity 260ms, transform 420ms cubic-bezier(0.5, 0, 0.9, 0.4); }
 .noise span.gone { opacity: 0; transform: translateY(70px); }
 .noise span.fix { opacity: 1; color: var(--color-ink); background: var(--color-accent); width: max-content; padding: 0 4px; }
-#hippocampus .words { gap: 24px; background: var(--color-canvas); padding: 28px 32px 28px 0; box-shadow: -100vw 0 0 var(--color-canvas); width: min(100%, 47rem); }
+#hippocampus .words { gap: 24px; background: var(--color-canvas); margin-left: calc(-1 * var(--inset)); padding: 28px 40px 28px var(--inset); width: min(100% + var(--inset), 47rem + var(--inset)); }
 .kept { opacity: clamp(0, (var(--pin, 1) - 0.72) * 7, 1); font-family: var(--font-mono); font-size: 1rem; }
 .words > .kept { color: var(--color-ink); }
 .kept span { background: color-mix(in oklab, #b91c1c, #000 9%); color: var(--color-on-accent); padding: 4px 8px; margin-right: 8px; }
@@ -149,7 +149,7 @@ footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: s
   .cabinet[data-ready] .card { order: -1; min-height: 230px; }
   .drawer { height: 96px; }
   .session { align-items: flex-end; }
-  #hippocampus .words { padding: 24px 0 40px; box-shadow: 0 0 0 100vw var(--color-canvas); clip-path: inset(0 -100vw -100vh -100vw); }
+  #hippocampus .words { margin-left: 0; width: 100%; padding: 24px 0 40px; box-shadow: 0 0 0 100vw var(--color-canvas); clip-path: inset(0 -100vw -100vh -100vw); }
   .noise { columns: 2; line-height: 14px; }
   .bar nav a:first-child, .bar nav a:nth-child(2) { display: none; }
   #install { padding-top: 400px; } #install .words { width: 100%; }
