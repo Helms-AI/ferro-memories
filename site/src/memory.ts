@@ -1,9 +1,8 @@
 import { sceneState } from './state';
 
-/** The product's own rules: docs/ARCHITECTURE.md, "Synaptic Plasticity & Freshness Model". */
+/** The rules of version 0.1.0, measured with `get` and `sleep --elapsed-days 30`. */
 const strengthen = (weight: number): number => Math.min(1, weight + 0.12 * (1 - weight));
-const HALF_LIFE_DAYS = 90;
-const fade = (weight: number, days: number): number => weight * 0.5 ** (days / HALF_LIFE_DAYS);
+const fade = (weight: number): number => weight * 0.75;
 
 export function startMemory(): void {
   const strength = document.querySelector<HTMLOutputElement>('#strength');
@@ -21,8 +20,8 @@ export function startMemory(): void {
       show(changes ? 'Stronger, but its file has changed.' : 'Stronger. It comes up sooner next time.');
     },
     wait: () => {
-      sceneState.weight = fade(sceneState.weight, HALF_LIFE_DAYS);
-      show('Half as strong. Nobody needed it.');
+      sceneState.weight = fade(sceneState.weight);
+      show('A quarter weaker. Nobody needed it.');
     },
     edit: () => {
       changes += 1;

@@ -1,10 +1,11 @@
-import '@fontsource/syne/700.css';
-import '@fontsource/ibm-plex-mono/400.css';
+import './fonts';
 import './tokens.css';
 import './base.css';
 import './site.css';
-import { startMotion } from './motion';
+import { startCopy } from './copy';
+import { startInstall } from './install';
 import { startMemory } from './memory';
+import { startMotion } from './motion';
 import { startNoise } from './noise';
 import { startRings } from './rings';
 
@@ -12,6 +13,8 @@ startNoise();
 startMemory();
 startRings();
 startMotion();
+startCopy();
+startInstall();
 
 const canvas = document.querySelector<HTMLCanvasElement>('#stage');
 // The words do not wait for the 3D code.

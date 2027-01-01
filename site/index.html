@@ -2,11 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="application-name" content="FerroMemories" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>FerroMemories: one memory for every coding agent</title>
     <meta name="description" content="FerroMemories keeps what your coding agents learn on your own computer, and gives each of them only what it needs." />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="icon" href="/favicon-32.png" sizes="32x32" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <script type="module" src="/src/main.ts"></script>
   </head>
@@ -18,6 +18,7 @@
       <nav aria-label="Page">
         <a href="#hippocampus">How it works</a>
         <a href="#rings">Privacy</a>
+        <a href="docs/">Docs</a>
         <a href="https://github.com/Helms-AI/ferro-memories">Source</a>
       </nav>
     </header>
@@ -26,7 +27,7 @@
         <div class="words">
           <h1>One memory for every coding agent</h1>
           <p class="lead">What one agent learns on your Mac, the next one already knows.</p>
-          <p><a class="button" href="https://github.com/Helms-AI/ferro-memories/releases/tag/v0.1.0">Get version 0.1.0</a></p>
+          <p><a class="button" href="#install">Install</a></p>
         </div>
       </section>
 
@@ -36,11 +37,11 @@
           <p>The top layer watches the last 10 to 20 minutes: your repo, your branch, the files you changed and the error on your screen.</p>
           <p>An agent gets a cue of 150 tokens or fewer, not a history lesson.</p>
           <figure>
-            <pre><span>branch</span>   develop
-<span>changed</span>  plugger.lock
-<span>error</span>    G004
-<span>recall</span>   <mark>Recompute the SHA-256 digests in plugger.lock</mark></pre>
-            <figcaption>An example cue</figcaption>
+            <pre tabindex="0">$ ferro-memories briefing --file plugger.lock
+
+<mark>[FixPlaybook · fresh] Recompute the plugger.lock digests</mark>
+<span>44 of 150 tokens used</span></pre>
+            <figcaption>A real cue from a small sample project, without its JSON wrapping</figcaption>
           </figure>
         </div>
       </section>
@@ -50,21 +51,21 @@
         <div class="session" data-pin>
           <div class="words">
             <h2><span class="line">Four failed tries.</span> <span class="line">400 lines of output.</span> One fix.</h2>
-            <p>The second layer reads each agent’s session as it happens and drops the noise. Its test feeds it exactly this mess, and the fix must come out on top.</p>
-            <p class="kept"><span>Kept</span> Recompute the SHA-256 digests in plugger.lock</p>
+            <p>The second layer reads each agent’s session and folds the noise away. We fed it exactly this mess. When the command that kept failing finally worked, one memory came out.</p>
+            <p class="kept"><span>Kept</span> G004: recomputed the SHA-256 digests in plugger.lock</p>
           </div>
         </div>
       </section>
 
       <section id="neocortex" data-theme="dark" data-scene>
         <div class="words right">
-          <h2><span class="line">Useful memories grow.</span> The rest fade.</h2>
-          <p>Lasting memories live here, linked to files, errors and commits. Each one has a strength. Change this one and watch the core.</p>
+          <h2><span class="row">Useful memories grow.</span> The rest fade.</h2>
+          <p>Lasting memories live here, linked to files, errors and commits. Each one has a strength, and a new one starts at 0.78. Change this one and watch the core.</p>
           <div class="trial" role="group" aria-label="Try a memory">
-            <p class="reading"><output id="strength">0.50</output> <span id="verdict">Fresh. The file has not changed.</span></p>
+            <p class="reading"><output id="strength">0.78</output> <span id="verdict">Fresh. The file has not changed.</span></p>
             <div class="controls">
               <button type="button" data-do="help">It helped an agent</button>
-              <button type="button" data-do="wait">Wait 90 days</button>
+              <button type="button" data-do="wait">Wait 30 days</button>
               <button type="button" data-do="edit">Edit its file</button>
             </div>
           </div>
@@ -74,14 +75,15 @@
       <section id="sleep" data-theme="dark" data-scene>
         <div class="words">
           <h2>Then it sleeps on it</h2>
-          <p>While your Mac is idle, the lowest layer sorts the day. It pairs errors with their fixes and keeps your corrections, with no model involved.</p>
-          <p>Add a local model if you like. It merges near copies and lets old episodes go.</p>
+          <p>While your Mac is idle, the lowest layer sorts the day. It folds exact copies together, lets unused memories fade and lists what you could share. No model is involved.</p>
+          <p>Pin a memory and it never fades.</p>
         </div>
       </section>
 
       <section id="rings" data-theme="dark" data-scene>
         <div class="words right">
           <h2>Four rings decide what leaves your Mac</h2>
+          <p>Nothing is sent until you approve it, one memory at a time.</p>
           <ol class="rings">
             <li data-ring="0"><button type="button"><strong>Only here</strong><span>Raw sessions and working memory. Sending them fails with an error, always.</span></button></li>
             <li data-ring="1"><button type="button"><strong>Your devices</strong><span>Finished memories, encrypted end to end between computers you paired.</span></button></li>
@@ -91,18 +93,77 @@
         </div>
       </section>
 
+      <section id="find" class="cover" data-theme="light" data-scene>
+        <div class="plates"><img src="/images/plates.avif" alt="Forty small steel plates in rows. One of them glows red." width="1664" height="936" /></div>
+        <div class="words">
+          <h2>Forty memories. You need one.</h2>
+          <p>Search reads exact codes, file names and plain questions. “How do we store money” finds “Prices are whole cents”.</p>
+          <p>You set a token limit. A memory that does not fit is left out whole, never cut in half.</p>
+          <p><a href="docs/search/">How search works</a></p>
+        </div>
+      </section>
+
+      <section id="kinds" class="cover" data-theme="light">
+        <div class="sheet">
+          <h2>Six kinds of memory</h2>
+          <dl class="kinds">
+            <div><dt>Decision</dt><dd>Store every price as whole cents. Refunds are negative, and floating point loses cents.</dd></div>
+            <div><dt>Fix</dt><dd>G004 means a provider changed after the lockfile was written. Recompute its digests.</dd></div>
+            <div><dt>Gotcha</dt><dd>Restart the server after you edit the tax rates. The table is read at startup only.</dd></div>
+            <div><dt>Architecture</dt><dd>Checkout writes an order and the payment worker picks it up. This keeps retries safe.</dd></div>
+            <div><dt>Preference</dt><dd>Always import shared types from shop.types, not from shop.rates.</dd></div>
+            <div><dt>Open question</dt><dd>Sessions expire during checkout. Suspect the 15 minute limit in session.ferro.</dd></div>
+          </dl>
+        </div>
+      </section>
+
+      <section id="app" class="cover" data-theme="dark">
+        <div class="sheet">
+          <div class="lead-in">
+            <h2>See what your agents believe</h2>
+            <p>Four memories are still true here. Two point at a file that changed, and one at a file that is gone. The app checks them against Git, so old advice shows its age.</p>
+          </div>
+          <figure class="shot wide"><img src="/images/app-overview.avif" width="2000" height="1115" loading="lazy" alt="The Overview screen: seven memories for a project named shop, each with its kind and a fresh, drifted or orphaned mark. A panel on the right counts four fresh, two drifted and one orphaned." /><figcaption>Overview, with sample data</figcaption></figure>
+          <div class="pair">
+            <figure class="shot"><img src="/images/app-graph.avif" width="2000" height="1285" loading="lazy" alt="The Graph screen: memories, files and commits as points in space. One fix is joined by red lines to the file plugger.lock and a commit." /><figcaption>Graph: which files and commits a memory depends on</figcaption></figure>
+            <figure class="shot"><img src="/images/app-sharing.avif" width="1600" height="858" loading="lazy" alt="The sharing review: seven memories wait for approval, each with an Approve and a Drop button. Below is the exact text that would be sent." /><figcaption>Review: approve or drop each memory, and read exactly what would be sent</figcaption></figure>
+          </div>
+        </div>
+      </section>
+
       <section id="size" data-theme="light" data-scene>
         <div class="words">
-          <h2><span class="figure">133.5 KB</span> The whole engine, on a Mac</h2>
-          <p>Built in Ferro, with no Electron. The same engine compiles to 169.2 KB for Linux and 163.3 KB for Windows.</p>
-          <p>It plugs into Claude Code, Codex, Cursor and Antigravity, or runs from the command line.</p>
-          <p><a class="button" href="https://github.com/Helms-AI/ferro-memories/releases/tag/v0.1.0">Get version 0.1.0</a></p>
+          <h2><span class="figure">151 KB</span> The engine inside the Mac app</h2>
+          <p>The engine is written in Ferro and the windows are native, with no Electron. The whole download is 4 MB.</p>
+          <p>Your agents get the same 20 commands that you do, over MCP.</p>
+          <p><a href="docs/the-app/">See how it is built</a></p>
+        </div>
+      </section>
+
+      <section id="install" class="cover" data-theme="dark" data-scene>
+        <picture class="night"><source media="(max-aspect-ratio: 1/1), (max-width: 760px)" srcset="/images/night-tall.avif" /><img src="/images/night-wide.avif" alt="" width="1664" height="936" loading="lazy" /></picture>
+        <div class="words">
+          <h2>Install it before you forget</h2>
+          <div class="get" data-install>
+            <div class="choice" role="radiogroup" aria-label="Where to install">
+              <label><input type="radio" name="for" value="claude" /><span>Claude Code</span></label>
+              <label><input type="radio" name="for" value="codex" /><span>Codex</span></label>
+              <label><input type="radio" name="for" value="app" /><span>Mac app</span></label>
+              <label><input type="radio" name="for" value="command" /><span>Command only</span></label>
+            </div>
+            <div class="line" data-system="claude"><pre tabindex="0"><code>claude plugin marketplace add Helms-AI/ferro-marketplace &amp;&amp; claude plugin install ferro-memories@ferro</code></pre><button type="button" data-copy>Copy</button></div>
+            <div class="line" data-system="codex"><pre tabindex="0"><code>codex plugin marketplace add Helms-AI/ferro-marketplace &amp;&amp; codex plugin add ferro-memories@ferro</code></pre><button type="button" data-copy>Copy</button></div>
+            <div class="line" data-system="app"><pre tabindex="0"><code>curl -fLO https://github.com/Helms-AI/ferro-memories/releases/download/v0.1.0/FerroMemories-0.1.0-arm64.dmg &amp;&amp; open FerroMemories-0.1.0-arm64.dmg</code></pre><button type="button" data-copy>Copy</button></div>
+            <div class="line" data-system="command"><pre tabindex="0"><code>curl -fsSLo ferro-memories https://raw.githubusercontent.com/Helms-AI/ferro-marketplace/main/plugins/ferro-memories/runtime/ferro-memories-macos-arm64 &amp;&amp; chmod +x ferro-memories &amp;&amp; ./ferro-memories --version</code></pre><button type="button" data-copy>Copy</button></div>
+            <p>You need a Mac with Apple silicon and macOS 14 or later.</p>
+            <p><a href="docs/install/">All the steps</a></p>
+          </div>
         </div>
       </section>
     </main>
-    <footer data-theme="light">
+    <footer data-theme="dark">
       <p>FerroMemories is made by Helms AI.</p>
-      <p><a href="https://github.com/Helms-AI/ferro-memories/blob/main/docs/PERFORMANCE_LEDGER.md">How the sizes were measured</a> <a href="https://github.com/Helms-AI/ferro-memories/blob/main/docs/SYNAPSE_PROTOCOL.md">How sharing works</a></p>
+      <nav aria-label="More"><a href="docs/">Docs</a><a href="docs/commands/">Commands</a><a href="docs/limits/">Limits</a><a href="https://github.com/Helms-AI/ferro-memories">Source</a></nav>
     </footer>
   </body>
 </html>

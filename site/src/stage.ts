@@ -272,10 +272,15 @@ export async function startStage(canvas: HTMLCanvasElement): Promise<void> {
   let turn = 0;
   let last = 0;
   let slot = '';
+  /** Seconds since the reader last moved the page or the pointer. */
+  let rest = 0;
 
   const draw = (time: number, still: boolean): void => {
     const step = Math.min(0.05, Math.max(0, time - last));
     last = time;
+    rest += step;
+    // Nothing may move by itself for more than 5 seconds.
+    const energy = still ? 0 : Math.min(1, Math.max(0, (4 - rest) / 2));
     const tall = innerWidth < innerHeight;
     const place = tall ? nearestSlot(sections) : null;
     const wanted = place?.pose ?? readPose(sections);
@@ -307,7 +312,7 @@ export async function startStage(canvas: HTMLCanvasElement): Promise<void> {
     }
     wires.instanceMatrix.needsUpdate = true;
 
-    turn += still ? 0 : step * 0.12;
+    turn += step * 0.12 * energy;
     focus = mix(focus, current.layer === null ? 0 : middles[current.layer] ?? 0, follow);
     core.rotation.set(motion.pointerY * 0.05, turn + motion.scroll * 5 + motion.pointerX * 0.12, current.lean);
 
@@ -322,7 +327,7 @@ export async function startStage(canvas: HTMLCanvasElement): Promise<void> {
 
     scene.environmentIntensity = current.light;
     const color = crimson.clone().lerp(white, current.invert);
-    const breath = 0.75 + Math.sin(time * 0.9) * 0.25;
+    const breath = 0.85 + Math.sin(turn * 8) * 0.15;
     for (const material of [glow, signal]) { material.color.copy(color).multiplyScalar(0.25); material.emissive.copy(color); }
     signal.emissiveIntensity = 0.95 * breath;
     glow.emissiveIntensity = mix(0.05, 1.5, sceneState.weight) * (current.light < 0.3 ? breath : 1);
@@ -342,15 +347,22 @@ export async function startStage(canvas: HTMLCanvasElement): Promise<void> {
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
   };
-  const still = (): void => draw(0, true);
+  /** Frames still to draw with reduced motion. A few, so that the scroll position and the steel are both ready. */
+  let due = 3;
+  const wake = (): void => { rest = 0; due = 3; };
+  // The renderer updates its camera only inside its own loop, so the loop also runs with reduced motion.
   const run = (): void => {
-    // With reduced motion the core only changes place when the reader scrolls.
-    void renderer.setAnimationLoop(reducedMotion.matches || document.hidden ? null : (time: number) => draw(time / 1000, false));
-    if (reducedMotion.matches) still();
+    wake();
+    void renderer.setAnimationLoop(document.hidden ? null : (time: number) => {
+      if (!reducedMotion.matches) draw(time / 1000, false);
+      else if (due > 0) { due--; draw(time / 1000, true); }
+    });
   };
   resize();
-  addEventListener('resize', () => { resize(); if (reducedMotion.matches) still(); });
-  addEventListener('scroll', () => { if (reducedMotion.matches) still(); }, { passive: true });
+  addEventListener('resize', () => { resize(); wake(); });
+  addEventListener('scroll', wake, { passive: true });
+  addEventListener('pointermove', wake, { passive: true });
+  addEventListener('click', wake);
   document.addEventListener('visibilitychange', run);
   reducedMotion.addEventListener('change', run);
   run();

@@ -1,7 +1,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 * { margin: 0; }
 html { -webkit-text-size-adjust: 100%; }
-body { background: var(--color-canvas); color: var(--color-ink); font-family: var(--font-sans); line-height: 1.5; -webkit-font-smoothing: antialiased; }
+body { background: var(--color-canvas); color: var(--color-text-primary, var(--color-ink, CanvasText)); font-family: var(--font-sans); line-height: 1.5; -webkit-font-smoothing: antialiased; }
 img, svg, video, canvas { display: block; max-width: 100%; }
 h1, h2, h3 { text-wrap: balance; }
 p { text-wrap: pretty; }

@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["vite/client"], "strict": true, "noUncheckedIndexedAccess": true, "noImplicitOverride": true, "noEmit": true, "skipLibCheck": true
+    "types": ["vite/client", "node"], "strict": true, "noUncheckedIndexedAccess": true, "noImplicitOverride": true, "noEmit": true, "skipLibCheck": true
   },
-  "include": ["src"]
+  "include": ["src", "docs-pages.ts", "vite.config.ts"]
 }

@@ -6,4 +6,4 @@ export interface SceneState {
   ring: number | null;
 }
 
-export const sceneState: SceneState = { weight: 0.5, ring: null };
+export const sceneState: SceneState = { weight: 0.78, ring: null };
