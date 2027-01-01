@@ -785,7 +785,79 @@ struct HarnessEmbedderView: View {
     }
 }
 
-// MARK: - 8. Settings, 6-Theme Swatches, Pin-able Pillars, Real Help & Live Audit Log
+// MARK: - 8. Settings, Appearance, Pinned Pillars, Help & Live Audit Log
+
+private struct AppearanceCard: View {
+    @Environment(\.uiTheme) private var theme
+    let model: FerroMemoriesAppModel
+
+    var body: some View {
+        let appearance = model.appearance
+        let shared = appearance.selection == .shared
+        FerroCard {
+            HStack {
+                Text("Appearance")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary)
+                Spacer()
+                if !shared {
+                    FerroSecondaryButton("Follow shared appearance") {
+                        model.selectTheme(.shared)
+                    }
+                }
+            }
+            if appearance.lastError != nil {
+                Text(shared
+                     ? "Shared appearance unavailable. Showing \(theme.name)."
+                     : "Saved theme unavailable. Showing \(theme.name).")
+                    .foregroundStyle(theme.warning)
+            } else {
+                Text(shared ? "Following shared appearance · \(theme.name)" : "FerroMemories only · \(theme.name)")
+                    .foregroundStyle(theme.textSecondary)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+                ForEach(AppAppearance.presets) { preset in
+                    let active = appearance.selection.localPreferences?.theme == preset.id
+                    Button {
+                        model.selectTheme(.init(preferenceID: preset.id))
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 4) {
+                                swatch(preset.canvas)
+                                swatch(preset.surface)
+                                swatch(preset.accent)
+                                Spacer()
+                                if active {
+                                    Image(systemName: "checkmark").foregroundStyle(theme.accent)
+                                }
+                            }
+                            Text(preset.name).font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(theme.textPrimary)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.elevated)
+                        .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius)
+                            .strokeBorder(active ? theme.accent : theme.borderSubtle, lineWidth: active ? 1.5 : 1))
+                        .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(preset.name)
+                    .accessibilityHint("Use this theme in FerroMemories only")
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func swatch(_ color: Color) -> some View {
+        Circle().fill(color)
+            .overlay(Circle().strokeBorder(theme.borderStrong, lineWidth: 0.7))
+            .frame(width: 12, height: 12)
+    }
+}
+
 
 struct SettingsCliMcpView: View {
     @Environment(\.uiTheme) private var theme
@@ -829,35 +901,7 @@ struct SettingsCliMcpView: View {
 
                     HStack(alignment: .top, spacing: 14) {
                         VStack(spacing: 14) {
-                            FerroCard {
-                                Text("Appearance (@ferro/theme@1 · 6 Live Themes)").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                                    ForEach(FerroThemeTokensDTO.catalog) { dto in
-                                        let active = model.theme.id == dto.id
-                                        Button {
-                                            model.selectTheme(dto.id)
-                                        } label: {
-                                            VStack(alignment: .leading, spacing: 6) {
-                                                HStack(spacing: 4) {
-                                                    Circle().fill(Color(ferroHex: dto.bgCanvas)).overlay(Circle().strokeBorder(theme.borderStrong, lineWidth: 0.7)).frame(width: 12, height: 12)
-                                                    Circle().fill(Color(ferroHex: dto.bgSurface)).overlay(Circle().strokeBorder(theme.borderStrong, lineWidth: 0.7)).frame(width: 12, height: 12)
-                                                    Circle().fill(Color(ferroHex: dto.accent)).frame(width: 12, height: 12)
-                                                    Spacer()
-                                                    Text(dto.isDark ? "Dark" : "Light").font(theme.monoFont(9.5)).foregroundStyle(theme.textMuted)
-                                                }
-                                                Text(dto.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                            }
-                                            .padding(10)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .background(theme.elevated)
-                                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(active ? theme.accent : theme.borderSubtle, lineWidth: active ? 1.5 : 1))
-                                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                                            .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
+                            AppearanceCard(model: model)
 
                             FerroCard {
                                 Text("Landing Mode, Pin-able Pillars & Safety").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)

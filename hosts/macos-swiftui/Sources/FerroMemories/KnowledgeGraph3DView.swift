@@ -190,8 +190,8 @@ struct KnowledgeGraph3DView: View {
                     }
                     .padding(32)
                     .background(theme.surface.opacity(0.94))
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(18)
@@ -240,8 +240,8 @@ struct KnowledgeGraph3DView: View {
                         .background(theme.surface)
                         .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
 
-                        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !model.graphAutoOrbit)) { timeline in
-                            let liveYaw = model.graphAutoOrbit
+                        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !model.graphAutoOrbit || theme.reducedMotion)) { timeline in
+                            let liveYaw = model.graphAutoOrbit && !theme.reducedMotion
                                 ? model.graphYaw + timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 60.0) * 0.22
                                 : model.graphYaw
                             GeometryReader { geo in
@@ -251,9 +251,7 @@ struct KnowledgeGraph3DView: View {
 
                                 ZStack {
                                     LinearGradient(
-                                        colors: theme.isDark
-                                            ? [theme.canvas, Color(ferroHex: "#0e131e"), theme.canvas]
-                                            : [theme.surface, Color(ferroHex: "#eef2f8"), theme.surface],
+                                        colors: [theme.canvas, theme.surface, theme.canvas],
                                         startPoint: .topLeading,
                                         endPoint: .bottomTrailing
                                     )
@@ -370,8 +368,10 @@ struct KnowledgeGraph3DView: View {
                             Text("Drag to Orbit · Pinch Zoom · Yaw \(Int(model.graphYaw * 57.3))° · Pitch \(Int(model.graphPitch * 57.3))°")
                                 .font(theme.monoFont(10))
                                 .foregroundStyle(theme.textMuted)
-                            FerroQuietButton(title: model.graphAutoOrbit ? "Orbit: On" : "Orbit", highlighted: model.graphAutoOrbit) {
-                                model.graphAutoOrbit.toggle()
+                            if !theme.reducedMotion {
+                                FerroQuietButton(title: model.graphAutoOrbit ? "Orbit: On" : "Orbit", highlighted: model.graphAutoOrbit) {
+                                    model.graphAutoOrbit.toggle()
+                                }
                             }
                             FerroQuietButton(title: "−") { model.graphZoom = max(0.70, model.graphZoom - 0.12) }
                             Text("\(Int(model.graphZoom * 100))%").font(theme.monoFont(10.5)).foregroundStyle(theme.textSecondary)
@@ -388,8 +388,8 @@ struct KnowledgeGraph3DView: View {
                         .background(theme.surface)
                         .overlay(alignment: .top) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
                     }
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     // Right Inspector

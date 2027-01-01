@@ -13,6 +13,9 @@ let package = Package(
         .executable(name: "ferro-memories", targets: ["FerroMemoriesCli"]),
         .library(name: "FerroMemoriesKit", targets: ["FerroMemoriesKit"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/Helms-AI/ferro-ui.git", revision: "d4effeb127ad0d6b619fdebb2a2c95e30be5d7fe"),
+    ],
     targets: [
         .target(name: "FerroScopedKnowledge"),
         .executableTarget(name: "FerroKnowledgeWorker", dependencies: ["FerroScopedKnowledge"]),
@@ -29,7 +32,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "FerroMemories",
-            dependencies: ["FerroMemoriesKit"],
+            dependencies: [
+                "FerroMemoriesKit",
+                .product(name: "FerroUIThemeKit", package: "ferro-ui"),
+            ],
             resources: [
                 .process("Resources"),
             ]
