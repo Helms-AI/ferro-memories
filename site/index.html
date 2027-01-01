@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FerroMemories: one memory for every coding agent</title>
+    <meta name="description" content="FerroMemories keeps what your coding agents learn on your own computer, and gives each of them only what it needs." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <a class="skip" href="#top">Skip to content</a>
+    <canvas id="stage" aria-hidden="true"></canvas>
+    <header class="bar" data-theme="light">
+      <a class="name" href="#top"><svg viewBox="0 0 64 64" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M6 6H46L42 16H6ZM6 34H46L42 44H6ZM6 48H46L42 58H6Z"/><path fill="var(--color-accent)" d="M18 20H58L54 30H18Z"/></svg>Ferro<b>Memories</b></a>
+      <nav aria-label="Page">
+        <a href="#hippocampus">How it works</a>
+        <a href="#rings">Privacy</a>
+        <a href="https://github.com/Helms-AI/ferro-memories">Source</a>
+      </nav>
+    </header>
+    <main>
+      <section id="top" data-theme="light" data-scene>
+        <div class="words">
+          <h1>One memory for every coding agent</h1>
+          <p class="lead">What one agent learns on your Mac, the next one already knows.</p>
+          <p><a class="button" href="https://github.com/Helms-AI/ferro-memories/releases/tag/v0.1.0">Get version 0.1.0</a></p>
+        </div>
+      </section>
+
+      <section id="working" data-theme="light" data-scene>
+        <div class="words right">
+          <h2>It starts with what you are doing now</h2>
+          <p>The top layer watches the last 10 to 20 minutes: your repo, your branch, the files you changed and the error on your screen.</p>
+          <p>An agent gets a cue of 150 tokens or fewer, not a history lesson.</p>
+          <figure>
+            <pre><span>branch</span>   develop
+<span>changed</span>  plugger.lock
+<span>error</span>    G004
+<span>recall</span>   <mark>Recompute the SHA-256 digests in plugger.lock</mark></pre>
+            <figcaption>An example cue</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="hippocampus" data-theme="dark" data-scene>
+        <div class="noise" data-pin aria-hidden="true"></div>
+        <div class="session" data-pin>
+          <div class="words">
+            <h2><span class="line">Four failed tries.</span> <span class="line">400 lines of output.</span> One fix.</h2>
+            <p>The second layer reads each agent’s session as it happens and drops the noise. Its test feeds it exactly this mess, and the fix must come out on top.</p>
+            <p class="kept"><span>Kept</span> Recompute the SHA-256 digests in plugger.lock</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="neocortex" data-theme="dark" data-scene>
+        <div class="words right">
+          <h2><span class="line">Useful memories grow.</span> The rest fade.</h2>
+          <p>Lasting memories live here, linked to files, errors and commits. Each one has a strength. Change this one and watch the core.</p>
+          <div class="trial" role="group" aria-label="Try a memory">
+            <p class="reading"><output id="strength">0.50</output> <span id="verdict">Fresh. The file has not changed.</span></p>
+            <div class="controls">
+              <button type="button" data-do="help">It helped an agent</button>
+              <button type="button" data-do="wait">Wait 90 days</button>
+              <button type="button" data-do="edit">Edit its file</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="sleep" data-theme="dark" data-scene>
+        <div class="words">
+          <h2>Then it sleeps on it</h2>
+          <p>While your Mac is idle, the lowest layer sorts the day. It pairs errors with their fixes and keeps your corrections, with no model involved.</p>
+          <p>Add a local model if you like. It merges near copies and lets old episodes go.</p>
+        </div>
+      </section>
+
+      <section id="rings" data-theme="dark" data-scene>
+        <div class="words right">
+          <h2>Four rings decide what leaves your Mac</h2>
+          <ol class="rings">
+            <li data-ring="0"><button type="button"><strong>Only here</strong><span>Raw sessions and working memory. Sending them fails with an error, always.</span></button></li>
+            <li data-ring="1"><button type="button"><strong>Your devices</strong><span>Finished memories, encrypted end to end between computers you paired.</span></button></li>
+            <li data-ring="2"><button type="button"><strong>Your team</strong><span>Decisions and fixes, with secrets removed and the author’s signature.</span></button></li>
+            <li data-ring="3"><button type="button"><strong>Everyone</strong><span>Public packs about a library, signed by its maintainer.</span></button></li>
+          </ol>
+        </div>
+      </section>
+
+      <section id="size" data-theme="light" data-scene>
+        <div class="words">
+          <h2><span class="figure">133.5 KB</span> The whole engine, on a Mac</h2>
+          <p>Built in Ferro, with no Electron. The same engine compiles to 169.2 KB for Linux and 163.3 KB for Windows.</p>
+          <p>It plugs into Claude Code, Codex, Cursor and Antigravity, or runs from the command line.</p>
+          <p><a class="button" href="https://github.com/Helms-AI/ferro-memories/releases/tag/v0.1.0">Get version 0.1.0</a></p>
+        </div>
+      </section>
+    </main>
+    <footer data-theme="light">
+      <p>FerroMemories is made by Helms AI.</p>
+      <p><a href="https://github.com/Helms-AI/ferro-memories/blob/main/docs/PERFORMANCE_LEDGER.md">How the sizes were measured</a> <a href="https://github.com/Helms-AI/ferro-memories/blob/main/docs/SYNAPSE_PROTOCOL.md">How sharing works</a></p>
+    </footer>
+  </body>
+</html>
