@@ -1041,6 +1041,19 @@ public final class BrainStore: @unchecked Sendable {
         }
     }
 
+    /// The copies that reached every route they were sent on, by envelope hash. An edited memory gets a new hash.
+    public var sentCopies: Set<String> {
+        guard let text = sqlite.getMeta(key: Self.sentCopiesKey) else { return [] }
+        return Set(text.split(separator: "\n").map(String.init))
+    }
+
+    public func markSent(_ copies: [SynapseEnvelope]) throws {
+        let hashes = sentCopies.union(copies.map(\.envelopeHash))
+        try sqlite.setMeta(key: Self.sentCopiesKey, value: hashes.sorted().joined(separator: "\n"), notify: true)
+    }
+
+    private static let sentCopiesKey = "sent_copies"
+
     /// Takes an approval back. The copy waits for review again.
     @discardableResult
     public func withdrawApproval(atomHash: String) -> Bool {

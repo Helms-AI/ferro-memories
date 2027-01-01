@@ -89,6 +89,19 @@ final class SharingQueueTests: XCTestCase {
         XCTAssertFalse(store.withdrawApproval(atomHash: "missing"))
     }
 
+    func testWhatWasSentIsRememberedUntilTheMemoryChanges() throws {
+        let store = try approvedStore()
+        let copy = try XCTUnwrap(store.airlockQueue.first)
+        XCTAssertEqual(store.sentCopies, [])
+        try store.markSent([copy])
+        XCTAssertEqual(store.sentCopies, [copy.envelopeHash])
+        let reopened = BrainStore(persistenceURL: database)
+        XCTAssertEqual(reopened.sentCopies, [copy.envelopeHash], "after a restart")
+        _ = try reopened.updateAtom(memory(summary: "Store cents as i64."))
+        let edited = try reopened.stageSynapseEnvelope(atomId: "atom_cents", channel: "acme/shop")
+        XCTAssertFalse(reopened.sentCopies.contains(edited.envelopeHash), "the new text was never sent")
+    }
+
     /// Queues written by earlier versions can hold approved copies of memories that are gone.
     func testACopyWithoutItsMemoryIsNotSent() throws {
         let copy: SynapseEnvelope = try {
