@@ -13,9 +13,12 @@ struct FerroMemoriesApp: App {
 
     var body: some Scene {
         WindowGroup("FerroMemories") {
+            let style = model.appearance.style
             FerroMemoriesRootShell(model: model)
-                .environment(\.uiTheme, model.theme)
-                .preferredColorScheme(model.theme.isDark ? .dark : .light)
+                .environment(\.uiTheme, style)
+                .preferredColorScheme(style.colorScheme)
+                .tint(style.accent)
+                .onChange(of: style.id, initial: true) { model.syncThemeToCore() }
                 .frame(minWidth: 1180, minHeight: 720)
                 .onAppear {
                     if trayHud == nil {
@@ -84,10 +87,10 @@ struct FerroMemoriesRootShell: View {
                         }
                         (
                             Text("FERRO")
-                                .font(theme.displayFont(13))
+                                .font(.custom("Syne", size: 13))
                                 .foregroundStyle(theme.textPrimary)
                             + Text("MEMORIES")
-                                .font(theme.displayFont(13))
+                                .font(.custom("Syne", size: 13))
                                 .foregroundStyle(theme.accent)
                         )
                         .tracking(1.0)

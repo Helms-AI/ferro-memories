@@ -21,7 +21,7 @@ fi
 "$FERRO_COMPILER" build --plugger "$ROOT/plugger.lock" --target macos-arm64 "$ROOT/src/app/main.ferro" -o "$ROOT/.build/ferro-memories-core"
 
 echo "==> [2/4] Building SwiftUI 6 app + 1:1 AI-native CLI/MCP (release)..."
-swift build -c release --package-path "$PKG"
+swift build -j 2 -c release --disable-automatic-resolution --package-path "$PKG"
 
 echo "==> [3/4] Assembling dist/FerroMemories.app..."
 rm -rf "$APP"
@@ -30,8 +30,24 @@ mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp "$PKG/.build/release/FerroMemories" "$CONTENTS/MacOS/FerroMemories"
 cp "$ROOT/.build/ferro-memories-core" "$CONTENTS/Resources/ferro-memories-core"
 cp "$ROOT/branding/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
-if [ -d "$PKG/.build/release/FerroMemories_FerroMemories.bundle" ]; then
-  cp -R "$PKG/.build/release/FerroMemories_FerroMemories.bundle" "$CONTENTS/Resources/"
+cp -R "$PKG/.build/release/FerroMemories_FerroMemories.bundle" "$CONTENTS/Resources/"
+
+# SwiftPM can normalize the package prefix differently across build systems.
+copy_theme_bundle() {
+  if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
+    echo "ERROR: expected one FerroUIThemeKit resource bundle" >&2
+    exit 1
+  fi
+  cp -R "$1" "$CONTENTS/Resources/"
+  THEME_BUNDLE="$CONTENTS/Resources/${1##*/}"
+}
+copy_theme_bundle "$PKG"/.build/release/*_FerroUIThemeKit.bundle
+THEME_WASM="$THEME_BUNDLE/Contents/Resources/theme.wasm"
+if [ ! -f "$THEME_WASM" ]; then THEME_WASM="$THEME_BUNDLE/theme.wasm"; fi
+# ferro-theme v0.5.0 release SHA256SUMS.txt
+if [ ! -f "$THEME_WASM" ] || [ "$(shasum -a 256 "$THEME_WASM" | cut -d ' ' -f 1)" != "6b20b335369b7f7365f55ced8547ac6a2da7933b0e8b02bdc334ad6b16fe5fac" ]; then
+  echo "ERROR: missing or invalid bundled theme engine" >&2
+  exit 1
 fi
 
 # Refresh universal plugin macOS runtime binary
@@ -72,6 +88,12 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+# Pull requests and integration builds only verify the assembled app.
+if [ "${1:-}" = "--unsigned" ] || [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] || [ "${GITHUB_REF:-}" = "refs/heads/develop" ]; then
+  echo "==> [4/4] Verified unsigned app resources."
+  exit 0
+fi
 
 echo "==> [4/4] Code signing dist/FerroMemories.app and plugin runtime..."
 DEFAULT_SIGN_ID="Developer ID Application: RYAN MATTHEW HELMS (VARU69VXYA)"

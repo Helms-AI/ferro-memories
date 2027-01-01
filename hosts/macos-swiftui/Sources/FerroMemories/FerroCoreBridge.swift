@@ -159,7 +159,7 @@ final class FerroMemoriesAppModel {
     var trayOnlyMode: Bool = false {
         didSet { persistPreferencesIfReady() }
     }
-    var theme: UiThemeStyle = UiThemeStyle(from: .resolve("ferro"))
+    let appearance: AppAppearance
     var coreAuditOk: Bool = true
     var statusBanner: String = ""
 
@@ -314,8 +314,7 @@ final class FerroMemoriesAppModel {
         self.watcher = HarnessDirectoryWatcher(store: brainStore)
 
         // Apply persisted preferences
-        let mappedThemeId = prefs.themeId == "system" ? "ferro" : prefs.themeId
-        self.theme = UiThemeStyle(from: .resolve(mappedThemeId))
+        self.appearance = AppAppearance(selection: .init(preferenceID: prefs.themeId))
         let landingRaw = AppPillar.resolve(prefs.defaultLanding)
         let resolvedLanding = landingRaw.isCoreWorkspacePillar ? landingRaw : .overview
         self.defaultLanding = resolvedLanding
@@ -556,8 +555,7 @@ final class FerroMemoriesAppModel {
         applyingRemotePrefs = true
         defer { applyingRemotePrefs = false }
         let p = preferencesStore.current
-        let mappedThemeId = p.themeId == "system" ? "ferro" : p.themeId
-        theme = UiThemeStyle(from: .resolve(mappedThemeId))
+        appearance.select(.init(preferenceID: p.themeId))
         defaultLanding = AppPillar.resolve(p.defaultLanding)
         var pinned = Set(p.pinnedPillars.map { AppPillar.resolve($0) })
         pinned.insert(.overview)
@@ -579,7 +577,7 @@ final class FerroMemoriesAppModel {
     private func persistPreferencesIfReady() {
         guard servicesStarted, !applyingRemotePrefs else { return }
         let snap = AppPreferences(
-            themeId: theme.id,
+            themeId: appearance.selection.preferenceID,
             defaultLanding: defaultLanding.rawValue,
             pinnedPillars: pinnedPillars.map(\.rawValue).sorted(),
             trayOnlyMode: trayOnlyMode,
@@ -602,10 +600,13 @@ final class FerroMemoriesAppModel {
         sendCoreCommand(["op": "nav", "screen": pillar.rawValue])
     }
 
-    func selectTheme(_ themeId: String) {
-        theme = UiThemeStyle(from: .resolve(themeId))
+    func selectTheme(_ selection: ThemeSelection) {
+        appearance.select(selection)
         persistPreferencesIfReady()
-        sendCoreCommand(["op": "theme", "theme_id": themeId])
+    }
+
+    func syncThemeToCore() {
+        sendCoreCommand(["op": "theme", "theme_id": appearance.style.id])
     }
 
     func selectLens(_ lens: ContextLens) {
