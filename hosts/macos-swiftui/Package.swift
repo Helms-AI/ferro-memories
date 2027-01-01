@@ -35,6 +35,11 @@ let package = Package(
             ]
         ),
         .testTarget(
+            name: "FerroMemoriesTests",
+            dependencies: ["FerroMemories", "FerroMemoriesKit"],
+            resources: [.copy("Fixtures")]
+        ),
+        .testTarget(
             name: "FerroMemoriesKitTests",
             dependencies: ["FerroMemoriesKit"]
         ),

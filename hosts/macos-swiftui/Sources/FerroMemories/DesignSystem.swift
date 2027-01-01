@@ -44,6 +44,12 @@ struct FerroThemeTokensDTO: Decodable, Sendable, Equatable, Identifiable {
     let success: String
     let warning: String
     let danger: String
+    var info: String?
+    var radiusSm: Int?
+    var spaceSm: Int?
+    var fontDisplay: String?
+    var fontMono: String?
+    var durMedMs: Int?
 
     static let catalog: [FerroThemeTokensDTO] = [
         FerroThemeTokensDTO(id: "ferro", name: "Ferro", isDark: true, bgCanvas: "#0b0d12", bgSurface: "#131720", bgElevated: "#1c212e", borderSubtle: "#272e3f", borderStrong: "#3e4860", textPrimary: "#f1f5f9", textSecondary: "#a1adbf", textMuted: "#7c879b", accent: "#dc2626", accentFg: "#ffffff", success: "#34d399", warning: "#fbbf24", danger: "#f87171"),
@@ -56,6 +62,17 @@ struct FerroThemeTokensDTO: Decodable, Sendable, Equatable, Identifiable {
 
     static func resolve(_ id: String) -> FerroThemeTokensDTO {
         catalog.first { $0.id == id } ?? catalog[0]
+    }
+}
+
+struct ThemeSelection: Equatable, Sendable {
+    static let shared = ThemeSelection(preferenceID: "system")
+    let preferenceID: String
+
+    var overrideID: String? { preferenceID == Self.shared.preferenceID ? nil : preferenceID }
+
+    func style(shared: FerroThemeTokensDTO) -> UiThemeStyle {
+        UiThemeStyle(from: overrideID.map(FerroThemeTokensDTO.resolve) ?? shared)
     }
 }
 
@@ -79,6 +96,14 @@ struct UiThemeStyle: Sendable, Equatable {
     let info: Color
     let radiusSm: CGFloat
     let radiusMd: CGFloat
+    let spaceSm: CGFloat
+    private let fontDisplay: String
+    private let fontMono: String
+    private let durMedMs: Int
+
+    var graphAnimation: Animation? {
+        durMedMs == 0 ? nil : .easeOut(duration: Double(durMedMs) / 1000)
+    }
 
     init(from dto: FerroThemeTokensDTO) {
         id = dto.id
@@ -97,13 +122,17 @@ struct UiThemeStyle: Sendable, Equatable {
         success = Color(ferroHex: dto.success)
         warning = Color(ferroHex: dto.warning)
         danger = Color(ferroHex: dto.danger)
-        info = Color(ferroHex: dto.isDark ? "#60a5fa" : "#1d4ed8")
-        radiusSm = dto.id == "high-contrast" ? 2 : 4
+        info = Color(ferroHex: dto.info ?? (dto.isDark ? "#60a5fa" : "#1d4ed8"))
+        radiusSm = CGFloat(dto.radiusSm ?? (dto.id == "high-contrast" ? 2 : 4))
         radiusMd = dto.id == "high-contrast" ? 4 : 8
+        spaceSm = CGFloat(dto.spaceSm ?? 10)
+        fontDisplay = dto.fontDisplay ?? "Syne"
+        fontMono = dto.fontMono ?? "IBM Plex Mono"
+        durMedMs = dto.durMedMs ?? 300
     }
 
-    func displayFont(_ size: CGFloat) -> Font { .custom("Syne", size: size) }
-    func monoFont(_ size: CGFloat) -> Font { .custom("IBM Plex Mono", size: size) }
+    func displayFont(_ size: CGFloat) -> Font { .custom(fontDisplay, size: size) }
+    func monoFont(_ size: CGFloat) -> Font { .custom(fontMono, size: size) }
     func metricFont(_ size: CGFloat) -> Font { .system(size: size, weight: .bold).monospacedDigit() }
 }
 
@@ -589,7 +618,7 @@ struct FerroCard<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: theme.spaceSm) {
             content()
         }
         .padding(14)

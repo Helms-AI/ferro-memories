@@ -95,7 +95,7 @@ struct KnowledgeGraph3DView: View {
                             .foregroundStyle(theme.textPrimary)
                             .onSubmit {
                                 if let top = searchMatches.first {
-                                    withAnimation(.easeOut(duration: 0.35)) {
+                                    withAnimation(theme.graphAnimation) {
                                         model.focusCameraOnNode(top)
                                     }
                                 }
@@ -206,7 +206,7 @@ struct KnowledgeGraph3DView: View {
                                     .foregroundStyle(theme.accent)
                                 ForEach(searchMatches.prefix(5)) { m in
                                     FerroQuietButton(title: m.shortLabel, highlighted: m.id == selected?.id) {
-                                        withAnimation(.easeOut(duration: 0.3)) {
+                                        withAnimation(theme.graphAnimation) {
                                             model.focusCameraOnNode(m)
                                         }
                                     }
@@ -217,7 +217,7 @@ struct KnowledgeGraph3DView: View {
                                     .foregroundStyle(theme.textMuted)
                                 ForEach(quickTraceChips.prefix(5), id: \.label) { chip in
                                     FerroQuietButton(title: chip.label, highlighted: model.graphSearchQuery.lowercased() == chip.query.lowercased()) {
-                                        withAnimation(.easeOut(duration: 0.35)) {
+                                        withAnimation(theme.graphAnimation) {
                                             model.applyGraphSearch(chip.query, autoFocus: true)
                                         }
                                     }
@@ -330,7 +330,7 @@ struct KnowledgeGraph3DView: View {
                                             let dy = location.y - p.screenPos.y
                                             let hitRadius = max(22, p.radius + 10)
                                             if dx * dx + dy * dy <= hitRadius * hitRadius {
-                                                withAnimation(.easeOut(duration: 0.28)) {
+                                                withAnimation(theme.graphAnimation) {
                                                     model.focusCameraOnNode(p.node)
                                                 }
                                                 return
@@ -377,7 +377,7 @@ struct KnowledgeGraph3DView: View {
                             Text("\(Int(model.graphZoom * 100))%").font(theme.monoFont(10.5)).foregroundStyle(theme.textSecondary)
                             FerroQuietButton(title: "+") { model.graphZoom = min(1.45, model.graphZoom + 0.12) }
                             FerroQuietButton(title: "Reset 3D") {
-                                withAnimation(.easeOut(duration: 0.3)) {
+                                withAnimation(theme.graphAnimation) {
                                     model.resetCameraForTopology(model.graphTopology)
                                     model.graphPathTargetId = ""
                                 }
@@ -473,7 +473,7 @@ struct KnowledgeGraph3DView: View {
                                                 let peerId = e.fromId == node.id ? e.toId : e.fromId
                                                 if let peer = nodes.first(where: { $0.id == peerId }) {
                                                     Button {
-                                                        withAnimation(.easeOut(duration: 0.3)) {
+                                                        withAnimation(theme.graphAnimation) {
                                                             model.focusCameraOnNode(peer)
                                                         }
                                                     } label: {
@@ -558,7 +558,7 @@ struct KnowledgeGraph3DView: View {
             }
         }
         .onChange(of: model.graphTopology) { _, newTopology in
-            withAnimation(.easeOut(duration: 0.35)) {
+            withAnimation(theme.graphAnimation) {
                 model.resetCameraForTopology(newTopology)
             }
         }

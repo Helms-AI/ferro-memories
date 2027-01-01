@@ -159,7 +159,8 @@ final class FerroMemoriesAppModel {
     var trayOnlyMode: Bool = false {
         didSet { persistPreferencesIfReady() }
     }
-    var theme: UiThemeStyle = UiThemeStyle(from: .resolve("ferro"))
+    private(set) var themeSelection: ThemeSelection
+    var theme: UiThemeStyle { themeSelection.style(shared: .resolve("ferro")) }
     var coreAuditOk: Bool = true
     var statusBanner: String = ""
 
@@ -314,8 +315,7 @@ final class FerroMemoriesAppModel {
         self.watcher = HarnessDirectoryWatcher(store: brainStore)
 
         // Apply persisted preferences
-        let mappedThemeId = prefs.themeId == "system" ? "ferro" : prefs.themeId
-        self.theme = UiThemeStyle(from: .resolve(mappedThemeId))
+        self.themeSelection = ThemeSelection(preferenceID: prefs.themeId)
         let landingRaw = AppPillar.resolve(prefs.defaultLanding)
         let resolvedLanding = landingRaw.isCoreWorkspacePillar ? landingRaw : .overview
         self.defaultLanding = resolvedLanding
@@ -556,8 +556,7 @@ final class FerroMemoriesAppModel {
         applyingRemotePrefs = true
         defer { applyingRemotePrefs = false }
         let p = preferencesStore.current
-        let mappedThemeId = p.themeId == "system" ? "ferro" : p.themeId
-        theme = UiThemeStyle(from: .resolve(mappedThemeId))
+        themeSelection = ThemeSelection(preferenceID: p.themeId)
         defaultLanding = AppPillar.resolve(p.defaultLanding)
         var pinned = Set(p.pinnedPillars.map { AppPillar.resolve($0) })
         pinned.insert(.overview)
@@ -579,7 +578,7 @@ final class FerroMemoriesAppModel {
     private func persistPreferencesIfReady() {
         guard servicesStarted, !applyingRemotePrefs else { return }
         let snap = AppPreferences(
-            themeId: theme.id,
+            themeId: themeSelection.preferenceID,
             defaultLanding: defaultLanding.rawValue,
             pinnedPillars: pinnedPillars.map(\.rawValue).sorted(),
             trayOnlyMode: trayOnlyMode,
@@ -603,7 +602,7 @@ final class FerroMemoriesAppModel {
     }
 
     func selectTheme(_ themeId: String) {
-        theme = UiThemeStyle(from: .resolve(themeId))
+        themeSelection = ThemeSelection(preferenceID: themeId)
         persistPreferencesIfReady()
         sendCoreCommand(["op": "theme", "theme_id": themeId])
     }
