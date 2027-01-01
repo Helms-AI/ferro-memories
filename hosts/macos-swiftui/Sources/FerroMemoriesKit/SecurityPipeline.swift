@@ -197,21 +197,17 @@ public final class RedactorChain: Sendable {
                 if let slashIdx = rest.firstIndex(of: "/") {
                     return String(rest[rest.index(after: slashIdx)...])
                 }
+                return "~"
             }
         }
         return rawPath
     }
 
     public func generalizeText(_ text: String, repoSlug: String) -> String {
-        guard text.contains("/Users/") || text.contains("/home/") else { return text }
-        let tokens = text.split(separator: " ", omittingEmptySubsequences: false)
-        return tokens.map { tok in
-            let s = String(tok)
-            if s.hasPrefix("/Users/") || s.hasPrefix("/home/") {
-                return generalizePath(s, repoSlug: repoSlug)
-            }
-            return s
-        }.joined(separator: " ")
+        // Anywhere in the text: in quotes, brackets, backticks, after "=" or in a file address.
+        text.replacing(#/(^|[^A-Za-z0-9_.\-])(/(?:Users|home)/[^\s`"'()\[\]{}<>,;]+)/#) { match in
+            "\(match.output.1)\(generalizePath(String(match.output.2), repoSlug: repoSlug))"
+        }
     }
 }
 
