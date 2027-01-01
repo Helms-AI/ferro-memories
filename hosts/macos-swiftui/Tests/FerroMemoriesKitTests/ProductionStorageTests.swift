@@ -11,6 +11,44 @@ final class ProductionStorageTests: XCTestCase {
         return dir
     }
 
+    func testLookingAtAMemoryDoesNotCountAsUse() throws {
+        let dir = try makeTempDir("fm_look")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrainStore(persistenceURL: dir.appendingPathComponent("brain.db"))
+        let saved = try store.remember(MemoryAtom(id: "atom_look", kind: .decision, title: "Prices are whole cents", summary: "Store cents."))
+
+        XCTAssertEqual(store.atom(id: saved.id), saved)
+        XCTAssertEqual(store.atom(id: saved.id)?.recallCount, 0)
+        XCTAssertNil(store.atom(id: "atom_missing"))
+
+        XCTAssertEqual(store.getAtom(id: saved.id)?.recallCount, 1, "an agent that fetches it does count")
+        XCTAssertEqual(store.atom(id: saved.id)?.recallCount, 1)
+    }
+
+    func testAPersonCanConfirmAMemoryWhoseFileChanged() throws {
+        let dir = try makeTempDir("fm_confirm")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("brain.db")
+        let store = BrainStore(persistenceURL: url)
+        _ = try store.remember(MemoryAtom(
+            id: "atom_tax", kind: .gotcha, title: "The tax table loads once", summary: "Restart after an edit.",
+            validAsOfCommit: "aaa", citedPaths: ["src/tax.ferro"]
+        ))
+        store.applyAtomFreshness(atomId: "atom_tax", headCommit: "bbb", modifiedPaths: ["src/tax.ferro"], deletedPaths: [], isCodeowned: false)
+        XCTAssertEqual(store.atom(id: "atom_tax")?.freshness, .drifted)
+
+        let confirmed = try XCTUnwrap(store.confirmStillCorrect(id: "atom_tax", headCommit: "bbb"))
+        XCTAssertEqual(confirmed.freshness, .fresh)
+        XCTAssertEqual(confirmed.driftedFileCount, 0)
+        XCTAssertEqual(confirmed.validAsOfCommit, "bbb", "later checks compare with the commit it was confirmed at")
+        XCTAssertEqual(confirmed.recallCount, 0)
+        XCTAssertEqual(BrainStore(persistenceURL: url).atom(id: "atom_tax")?.freshness, .fresh, "it is saved")
+
+        XCTAssertNil(store.confirmStillCorrect(id: "atom_missing", headCommit: "bbb"))
+        _ = try store.supersede(oldId: "atom_tax", with: MemoryAtom(kind: .gotcha, title: "The tax table reloads", summary: "No restart needed."))
+        XCTAssertNil(store.confirmStillCorrect(id: "atom_tax", headCommit: "ccc"), "a replaced memory stays replaced")
+    }
+
     // MARK: - SQLite WAL, Zero Seeded Data, Multi-Handle Concurrency & Raw Byte Secret Scan
 
     func testZeroSeededDataAndAllTablesRoundTrip() throws {
