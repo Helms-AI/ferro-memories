@@ -14,7 +14,7 @@ let package = Package(
         .library(name: "FerroMemoriesKit", targets: ["FerroMemoriesKit"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/Helms-AI/ferro-ui.git", revision: "6d0cbfaad745e9bbac114901aa4e89e773e94456"),
+        .package(url: "https://github.com/Helms-AI/ferro-ui.git", exact: "0.8.1"),
     ],
     targets: [
         .target(name: "FerroScopedKnowledge"),
