@@ -315,4 +315,29 @@ final class FerroMemoriesCliTests: XCTestCase {
         let events = AuditLogStore(fileURL: auditURL).allEvents()
         XCTAssertEqual(events.last?.harness, "claude-code")
     }
+
+    private struct FirstNote: MemoryPicking {
+        func pick(for question: String, from notes: [String]) async throws -> [Int] { [0] }
+    }
+
+    private struct SameVector: TextVectorizing {
+        let id = "same"
+        func vector(for text: String) -> [Float]? { [1, 0] }
+    }
+
+    func testSearchWhyAndFixFindMemoriesByMeaningUnlessAskedForWordsOnly() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("fm_cli_meaning_\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = BrainStore(persistenceURL: folder.appendingPathComponent("brain.db"), seedDemoData: false)
+        try store.remember(MemoryAtom(id: "price", kind: .decision, title: "Prices are whole cents", summary: "Integers only.", repoSlug: "acme/shop"))
+        try store.remember(MemoryAtom(id: "bank", kind: .gotcha, title: "The bank is slow", summary: "Raise the timeout.", repoSlug: "acme/shop"))
+        let dispatcher = CommandDispatcher(store: store, meaning: MeaningSearch(vectors: SameVector(), picker: FirstNote()))
+        for (command, id) in [("why", "price"), ("fix", "bank"), ("search", "")] {
+            let question = ["query": "how do we represent money"]
+            XCTAssertTrue(dispatcher.dispatch(command: command, args: question).json.contains(id.isEmpty ? "\"id\"" : id), command)
+            let words = dispatcher.dispatch(command: command, args: question.merging(["words_only": "true"]) { $1 }).json
+            XCTAssertFalse(words.contains("whole cents") || words.contains("The bank is slow"), command)
+        }
+    }
 }

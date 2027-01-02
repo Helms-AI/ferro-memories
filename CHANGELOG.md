@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [0.2.0] - Unreleased
 
 ### Added
+- **Search finds memories by what they mean, on a Mac with macOS 26 and Apple Intelligence.** Ask `search`, `why` or `fix` a question in plain language, and the answer comes first even if it uses other words. Apple's models run on the Mac, offline and free. Word matches are always kept. Without the models, or when they take longer than 5 seconds, you get the word search. `--words-only` skips them.
 - Previews with their own name, icon, memories, settings and keys. They run beside the normal app and leave agent settings alone.
 - **Quarantine:** sleep, tidying and "this is noise" set memories aside instead of deleting them. `ferro-memories hygiene --action list` shows them, and `hygiene --action restore --id ID` brings one back. Of two copies, the more trusted one stays: a memory you wrote never gives way to one read from a session.
 - **Assistant** tab on the Overview: ask your memories a question, and see what came in from your agents.

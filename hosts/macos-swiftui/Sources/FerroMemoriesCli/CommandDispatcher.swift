@@ -79,10 +79,28 @@ private func awaitSync<T: Sendable>(timeoutSeconds: TimeInterval = 15, _ operati
 public final class CommandDispatcher: @unchecked Sendable {
     public let store: BrainStore
     private let auditStore: AuditLogStore?
+    private let meaning: MeaningSearch?
 
-    public init(store: BrainStore, auditURL: URL? = nil) {
+    /// Without `meaning`, every search goes by words.
+    public init(store: BrainStore, auditURL: URL? = nil, meaning: MeaningSearch? = nil) {
         self.store = store
+        self.meaning = meaning
         self.auditStore = auditURL.map { AuditLogStore(fileURL: $0) }
+    }
+
+    /// Asks the models for a few seconds at most. After that, the word search answers.
+    private func search(
+        _ query: String, context: WorkingContext = WorkingContext(), lens: ContextLens? = nil,
+        vault: String = "helms-ai", budget: Int, kinds: Set<AtomKind>? = nil, wordsOnly: Bool
+    ) -> SearchResponse {
+        if let meaning, !wordsOnly, MeaningSearch.isQuestion(query) {
+            let store = store
+            let found = try? awaitSync(timeoutSeconds: 5) {
+                await meaning.search(store, query: query, context: context, lens: lens, activeVault: vault, budgetTokens: budget, kindFilter: kinds)
+            }
+            if let found { return found }
+        }
+        return store.search(query: query, context: context, lens: lens, activeVault: vault, budgetTokens: budget, kindFilter: kinds)
     }
 
     public func dispatch(command rawCommand: String, args: [String: String], harness: String = "CLI") -> CliEnvelope {
@@ -199,7 +217,7 @@ public final class CommandDispatcher: @unchecked Sendable {
                 activeFile: args["file"] ?? "",
                 activeErrorSig: args["error_sig"] ?? ""
             )
-            let sr = store.search(query: q, context: ctx, lens: lens, activeVault: vault, budgetTokens: budget)
+            let sr = search(q, context: ctx, lens: lens, vault: vault, budget: budget, wordsOnly: args["words_only"] == "true")
             store.recordUsageSignal(UsageSignalRecord(
                 surface: harness.lowercased(),
                 eventType: "search",
@@ -215,7 +233,7 @@ public final class CommandDispatcher: @unchecked Sendable {
         case "why":
             let q = args["query"] ?? args["q"] ?? ""
             let budget = Int(args["budget_tokens"] ?? "600") ?? 600
-            let sr = store.search(query: q, budgetTokens: budget, kindFilter: [.decision, .architecture])
+            let sr = search(q, budget: budget, kinds: [.decision, .architecture], wordsOnly: args["words_only"] == "true")
             store.recordUsageSignal(UsageSignalRecord(
                 surface: harness.lowercased(),
                 eventType: "search",
@@ -231,7 +249,7 @@ public final class CommandDispatcher: @unchecked Sendable {
         case "fix":
             let q = args["query"] ?? args["q"] ?? ""
             let budget = Int(args["budget_tokens"] ?? "600") ?? 600
-            let sr = store.search(query: q, budgetTokens: budget, kindFilter: [.fixPlaybook, .gotcha])
+            let sr = search(q, budget: budget, kinds: [.fixPlaybook, .gotcha], wordsOnly: args["words_only"] == "true")
             store.recordUsageSignal(UsageSignalRecord(
                 surface: harness.lowercased(),
                 eventType: "search",

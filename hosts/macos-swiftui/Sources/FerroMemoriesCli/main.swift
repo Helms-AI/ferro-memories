@@ -51,7 +51,9 @@ if cmd == "help" || cmd == "--help" || cmd == "-h" {
 let storeURL = parsed.flags["store"].map { URL(fileURLWithPath: $0) } ?? BrainStore.defaultPersistenceURL()
 let auditURL = storeURL.deletingLastPathComponent().appendingPathComponent("audit.jsonl")
 let store = BrainStore(persistenceURL: storeURL, seedDemoData: false)
-let dispatcher = CommandDispatcher(store: store, auditURL: auditURL)
+let dispatcher = CommandDispatcher(
+    store: store, auditURL: auditURL, meaning: ["search", "why", "fix", "mcp"].contains(cmd) ? MeaningSearch.onThisMac() : nil
+)
 
 if cmd == "mcp" {
     let server = McpServer(dispatcher: dispatcher)
