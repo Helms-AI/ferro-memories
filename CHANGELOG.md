@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Portable checks, independent review, source invalidation and replacement history for project knowledge. Existing records are preserved as observations.
 
 ### Changed
+- **Settings is one page in plain words.** The log says who did what, joins equal entries, and asks before it deletes everything. The start screen can only be a tab that is visible.
 - **The Agents screen replaces Harnesses.** It shows which agents use your memory, every file that connecting one changes, and whether an older connection needs an update.
 - **The Vaults screen says in plain words how far each memory may travel.** It lists the rules in order, with the number of memories each one decides. If older memories go further than the rules allow, one button moves them closer. "Try a file" answers while you type.
 - Choosing a vault shows only what is in it. Before, the isolated lens always showed the vault `isolated-client`.
@@ -43,6 +44,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Removed
 
 - **Controls that had no effect:** the choice of search model, the model download and new API keys. Keys you saved earlier stay in your Keychain, and the Agents screen can remove them.
+- "Verify All 5-Trap Gates" in Settings. One of its checks could not fail, so its result proved little. The automatic tests check these rules.
 - Restoring a whole settings file, because it also undid later changes by other programs. The copies stay beside the files.
 
 ### Fixed

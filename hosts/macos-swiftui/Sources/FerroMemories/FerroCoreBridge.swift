@@ -11,9 +11,8 @@ public enum OverviewTab: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
-    case workspace = "Appearance & Workspace"
-    case cliMcp = "CLI & MCP"
-    case auditLog = "Audit Log"
+    case general = "General"
+    case log = "Log"
 
     public var id: String { rawValue }
 }
@@ -124,12 +123,11 @@ final class FerroMemoriesAppModel {
         didSet { persistPreferencesIfReady() }
     }
     let appearance: AppAppearance
-    var coreAuditOk: Bool = true
     var statusBanner: String = ""
 
     // Overview + Remember / Edit / Supersede / Forget Atom CRUD
     var overviewTab: OverviewTab = .memories
-    var settingsTab: SettingsTab = .workspace
+    var settingsTab: SettingsTab = .general
     var overviewKindFilter: String = "All"
     var selectedOverviewAtomId: String?
     /// The form open on the home screen. One value, so two forms can never be open at once.
@@ -266,10 +264,7 @@ final class FerroMemoriesAppModel {
 
     // Settings, Plugin Manifest Lockstep, CLI/MCP Help & Live Audit Log
     var graduatedPreview: String = ""
-    var cliViewTab: String = "help --llms"
-    var gateVerificationSummary: String = ""
     var liveAuditEvents: [AuditEvent] = []
-    var pluginLockstepLabel: String = "Standalone build"
     var cachedHelpLlms: String = HelpCatalog.helpLlmsString()
 
     // Pure-Ferro MVU core subprocess (`ferro-memories-core --stdio`)
@@ -350,7 +345,6 @@ final class FerroMemoriesAppModel {
         self.knownPolicyRevision = self.activePolicyRevision?.revision ?? 0
         self.consoleMessages = MemoryDialogueEngine.buildInitialBriefing(store: brainStore)
 
-        self.pluginLockstepLabel = Self.detectPluginLockstepLabel(repoRoot: resolvedRepo)
         self.cachedHelpLlms = HelpCatalog.helpLlmsString()
 
 
@@ -676,6 +670,7 @@ final class FerroMemoriesAppModel {
         if pinnedPillars.contains(pillar) {
             pinnedPillars.remove(pillar)
             if activePillar == pillar { activePillar = .overview }
+            defaultLanding = StartScreen.valid(defaultLanding, visible: pinnedPillars)
         } else {
             pinnedPillars.insert(pillar)
         }
@@ -1289,7 +1284,7 @@ final class FerroMemoriesAppModel {
         workingContext = GitFreshnessEngine.detectLiveWorkingContext(repoRoot: repo)
         if let info = GitFreshnessEngine.refreshGitFreshness(store: store, repoRoot: repo) {
             statusBanner = "Checked against Git at \(info.headCommit.prefix(7))"
-            recordAudit(command: "memories_freshness", detail: "HEAD \(info.headCommit.prefix(7)) · \(info.dirtyPaths.count) dirty", ok: true)
+            recordAudit(command: "memories_freshness", detail: "Commit \(info.headCommit.prefix(7)), \(info.dirtyPaths.count) changed files not committed", ok: true)
         } else {
             statusBanner = "Unable to inspect Git repository at \(repo.path)"
         }
@@ -1667,32 +1662,10 @@ final class FerroMemoriesAppModel {
 
     // MARK: - Settings Self-Check, Help & Audit
 
-    func runAll5TrapSelfCheck() {
-        let envBlocked = store.router.routeExplain(path: "/repo/.env.production").blocked
-        let isoHidden = store.search(query: "XENON_ISOLATED_9942", lens: .auto).hits.isEmpty
-        let primeOk = primingCue.usedTokens <= 150
-        let budgetOk = searchResponse.usedTokens <= searchResponse.budgetTokens && searchResponse.truncatedCards == 0
-        let r0Blocked: Bool
-        do {
-            _ = try SynapseAirlock.prepareEnvelope(
-                atom: MemoryAtom(id: "chk", kind: .openThread, title: "r0", summary: "r0", ring: .ring0Subconscious),
-                channel: "chk"
-            )
-            r0Blocked = false
-        } catch {
-            r0Blocked = true
-        }
-        let allPass = envBlocked && isoHidden && primeOk && budgetOk && r0Blocked
-        gateVerificationSummary = allPass
-            ? "5/5 Traps Verified: SecurityFloor ✓ · IsolatedVault ✓ · Priming \(primingCue.usedTokens)/150 ✓ · WholeCards ✓ · E_RING_VIOLATION ✓"
-            : "Gate verification detected a warning"
-        recordAudit(command: "verify_5_traps", detail: gateVerificationSummary, ok: allPass, errorCode: allPass ? "" : "E_GATE_WARN")
-    }
-
     func copyHelpLlms() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(cachedHelpLlms, forType: .string)
-        statusBanner = "Copied help --llms (\(cachedHelpLlms.utf8.count) B)"
+        statusBanner = "Copied the guide"
     }
 
     func clearAuditLog() {
@@ -1733,29 +1706,6 @@ final class FerroMemoriesAppModel {
             cur = parent
         }
         return nil
-    }
-
-    private static func detectPluginLockstepLabel(repoRoot: URL?) -> String {
-        guard let repo = repoRoot else { return "v\(FerroMemoriesConstants.version) · Standalone build" }
-        let manifestPaths = [
-            "plugin/plugin.json",
-            "plugin/.claude-plugin/plugin.json",
-            "plugin/.codex-plugin/plugin.json",
-            "plugin/.gemini-extension/gemini-extension.json",
-            "plugin/opencode-plugin/package.json",
-        ]
-        var checked = 0
-        var matching = 0
-        for rel in manifestPaths {
-            let url = repo.appendingPathComponent(rel)
-            guard let data = try? Data(contentsOf: url),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let ver = obj["version"] as? String else { continue }
-            checked += 1
-            if ver == FerroMemoriesConstants.version { matching += 1 }
-        }
-        guard checked > 0 else { return "v\(FerroMemoriesConstants.version) · Standalone build" }
-        return "Plugin Lockstep: v\(FerroMemoriesConstants.version) (\(matching)/\(checked) manifests)"
     }
 
     nonisolated private static func loadHelpLlmsText(repoRoot: URL?) -> String {
@@ -1806,11 +1756,8 @@ final class FerroMemoriesAppModel {
             try proc.run()
             coreProcess = proc
             coreStdin = inPipe.fileHandleForWriting
-            outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-                let data = handle.availableData
-                guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-                let audited = !text.contains("\"audit_ok\":false")
-                Task { @MainActor [weak self] in self?.coreAuditOk = audited }
+            outPipe.fileHandleForReading.readabilityHandler = { handle in
+                _ = handle.availableData
             }
         } catch {
             coreProcess = nil
