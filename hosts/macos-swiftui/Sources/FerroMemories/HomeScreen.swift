@@ -134,6 +134,7 @@ struct CharacterPicture: View {
         case handingOver = "memories-briefing"
         case emptyDrawer = "memories-empty"
         case holdingTheDoor = "memories-door"
+        case asleep = "memories-asleep"
     }
 
     @Environment(\.uiTheme) private var theme

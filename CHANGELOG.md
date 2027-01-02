@@ -18,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Portable checks, independent review, source invalidation and replacement history for project knowledge. Existing records are preserved as observations.
 
 ### Changed
+- The Activity & Sleep screen now says what the last sleep did, and lists the memories it removed, each with **Bring back**. Below them is what your agents taught it. The settings say in plain words when sleep runs and what it may do.
+- The choice of a language model for sleep is gone from the app. Sleep never used one.
 - `sleep` no longer takes `--elapsed-days`.
 - The Search screen now answers one question: what does an agent get if it asks this? It searches as you type, underlines the words it found, says why each memory was found, and shows which ones don't fit in the token budget.
 - The Synapse screen is now **Sharing**. It shows the exact words that leave this Mac, puts copies with an email address, a server name, a long number or a changed file first, and underlines what to check. You approve each copy after you read it, so **Approve All** is gone.
