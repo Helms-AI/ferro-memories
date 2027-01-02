@@ -172,5 +172,12 @@ if cmd == "feedback" {
 }
 
 let env = dispatcher.dispatch(command: cmd, args: mappedFlags, harness: "CLI")
+if cmd == "briefing", parsed.flags["hook"] == "true" {
+    // Silence is fine: an agent without memories starts as usual.
+    if let cue = try? JSONDecoder().decode(PrimingCue.self, from: Data(env.json.utf8)), let line = SessionStartOutput(cue).json {
+        print(line)
+    }
+    exit(0)
+}
 print(env.json)
 exit(env.ok ? 0 : 1)

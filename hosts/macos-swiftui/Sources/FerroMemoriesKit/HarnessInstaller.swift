@@ -59,6 +59,9 @@ public enum HarnessInstallerError: Error, Sendable, Equatable, LocalizedError {
 
 public enum HarnessInstaller {
     public static let serverKey = "ferro-memories"
+    private static let startScriptName = "ferro-memories-session-start.sh"
+    /// Earlier versions wrote this table. Codex accepts it and never runs it.
+    private static let ignoredCodexHookHeader = "[hooks.ferro_memories_session_start]"
 
     /// Resolves the absolute path to the installed `ferro-memories` CLI/MCP binary so GUI harnesses
     /// without `~/.local/bin` in `PATH` can launch it reliably.
@@ -83,6 +86,8 @@ public enum HarnessInstaller {
         public let fallbackConfigURLs: [URL]
         public let skillsDirURL: URL
         public let hooksDirURL: URL
+        /// The settings file whose `SessionStart` hooks this agent runs. Nil if FerroMemories knows none.
+        public var startHooksURL: URL?
         public let isTOML: Bool
         public let jsonRootKey: String
     }
@@ -100,6 +105,7 @@ public enum HarnessInstaller {
                 fallbackConfigURLs: [homeDirectory.appendingPathComponent(".claude/mcp.json")],
                 skillsDirURL: homeDirectory.appendingPathComponent(".claude/skills/ferro-memories"),
                 hooksDirURL: homeDirectory.appendingPathComponent(".claude/hooks"),
+                startHooksURL: homeDirectory.appendingPathComponent(".claude/settings.json"),
                 isTOML: false,
                 jsonRootKey: "mcpServers"
             )
@@ -110,6 +116,7 @@ public enum HarnessInstaller {
                 fallbackConfigURLs: [],
                 skillsDirURL: homeDirectory.appendingPathComponent(".codex/skills/ferro-memories"),
                 hooksDirURL: homeDirectory.appendingPathComponent(".codex/hooks"),
+                startHooksURL: homeDirectory.appendingPathComponent(".codex/hooks.json"),
                 isTOML: true,
                 jsonRootKey: "mcp_servers"
             )
@@ -186,6 +193,11 @@ public enum HarnessInstaller {
         }
     }
 
+    /// Whether a new session of this agent can start with a briefing.
+    public static func supportsStartBriefing(_ harnessId: String) -> Bool {
+        layout(for: harnessId).startHooksURL != nil
+    }
+
     /// Real read-only check inspecting live config files (never reads or prints secret values).
     public static func isInstalled(
         harnessId: String,
@@ -243,30 +255,24 @@ public enum HarnessInstaller {
         var changed: [String] = []
         var backupURL: URL? = nil
 
-        if options.includeMcp || (lay.isTOML && options.includePrimingHook) {
+        if options.includeMcp {
             backupURL = try createBackupIfExists(for: lay.configURL)
             if lay.isTOML {
-                let existing = (try? String(contentsOf: lay.configURL, encoding: .utf8)) ?? ""
-                var updated = existing
-                if options.includeMcp {
-                    updated = upsertTomlSection(
-                        in: updated,
-                        header: "[mcp_servers.\(serverKey)]",
-                        bodyLines: [
-                            "command = \"\(options.serverCommand)\"",
-                            "args = [\(options.serverArgs.map { "\"\($0)\"" }.joined(separator: ", "))]",
-                        ]
-                    )
+                var existing = ""
+                if fm.fileExists(atPath: lay.configURL.path) {
+                    guard let text = String(data: try Data(contentsOf: lay.configURL), encoding: .utf8) else {
+                        throw HarnessInstallerError.malformedConfig(lay.configURL.path)
+                    }
+                    existing = text
                 }
-                if options.includePrimingHook {
-                    updated = upsertTomlSection(
-                        in: updated,
-                        header: "[hooks.ferro_memories_session_start]",
-                        bodyLines: [
-                            "cmd = \"\(options.serverCommand) briefing --budget-tokens 150 --json\"",
-                        ]
-                    )
-                }
+                let updated = upsertTomlSection(
+                    in: removeTomlSection(in: existing, header: ignoredCodexHookHeader),
+                    header: "[mcp_servers.\(serverKey)]",
+                    bodyLines: [
+                        "command = \"\(options.serverCommand)\"",
+                        "args = [\(options.serverArgs.map { "\"\($0)\"" }.joined(separator: ", "))]",
+                    ]
+                )
                 try Data(updated.utf8).write(to: lay.configURL, options: .atomic)
             } else {
                 var root: [String: Any] = [:]
@@ -317,54 +323,20 @@ public enum HarnessInstaller {
         }
 
         var hookInstalled: String? = nil
-        if options.includePrimingHook {
+        if options.includePrimingHook, let settingsURL = lay.startHooksURL {
+            let hookFile = lay.hooksDirURL.appendingPathComponent(startScriptName)
+            let registered = try updateStartHooks(at: settingsURL, adding: hookFile.path)
             try fm.createDirectory(at: lay.hooksDirURL, withIntermediateDirectories: true)
-            let hookFile = lay.hooksDirURL.appendingPathComponent("ferro-memories-session-start.sh")
+            let command = options.serverCommand.replacingOccurrences(of: "'", with: "'\\''")
             let script = """
             #!/bin/sh
-            exec \(options.serverCommand) briefing --budget-tokens 150 --json
+            exec '\(command)' briefing --budget-tokens 150 --hook
             """
             try Data(script.utf8).write(to: hookFile, options: .atomic)
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hookFile.path)
             hookInstalled = hookFile.path
             changed.append(hookFile.path)
-
-            if lay.id == "claude" {
-                let settingsURL = options.homeDirectory.appendingPathComponent(".claude/settings.json")
-                _ = try createBackupIfExists(for: settingsURL)
-                var settingsObj: [String: Any] = [:]
-                if fm.fileExists(atPath: settingsURL.path) {
-                    let raw = try Data(contentsOf: settingsURL)
-                    guard let parsed = try JSONSerialization.jsonObject(with: raw) as? [String: Any] else {
-                        throw HarnessInstallerError.malformedConfig(settingsURL.path)
-                    }
-                    settingsObj = parsed
-                }
-                var hooksObj = (settingsObj["hooks"] as? [String: Any]) ?? [:]
-                var sessionStart = (hooksObj["SessionStart"] as? [[String: Any]]) ?? []
-                let alreadyRegistered = sessionStart.contains { entry in
-                    guard let inner = entry["hooks"] as? [[String: Any]] else { return false }
-                    return inner.contains { ($0["command"] as? String)?.contains("ferro-memories-session-start.sh") == true }
-                }
-                if !alreadyRegistered {
-                    sessionStart.append([
-                        "hooks": [
-                            [
-                                "type": "command",
-                                "command": hookFile.path,
-                                "timeout": 10,
-                                "statusMessage": "Priming FerroMemories context...",
-                            ]
-                        ]
-                    ])
-                    hooksObj["SessionStart"] = sessionStart
-                    settingsObj["hooks"] = hooksObj
-                    let out = try JSONSerialization.data(withJSONObject: settingsObj, options: [.prettyPrinted, .sortedKeys])
-                    try fm.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try out.write(to: settingsURL, options: .atomic)
-                    changed.append(settingsURL.path)
-                }
-            }
+            if registered { changed.append(settingsURL.path) }
         }
 
         let diff = SmartAutoDetect.diffPreviewFor(
@@ -399,7 +371,7 @@ public enum HarnessInstaller {
             if lay.isTOML {
                 var text = try String(contentsOf: lay.configURL, encoding: .utf8)
                 text = removeTomlSection(in: text, header: "[mcp_servers.\(serverKey)]")
-                text = removeTomlSection(in: text, header: "[hooks.ferro_memories_session_start]")
+                text = removeTomlSection(in: text, header: ignoredCodexHookHeader)
                 try Data(text.utf8).write(to: lay.configURL, options: .atomic)
             } else {
                 let raw = try Data(contentsOf: lay.configURL)
@@ -419,33 +391,16 @@ public enum HarnessInstaller {
             changed.append(lay.configURL.path)
         }
 
-        if lay.id == "claude" {
-            let settingsURL = homeDirectory.appendingPathComponent(".claude/settings.json")
-            if fm.fileExists(atPath: settingsURL.path),
-               let raw = try? Data(contentsOf: settingsURL),
-               var settingsObj = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
-               var hooksObj = settingsObj["hooks"] as? [String: Any],
-               let sessionStart = hooksObj["SessionStart"] as? [[String: Any]] {
-                let filtered = sessionStart.filter { entry in
-                    guard let inner = entry["hooks"] as? [[String: Any]] else { return true }
-                    return !inner.contains { ($0["command"] as? String)?.contains("ferro-memories-session-start.sh") == true }
-                }
-                if filtered.count != sessionStart.count {
-                    _ = try createBackupIfExists(for: settingsURL)
-                    hooksObj["SessionStart"] = filtered
-                    settingsObj["hooks"] = hooksObj
-                    let out = try JSONSerialization.data(withJSONObject: settingsObj, options: [.prettyPrinted, .sortedKeys])
-                    try out.write(to: settingsURL, options: .atomic)
-                    changed.append(settingsURL.path)
-                }
-            }
+        if let settingsURL = lay.startHooksURL, fm.fileExists(atPath: settingsURL.path),
+           try updateStartHooks(at: settingsURL, adding: nil) {
+            changed.append(settingsURL.path)
         }
 
         if fm.fileExists(atPath: lay.skillsDirURL.path) {
             try? fm.removeItem(at: lay.skillsDirURL)
             changed.append(lay.skillsDirURL.path)
         }
-        let hookFile = lay.hooksDirURL.appendingPathComponent("ferro-memories-session-start.sh")
+        let hookFile = lay.hooksDirURL.appendingPathComponent(startScriptName)
         if fm.fileExists(atPath: hookFile.path) {
             try? fm.removeItem(at: hookFile)
             changed.append(hookFile.path)
@@ -461,6 +416,38 @@ public enum HarnessInstaller {
             changedFiles: changed,
             diffPreview: "- Removed \(serverKey) integration from \(lay.configURL.path)"
         )
+    }
+
+    /// Adds or removes our start hook and keeps every other setting. Returns whether the file changed.
+    private static func updateStartHooks(at settingsURL: URL, adding scriptPath: String?) throws -> Bool {
+        let fm = FileManager.default
+        var settings: [String: Any] = [:]
+        if fm.fileExists(atPath: settingsURL.path) {
+            guard let parsed = try JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any] else {
+                throw HarnessInstallerError.malformedConfig(settingsURL.path)
+            }
+            settings = parsed
+        }
+        var hooks = settings["hooks"] as? [String: Any] ?? [:]
+        let existing = hooks["SessionStart"] as? [[String: Any]] ?? []
+        func isOurs(_ entry: [String: Any]) -> Bool {
+            (entry["hooks"] as? [[String: Any]] ?? []).contains { ($0["command"] as? String)?.contains(startScriptName) == true }
+        }
+        var updated = existing
+        if let scriptPath {
+            guard !existing.contains(where: isOurs) else { return false }
+            updated.append(["hooks": [["type": "command", "command": scriptPath, "timeout": 10, "statusMessage": "Loading memories"]]])
+        } else {
+            updated.removeAll(where: isOurs)
+            guard updated.count != existing.count else { return false }
+        }
+        hooks["SessionStart"] = updated
+        settings["hooks"] = hooks
+        let data = try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys])
+        _ = try createBackupIfExists(for: settingsURL)
+        try fm.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: settingsURL, options: .atomic)
+        return true
     }
 
     public static func rollback(backupURL: URL, to configURL: URL) throws {
@@ -515,17 +502,22 @@ public enum HarnessInstaller {
         return kept.joined(separator: "\n")
     }
 
+    /// The same text as `plugin/skills/ferro-memories/SKILL.md`; a test keeps them equal.
     public static let defaultSkillMarkdown = """
     ---
     name: ferro-memories
-    description: Local-first cross-harness cognitive memory and collective Synapse mesh. Use for bounded-token recall (`briefing`, `search`, `get`, `fix`), storing verified fixes (`remember`, `supersede`), graduating recurring gotchas (`graduate`), and managing Ring 1-3 Synapse airlock.
+    description: Local-first cross-harness cognitive memory and collective Synapse mesh. Use for bounded-token recall (`briefing`, `search`, `get`, `why`, `fix`), storing verified fixes (`remember`, `supersede`, `pin`, `forget`), graduating recurring gotchas to Rulebook (`graduate`), simulating routing (`route-explain`), running REM sleep (`sleep`), and managing Ring 1-3 Synapse airlock (`synapse`).
     ---
 
-    # FerroMemories
+    # FerroMemories (`ferro-memories@ferro`)
 
-    1. Start with a `<= 150`-token briefing: `ferro-memories briefing --budget-tokens 150 --json`.
-    2. Search compact whole cards with `--budget-tokens 600`.
-    3. Expand selectively using `memories_get` for specific atom IDs.
-    4. Never paste secrets or raw transcripts; `GuardedPipeline` enforces fail-closed redaction and Ring-0 sovereignty.
+    ## Progressive Disclosure Rubric (Zero Context-Window Tax)
+
+    1. **Start with a `<= 150`-token briefing:** Call `memories_briefing` (or `ferro-memories briefing --budget-tokens 150 --json`) when entering a repository or touching an unfamiliar file/error.
+    2. **Search compact cards first:** Call `memories_search` (or `memories_fix` / `memories_why`) with `--budget-tokens 600`. Every returned card is whole (zero mid-card truncation).
+    3. **Expand selectively:** Call `memories_get` only on the specific atom IDs you need to inspect in full.
+    4. **Write verified knowledge, never raw dumps:** After resolving a bug or locking an architectural decision, call `memories_remember` (or `memories_supersede` when replacing an outdated fact). Never paste raw transcripts or secrets; `GuardedPipeline` redacts secrets fail-closed and Ring-0 episodes never leave the machine (`E_RING_VIOLATION`).
+    5. **Graduate recurring gotchas to Rulebook:** When a `Gotcha` or `Preference` recurs across sessions, run `memories_graduate` to draft a canonical `.rules/<slug>.md` file.
+
     """
 }

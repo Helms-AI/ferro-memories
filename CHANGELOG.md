@@ -38,6 +38,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The app checks the open project against Git when it starts.
 
 ### Fixed
+- **Claude Code and Codex can now read the briefing at the start of a session.** The hook printed a result whose fields neither agent reads, and Codex was given settings it ignores. Connect the agent again to get the new hook. Codex asks you to trust it once.
+- Cursor, OpenCode, Gemini CLI and other agents no longer get a start script that nothing runs. They still have the memory tools and the guide.
+- Connecting Codex no longer replaces settings that can't be read as text.
+- The app installs the full agent guide on every Mac.
 - **The rules of your vaults now apply when a memory is saved.** Before, only the rule simulator used them, so a memory about a file under `clients/` was saved for your team. A rule is a limit: it can keep a memory closer, never send it further. Of several files, the strictest rule decides.
 - A path in `.memoriesignore` or `ignore_globs` is refused with `E_PATH_IGNORED`.
 - `default_vault` and `isolated = true` in `.ferro-memories.toml` now work.

@@ -8,7 +8,7 @@ FerroMemories integrates directly with `ferro-harness-detection` (`@ferro/harnes
 For every detected harness, **Harness & Smart Embedding Setup** previews the exact file diffs before touching disk:
 1. **MCP Server Wiring:** Registers `ferro-memories` stdio MCP server pointing at `plugin/runtime/ferro-memories mcp`.
 2. **Skill Wiring:** Installs `skills/ferro-memories/SKILL.md` teaching the agent the **2-step progressive disclosure rubric** (`briefing` -> `search` compact cards -> `get` only on chosen IDs; `remember` / `supersede` after verified fixes).
-3. **Optional `<= 150`-Token Priming Hook:** Injects a tiny, non-bloating workspace cue (`ferro-memories briefing --budget-tokens 150 --json`) on session start or file-touch triggers.
+3. **Optional start briefing (Claude Code and Codex):** Registers a `SessionStart` hook that runs `ferro-memories briefing --budget-tokens 150 --hook`. It prints the briefing in the fields these two agents read: [Claude Code hooks](https://code.claude.com/docs/en/hooks), [Codex hooks](https://developers.openai.com/codex/hooks). The cap covers the memories; one sentence of introduction comes on top. Codex runs the hook after you trust it once.
 
 Users can review the exact unified diff and install/uninstall per harness in one click.
 
