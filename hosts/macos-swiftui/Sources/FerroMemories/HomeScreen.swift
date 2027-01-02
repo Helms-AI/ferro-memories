@@ -65,13 +65,14 @@ struct MenuLabel: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(title).font(theme.bodyFont(12, weight: .medium))
-            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
+            Text(title).font(theme.labelFont(.control, weight: .medium))
+            Image(systemName: "chevron.down").font(theme.iconFont(.chevron)).accessibilityHidden(true)
         }
         .foregroundStyle(theme.textPrimary)
         .padding(.horizontal, 11)
         .frame(height: 28)
-        .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.borderStrong, lineWidth: 1))
+        .controlFill(.clear)
+        .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.borderStrong, lineWidth: theme.borderWidth))
         .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
         .contentShape(Rectangle())
     }
@@ -98,13 +99,12 @@ private struct BriefingBand: View {
                 .clipped()
             VStack(alignment: .leading, spacing: 10) {
                 Text(home.headline(project: model.repoDisplayName == "No repo open" ? nil : model.repoDisplayName))
-                    .font(theme.displayFont(20))
-                    .foregroundStyle(theme.textPrimary)
+                    .heading(.screen)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 if home.briefing.isEmpty {
                     Text("None of your memories fits this project yet.")
-                        .font(theme.bodyFont(13, weight: .regular))
+                        .font(theme.bodyFont(.body, weight: .regular))
                         .foregroundStyle(theme.textSecondary)
                 } else {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 20), GridItem(.flexible())], alignment: .leading, spacing: theme.spaceXs) {
@@ -119,7 +119,7 @@ private struct BriefingBand: View {
             if !home.briefing.isEmpty {
                 VStack(alignment: .trailing, spacing: 10) {
                     Text("\(model.primingCue.usedTokens) of 150 tokens used")
-                        .font(theme.bodyFont(12, weight: .regular))
+                        .font(theme.bodyFont(.caption, weight: .regular))
                         .foregroundStyle(theme.textSecondary)
                     FerroSecondaryButton("Copy briefing") { model.copyPrimingCueToClipboard() }
                 }
@@ -143,11 +143,11 @@ private struct BriefingCardRow: View {
             HStack(spacing: 10) {
                 Rectangle().fill(card.needsLook ? theme.warning : theme.info).frame(width: 2)
                 Text(card.title)
-                    .font(theme.bodyFont(13, weight: .medium))
+                    .font(theme.bodyFont(.body, weight: .medium))
                     .foregroundStyle(theme.textPrimary)
                     .lineLimit(1)
                 if card.needsLook {
-                    Image(systemName: "exclamationmark.triangle").font(.system(size: 11)).foregroundStyle(theme.warning)
+                    Image(systemName: "exclamationmark.triangle").font(theme.iconFont(.notice)).foregroundStyle(theme.warning)
                         .accessibilityLabel("Needs a look")
                 }
                 Spacer(minLength: 0)
@@ -155,7 +155,7 @@ private struct BriefingCardRow: View {
             .frame(height: 28)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .pressable()
         .disabled(card.atomID == nil)
         .help(card.title)
     }
@@ -192,7 +192,7 @@ private struct MemoryList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: theme.spaceSm) {
-                Text("Memories").font(theme.displayFont(15)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
+                Text("Memories").heading(.section).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: theme.spaceSm)
                 FerroDropdown(
                     selection: $model.overviewKindFilter,
@@ -207,7 +207,7 @@ private struct MemoryList: View {
             .padding(.bottom, 10)
             if home.groups.isEmpty {
                 Text("Nothing matches this filter. Choose All to see every memory.")
-                    .font(theme.bodyFont(13, weight: .regular))
+                    .font(theme.bodyFont(.body, weight: .regular))
                     .foregroundStyle(theme.textSecondary)
                     .padding(20)
                 Spacer()
@@ -218,8 +218,8 @@ private struct MemoryList: View {
                             switch entry {
                             case let .heading(title, count, needsLook):
                                 HStack(spacing: 6) {
-                                    Text(title).font(theme.bodyFont(12.5, weight: .semibold))
-                                    Text("\(count)").font(theme.bodyFont(12.5, weight: .regular))
+                                    Text(title).font(theme.bodyFont(.detail, weight: .semibold))
+                                    Text("\(count)").font(theme.bodyFont(.detail, weight: .regular))
                                 }
                                 .foregroundStyle(needsLook ? theme.warning : theme.textSecondary)
                                 .accessibilityElement(children: .combine)
@@ -245,25 +245,26 @@ private struct MemoryList: View {
 }
 
 private struct MemoryRow: View {
-    @Environment(\.uiTheme) private var theme
+    @Environment(\.uiTheme) private var base
     let atom: MemoryAtom
     let selected: Bool
     let open: () -> Void
     @State private var hovering = false
 
     var body: some View {
+        let theme = base.over(selected ? .chosen : hovering ? .hover : nil)
         Button(action: open) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: theme.spaceSm) {
-                    Text(atom.title).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
+                    Text(atom.title).font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
                     if atom.pinned {
-                        Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(theme.textSecondary).accessibilityLabel("Pinned")
+                        Image(systemName: "pin.fill").font(theme.iconFont(.pin)).foregroundStyle(theme.textSecondary).accessibilityLabel("Pinned")
                     }
                     Spacer(minLength: theme.spaceSm)
-                    Text(atom.kind.displayName).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
+                    Text(atom.kind.displayName).font(theme.bodyFont(.caption, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
                 }
                 Text(atom.attentionReason ?? atom.summary)
-                    .font(theme.bodyFont(12.5, weight: .regular))
+                    .font(theme.bodyFont(.detail, weight: .regular))
                     .foregroundStyle(atom.attentionReason == nil ? theme.textSecondary : theme.warning)
                     .lineLimit(1)
             }
@@ -274,7 +275,7 @@ private struct MemoryRow: View {
             .overlay(alignment: .top) { HairLine(betweenRows: true) }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .pressable(.row)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -292,14 +293,14 @@ private struct MemoryDetail: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(atom.pinned ? "\(atom.kind.displayName), pinned" : atom.kind.displayName)
-                        .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
+                        .font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary)
                     Text(atom.title)
-                        .font(theme.displayFont(18)).foregroundStyle(theme.textPrimary)
+                        .heading(.title)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                         .padding(.top, theme.spaceXs)
                     Text(atom.body.isEmpty ? atom.summary : atom.body)
-                        .font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textPrimary).lineSpacing(4)
+                        .font(theme.bodyFont(.lead, weight: .regular)).foregroundStyle(theme.textPrimary).lineSpacing(theme.lineSpacing(.lead))
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                         .padding(.top, 10)
@@ -318,9 +319,9 @@ private struct MemoryDetail: View {
 
     private func attention(_ reason: String) -> some View {
         VStack(alignment: .leading, spacing: theme.spaceXs) {
-            Text(reason).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.warning)
+            Text(reason).font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.warning)
             Text("Agents can still find this memory, but it ranks lower.")
-                .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textPrimary)
+                .font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             if atom.canConfirm {
                 FerroSecondaryButton("Still correct") { model.confirmStillCorrect(atom) }
@@ -330,7 +331,7 @@ private struct MemoryDetail: View {
         .padding(theme.spaceMd)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.warningSoft)
-        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+        .clipShape(RoundedRectangle(cornerRadius: theme.cardRadius))
         .padding(.top, theme.spaceLg)
     }
 
@@ -339,9 +340,9 @@ private struct MemoryDetail: View {
             ForEach(atom.citedPaths, id: \.self) { path in
                 fact(path == atom.citedPaths.first ? "Cites" : "") {
                     Button { model.openCitedFile(path) } label: {
-                        Text(path).font(theme.monoFont(12)).foregroundStyle(theme.info).lineLimit(1).truncationMode(.middle)
+                        Text(path).font(theme.monoFont(.path)).foregroundStyle(theme.link).lineLimit(1).truncationMode(.middle)
                     }
-                    .buttonStyle(.plain)
+                    .pressable()
                     .help("Open \(path)")
                 }
             }
@@ -357,20 +358,20 @@ private struct MemoryDetail: View {
             Spacer(minLength: theme.spaceSm)
             value().foregroundStyle(theme.textPrimary)
         }
-        .font(theme.bodyFont(13, weight: .regular))
+        .font(theme.bodyFont(.body, weight: .regular))
         .frame(minHeight: 36)
         .overlay(alignment: .top) { HairLine(betweenRows: true) }
     }
 
     private var ruleDraft: some View {
         VStack(alignment: .leading, spacing: theme.spaceSm) {
-            Text("Draft rule for this project").font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+            Text("Draft rule for this project").font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.textPrimary)
             Text(model.graduatedPreview)
                 .textSelection(.enabled)
                 .outputBlock()
             FerroSecondaryButton("Save to .rules") { model.writeGraduatedRuleToRepo(atomId: atom.id) }
             if !model.graduateResultSummary.isEmpty {
-                Text(model.graduateResultSummary).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary)
+                Text(model.graduateResultSummary).font(theme.bodyFont(.caption, weight: .regular)).foregroundStyle(theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -395,7 +396,7 @@ private struct MemoryDetail: View {
                 MenuLabel(title: "More")
             }
             .menuStyle(.button)
-            .buttonStyle(.plain)
+            .pressable(.filled)
             .menuIndicator(.hidden)
             .fixedSize()
         }
@@ -418,11 +419,11 @@ private struct EmptyHome: View {
                 .clipped()
             VStack(alignment: .leading, spacing: theme.spaceLg) {
                 Text("Your next agent starts without any memories")
-                    .font(theme.displayFont(26)).foregroundStyle(theme.textPrimary)
+                    .heading(.hero)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text("FerroMemories reads the agent sessions on this Mac and keeps the decisions, fixes and traps it finds. You can also write one yourself.")
-                    .font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textSecondary).lineSpacing(4)
+                    .font(theme.bodyFont(.lead, weight: .regular)).foregroundStyle(theme.textSecondary).lineSpacing(theme.lineSpacing(.lead))
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: theme.spaceSm) {
                     FerroPrimaryButton(title: model.isSyncing ? "Syncing…" : "Sync sessions", height: 32, disabled: model.isSyncing) { model.syncHarnessesNow() }
@@ -447,7 +448,7 @@ private struct HomeStatusLine: View {
             Spacer(minLength: theme.spaceSm)
             Text(model.statusBanner)
         }
-        .font(theme.bodyFont(12, weight: .regular))
+        .font(theme.bodyFont(.caption, weight: .regular))
         .foregroundStyle(theme.textSecondary)
         .lineLimit(1)
         .padding(.horizontal, 20)

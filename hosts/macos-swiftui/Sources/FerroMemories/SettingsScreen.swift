@@ -10,10 +10,10 @@ struct SettingsScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: theme.spaceLg) {
-                Text("Settings").font(theme.displayFont(20)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
+                Text("Settings").heading(.screen).accessibilityAddTraits(.isHeader)
                 FerroSegmentedControl(selection: $model.settingsTab, options: SettingsTab.allCases, label: \.rawValue)
                 Spacer(minLength: theme.spaceSm)
-                Text("Version \(FerroMemoriesConstants.version)").font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                Text("Version \(FerroMemoriesConstants.version)").font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, theme.spaceLg)
@@ -53,7 +53,7 @@ private struct GeneralSettings: View {
                         .accessibilityLabel("Menu bar only").accessibilityValue(model.trayOnlyMode ? "On" : "Off")
                 }
                 SettingRow("Protection", "Secrets are removed before a memory is saved. Memories for this Mac only are never sent.") {
-                    Text("Always on").font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    Text("Always on").font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
                 }
                 SettingRow("Commands", "Scripts use the ferro-memories command. Agents get the same actions as tools.") {
                     FerroSecondaryButton("Copy the guide for agents", height: 30) { model.copyHelpLlms() }
@@ -74,28 +74,31 @@ private struct AppearanceSetting: View {
         let shared = appearance.selection == .shared
         VStack(alignment: .leading, spacing: theme.spaceMd) {
             HStack(alignment: .top, spacing: theme.spaceLg) {
-                SettingText("Appearance", description(shared: shared, failed: appearance.lastError != nil))
+                SettingText("Appearance", [description(shared: shared, failed: appearance.lastError != nil), appearance.styleProblem?.sentence].compactMap(\.self).joined(separator: " "))
+                    .help(appearance.styleProblem?.detail ?? "")
                 Spacer(minLength: theme.spaceSm)
                 if !shared { FerroSecondaryButton("Use the same as other Ferro apps", height: 30) { model.selectTheme(.shared) } }
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
                 ForEach(AppAppearance.presets) { preset in
                     let active = appearance.selection.localPreferences?.theme == preset.id
+                    let theme = self.theme.over(active ? .chosen : nil)
                     Button { model.selectTheme(.init(preferenceID: preset.id)) } label: {
                         HStack(spacing: theme.spaceSm) {
                             HStack(spacing: 0) { preset.canvas; preset.surface; preset.accent }
                                 .frame(width: 42, height: 22)
-                                .overlay(Rectangle().strokeBorder(theme.borderStrong, lineWidth: 1))
-                            Text(preset.name).font(theme.bodyFont(13, weight: active ? .semibold : .regular)).foregroundStyle(theme.textPrimary).lineLimit(1)
+                                .overlay(Rectangle().strokeBorder(theme.borderStrong, lineWidth: theme.borderWidth))
+                            Text(preset.name).font(theme.bodyFont(.body, weight: active ? .semibold : .regular)).foregroundStyle(theme.textPrimary).lineLimit(1).minimumScaleFactor(0.75)
                             Spacer(minLength: 0)
-                            if active { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(theme.textPrimary).accessibilityHidden(true) }
+                            if active { Image(systemName: "checkmark").font(theme.iconFont(.active)).foregroundStyle(theme.textPrimary).accessibilityHidden(true) }
                         }
                         .padding(.horizontal, 10).frame(minHeight: 38)
-                        .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(active ? theme.accent : theme.borderStrong, lineWidth: active ? 2 : 1))
+                        .controlFill(.clear, chosen: active)
+                        .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(active ? theme.chosenMark : theme.borderStrong, lineWidth: active ? theme.strongLine : theme.borderWidth))
                         .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .pressable(.filled)
                     .accessibilityLabel(preset.name)
                     .accessibilityAddTraits(active ? .isSelected : [])
                 }
@@ -124,8 +127,8 @@ private struct SettingText: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spaceXs) {
-            Text(title).font(theme.bodyFont(14, weight: .semibold)).foregroundStyle(theme.textPrimary)
-            Text(detail).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+            Text(title).font(theme.bodyFont(.lead, weight: .semibold)).foregroundStyle(theme.textPrimary)
+            Text(detail).font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -178,7 +181,7 @@ private struct ActivityLog: View {
         VStack(spacing: 0) {
             HStack(spacing: theme.spaceLg) {
                 Text(shown.entries.isEmpty ? "Nothing yet. What this app, your scripts and your agents do appears here." : "What this app, your scripts and your agents did, newest first.")
-                    .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    .font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
                 Spacer(minLength: theme.spaceSm)
                 if !shown.entries.isEmpty { FerroSecondaryButton("Clear…") { isAsking = true } }
             }
@@ -199,15 +202,15 @@ private struct ActivityLog: View {
     private func row(_ entry: LogPresentation.Entry) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: theme.spaceLg) {
             Text(entry.time, format: .dateTime.month(.abbreviated).day().hour().minute())
-                .font(theme.bodyFont(12.5, weight: .regular)).monospacedDigit().foregroundStyle(theme.textSecondary).frame(width: 130, alignment: .leading)
+                .font(theme.bodyFont(.detail, weight: .regular)).monospacedDigit().foregroundStyle(theme.textSecondary).frame(width: 130, alignment: .leading)
             VStack(alignment: .leading, spacing: 3) {
-                Text(entry.count == 1 ? entry.title : "\(entry.title), \(entry.count) times").font(theme.bodyFont(13.5, weight: .medium)).foregroundStyle(theme.textPrimary)
+                Text(entry.count == 1 ? entry.title : "\(entry.title), \(entry.count) times").font(theme.bodyFont(.reading, weight: .medium)).foregroundStyle(theme.textPrimary)
                 if !entry.detail.isEmpty {
-                    Text(entry.detail).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                    Text(entry.detail).font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: theme.spaceSm)
-            if let failure = entry.failure { Text(failure).font(theme.bodyFont(12.5, weight: .semibold)).foregroundStyle(theme.danger) }
+            if let failure = entry.failure { Text(failure).font(theme.bodyFont(.detail, weight: .semibold)).foregroundStyle(theme.danger) }
         }
         .padding(.horizontal, 20).padding(.vertical, 10)
         .accessibilityElement(children: .combine)

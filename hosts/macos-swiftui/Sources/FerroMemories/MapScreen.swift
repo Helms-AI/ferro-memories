@@ -18,8 +18,8 @@ struct MapScreen: View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: theme.spaceLg) {
                 VStack(alignment: .leading, spacing: theme.spaceXs) {
-                    Text(map.headline).font(theme.displayFont(20)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
-                    Text(map.outdated).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    Text(map.headline).heading(.screen).accessibilityAddTraits(.isHeader)
+                    Text(map.outdated).font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
                 }
                 Spacer(minLength: theme.spaceSm)
                 if projects.count > 1 {
@@ -73,7 +73,7 @@ private struct MapArea: View {
             ScrollView {
                 if map.folders.isEmpty {
                     Text(model.mapFilter == .needsLook ? "No file needs a look." : "No memory of this project cites a file yet.")
-                        .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                        .font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
                         .padding(20)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -94,12 +94,12 @@ private struct MapArea: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(ProjectMap.folderName(folder.path))
-                    .font(folder.path.isEmpty ? theme.bodyFont(13, weight: .semibold) : theme.monoFont(13)).foregroundStyle(theme.textPrimary)
+                    .font(folder.path.isEmpty ? theme.bodyFont(.body, weight: .semibold) : theme.monoFont(.folder)).foregroundStyle(theme.textPrimary)
                     .lineLimit(1).truncationMode(.middle)
                     .help(folder.path)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                Text(folder.coverage).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
+                Text(folder.coverage).font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
             }
             FlowLayout(spacing: theme.spaceSm) {
                 ForEach(folder.files) { file in
@@ -115,7 +115,7 @@ private struct MapArea: View {
 }
 
 private struct FileTile: View {
-    @Environment(\.uiTheme) private var theme
+    @Environment(\.uiTheme) private var base
     let file: ProjectMap.File
     let selected: Bool
     let open: () -> Void
@@ -124,27 +124,29 @@ private struct FileTile: View {
     private static let marksShown = 12
 
     var body: some View {
+        let theme = base.over(selected ? .chosen : hovering ? .hover : nil)
         Button(action: open) {
             VStack(alignment: .leading, spacing: theme.spaceSm) {
-                Text(file.name).font(theme.monoFont(12.5)).foregroundStyle(theme.textPrimary).lineLimit(1).truncationMode(.middle)
+                Text(file.name).font(theme.monoFont(.name)).foregroundStyle(theme.textPrimary).lineLimit(1).truncationMode(.middle)
                 HStack(spacing: 4) {
-                    ForEach(file.memories.prefix(Self.marksShown)) { atom in mark(needsLook: atom.attentionReason != nil) }
+                    ForEach(file.memories.prefix(Self.marksShown)) { atom in mark(needsLook: atom.attentionReason != nil, theme) }
                     if file.memories.count > Self.marksShown {
-                        Text("+\(file.memories.count - Self.marksShown)").font(theme.bodyFont(11.5, weight: .regular)).foregroundStyle(theme.textSecondary)
+                        Text("+\(file.memories.count - Self.marksShown)").font(theme.bodyFont(.note, weight: .regular)).foregroundStyle(theme.textSecondary)
                     }
                 }
                 .frame(height: 12)
-                Text(file.caption).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(file.needsLook > 0 ? theme.warning : theme.textSecondary)
+                Text(file.caption).font(theme.bodyFont(.caption, weight: .regular)).foregroundStyle(file.needsLook > 0 ? theme.warning : theme.textSecondary)
             }
             .padding(.horizontal, theme.spaceMd)
             .padding(.vertical, 10)
             .frame(minWidth: 158, maxWidth: 260, alignment: .leading)
-            .background((selected || hovering ? theme.elevated : theme.surface).animation(theme.fastMotion, value: hovering))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(selected ? theme.accent : theme.borderSubtle, lineWidth: selected ? 2 : 1))
-            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+            .controlFill(selected || hovering ? theme.elevated : theme.surface, chosen: selected)
+            .animation(theme.fastMotion, value: hovering)
+            .overlay(RoundedRectangle(cornerRadius: theme.cardRadius).strokeBorder(selected ? theme.chosenMark : theme.borderSubtle, lineWidth: selected ? theme.strongLine : theme.borderWidth))
+            .clipShape(RoundedRectangle(cornerRadius: theme.cardRadius))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .pressable(.filled)
         .onHover { hovering = $0 }
         .help(file.path)
         .accessibilityLabel("\(file.path), \(file.caption)")
@@ -152,9 +154,9 @@ private struct FileTile: View {
     }
 
     /// One bar for each memory. An outdated one is hollow, so the difference doesn't depend on colour.
-    @ViewBuilder private func mark(needsLook: Bool) -> some View {
+    @ViewBuilder private func mark(needsLook: Bool, _ theme: UiThemeStyle) -> some View {
         if needsLook {
-            RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 1)).strokeBorder(theme.warning, lineWidth: 2).frame(width: 10, height: 12)
+            RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 1)).strokeBorder(theme.warning, lineWidth: theme.hollowLine).frame(width: 10, height: 12)
         } else {
             RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 1)).fill(theme.textSecondary).frame(width: 10, height: 12)
         }
@@ -207,17 +209,17 @@ private struct GapsPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 if map.unknown.isEmpty && map.withoutFile.isEmpty {
-                    Text("Choose a file to read its memories.").font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    Text("Choose a file to read its memories.").font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
                 }
                 if !map.unknown.isEmpty {
                     section("No memories yet", "Agents start here without help. Your agents fill these gaps as they work, or you add a memory on the Overview.") {
                         ForEach(map.unknown) { folder in
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
                                 Text(ProjectMap.folderName(folder.path))
-                                    .font(folder.path.isEmpty ? theme.bodyFont(13, weight: .regular) : theme.monoFont(12.5)).foregroundStyle(theme.textPrimary)
+                                    .font(folder.path.isEmpty ? theme.bodyFont(.body, weight: .regular) : theme.monoFont(.name)).foregroundStyle(theme.textPrimary)
                                     .lineLimit(1).truncationMode(.middle).help(folder.path)
                                 Spacer(minLength: 0)
-                                Text(ProjectMap.count(folder.fileCount)).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
+                                Text(ProjectMap.count(folder.fileCount)).font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
                             }
                             .frame(minHeight: 28)
                         }
@@ -227,12 +229,12 @@ private struct GapsPanel: View {
                     section("Without a file", "These memories count for the whole project.") {
                         ForEach(map.withoutFile) { atom in
                             Button { model.openInOverview(atom) } label: {
-                                Text(atom.title).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.info)
+                                Text(atom.title).font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.link)
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .pressable()
                             .help("Open this memory")
                         }
                     }
@@ -247,8 +249,8 @@ private struct GapsPanel: View {
 
     private func section(_ title: String, _ detail: String, @ViewBuilder rows: () -> some View) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            Text(title).font(theme.bodyFont(14, weight: .semibold)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
-            Text(detail).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
+            Text(title).font(theme.bodyFont(.lead, weight: .semibold)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
+            Text(detail).font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 3).padding(.bottom, theme.spaceSm)
             rows()
@@ -266,7 +268,7 @@ private struct FilePanel: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(file.path).font(theme.monoFont(14)).foregroundStyle(theme.textPrimary)
+                    Text(file.path).font(theme.monoFont(.title)).foregroundStyle(theme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                         .accessibilityAddTraits(.isHeader)
@@ -291,13 +293,13 @@ private struct FilePanel: View {
 
     private func memory(_ atom: MemoryAtom) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(atom.kind.displayName).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
-            Text(atom.title).font(theme.bodyFont(14, weight: .semibold)).foregroundStyle(theme.textPrimary)
+            Text(atom.kind.displayName).font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary)
+            Text(atom.title).font(theme.bodyFont(.lead, weight: .semibold)).foregroundStyle(theme.textPrimary)
             if let reason = atom.attentionReason {
-                Text(reason).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.warning)
+                Text(reason).font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.warning)
             }
             Text(atom.body.isEmpty ? atom.summary : atom.body)
-                .font(theme.bodyFont(13.5, weight: .regular)).foregroundStyle(theme.textPrimary).lineSpacing(3)
+                .font(theme.bodyFont(.reading, weight: .regular)).foregroundStyle(theme.textPrimary).lineSpacing(theme.lineSpacing(.reading))
                 .textSelection(.enabled)
             HStack(spacing: theme.spaceSm) {
                 FerroSecondaryButton("Open memory") { model.openInOverview(atom) }

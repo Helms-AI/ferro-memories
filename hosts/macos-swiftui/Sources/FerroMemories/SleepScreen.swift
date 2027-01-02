@@ -42,16 +42,16 @@ private struct SleepBand: View {
             CharacterPicture(pose: .asleep).frame(width: 280).frame(minHeight: 168, maxHeight: .infinity).clipped()
             VStack(alignment: .leading, spacing: theme.spaceSm) {
                 Text(shown.headline)
-                    .font(theme.displayFont(20)).foregroundStyle(theme.textPrimary)
+                    .heading(.screen)
                     .accessibilityAddTraits(.isHeader)
                 if let last = shown.lastRun {
                     Text("Last sleep: \(last.formatted(.relative(presentation: .named))). \(shown.lastSleep)")
-                        .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                        .font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
                 } else {
-                    Text(shown.lastSleep).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    Text(shown.lastSleep).font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
                 }
                 Text("Sleep deletes nothing. What it sets aside stays below until you bring it back or delete it.")
-                    .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    .font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, theme.spaceLg)
@@ -110,14 +110,14 @@ private struct ActivityList: View {
     }
 
     private func heading(_ text: String) -> some View {
-        Text(text).font(theme.bodyFont(12.5, weight: .semibold)).foregroundStyle(theme.textSecondary)
+        Text(text).font(theme.bodyFont(.detail, weight: .semibold)).foregroundStyle(theme.textSecondary)
             .accessibilityAddTraits(.isHeader)
             .padding(.top, 14)
             .padding(.bottom, 6)
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
+        Text(text).font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 10)
@@ -126,17 +126,18 @@ private struct ActivityList: View {
 }
 
 private struct RemovedRow: View {
-    @Environment(\.uiTheme) private var theme
+    @Environment(\.uiTheme) private var base
     let removed: SleepPresentation.Removed
     let selected: Bool
     let open: () -> Void
     @State private var hovering = false
 
     var body: some View {
+        let theme = base.over(selected ? .chosen : hovering ? .hover : nil)
         Button(action: open) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(removed.title).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
-                Text(removed.reason).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).lineLimit(1)
+                Text(removed.title).font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
+                Text(removed.reason).font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary).lineLimit(1)
             }
             .padding(.horizontal, theme.spaceMd)
             .padding(.vertical, 9)
@@ -145,7 +146,7 @@ private struct RemovedRow: View {
             .overlay(alignment: .top) { HairLine(betweenRows: true) }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .pressable(.row)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -158,12 +159,12 @@ private struct LearnedRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: theme.spaceSm) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(learned.text).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                Text(learned.detail).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
+                Text(learned.text).font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                Text(learned.detail).font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary)
             }
             Spacer(minLength: theme.spaceSm)
             Text(learned.at.formatted(.relative(presentation: .named)))
-                .font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
+                .font(theme.bodyFont(.caption, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
         }
         .padding(.vertical, 9)
         .overlay(alignment: .top) { HairLine(betweenRows: true) }
@@ -184,15 +185,15 @@ private struct RemovedDetail: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(removed.atom.kind.displayName).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
-                    Text(removed.title).font(theme.displayFont(17)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
-                    Text(removed.atom.body).font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textPrimary).lineSpacing(4)
-                    Text(removed.reason).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.warning)
+                    Text(removed.atom.kind.displayName).font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    Text(removed.title).heading(.card).accessibilityAddTraits(.isHeader)
+                    Text(removed.atom.body).font(theme.bodyFont(.lead, weight: .regular)).foregroundStyle(theme.textPrimary).lineSpacing(theme.lineSpacing(.lead))
+                    Text(removed.reason).font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.warning)
                     ForEach(removed.atom.citedPaths, id: \.self) { path in
-                        Text(removed.atom.freshness == .orphaned ? "\(path) is gone" : path).font(theme.monoFont(12)).foregroundStyle(theme.textSecondary)
+                        Text(removed.atom.freshness == .orphaned ? "\(path) is gone" : path).font(theme.monoFont(.path)).foregroundStyle(theme.textSecondary)
                     }
                     Text("Last used \(max(removed.atom.createdAt, removed.atom.lastRecalledAt).formatted(date: .long, time: .omitted))")
-                        .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
+                        .font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -263,17 +264,17 @@ private struct SleepSettings: View {
     }
 
     private func title(_ text: String) -> some View {
-        Text(text).font(theme.displayFont(15)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
+        Text(text).heading(.section).accessibilityAddTraits(.isHeader)
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
     }
 
     private func setting(_ name: String, _ explanation: String, isOn: Binding<Bool>) -> some View {
         HStack(alignment: .top, spacing: theme.spaceLg) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                Text(name).font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.textPrimary)
                 note(explanation)
             }
             Spacer(minLength: 0)
@@ -306,7 +307,7 @@ private struct TidyMenu: View {
             MenuLabel(title: "Tidy")
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .pressable(.filled)
         .menuIndicator(.hidden)
         .fixedSize()
         .confirmationDialog(

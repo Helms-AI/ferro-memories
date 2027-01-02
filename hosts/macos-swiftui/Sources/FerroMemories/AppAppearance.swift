@@ -22,6 +22,24 @@ struct ThemeSelection: Equatable, Sendable {
     }
 }
 
+/// Why the style file of a theme is not in use.
+struct StyleProblem: Equatable, Sendable {
+    /// For everyone.
+    let sentence: String
+    /// For the author of the theme, as the engine says it.
+    let detail: String
+
+    init?(_ style: FerroThemeStyle) {
+        switch style.status {
+        case .none, .applied: return nil
+        case .mismatch: sentence = "Its style file belongs to another theme or version, so it isn't used."
+        case .invalid: sentence = "Its style file has a mistake, so it isn't used."
+        case .contrastFailed: sentence = "Its style file makes something hard to read, so it isn't used."
+        }
+        detail = style.reason
+    }
+}
+
 /// The app model owns one reader across windows. Only explicit local choices are saved.
 @MainActor
 @Observable
@@ -29,6 +47,8 @@ final class AppAppearance {
     private(set) var selection: ThemeSelection
     private(set) var style = UiThemeStyle()
     private(set) var lastError: FerroThemeError?
+    /// Set if the theme has a style file that is not in use. The theme itself is fine.
+    private(set) var styleProblem: StyleProblem?
     private let reader: FerroThemeReader?
     @ObservationIgnored private var updates: AnyCancellable?
 
@@ -42,6 +62,7 @@ final class AppAppearance {
         updates = reader.$snapshot.combineLatest(reader.$lastError).sink { [weak self] snapshot, error in
             self?.style = UiThemeStyle(from: snapshot)
             self?.lastError = error
+            self?.styleProblem = snapshot.style.flatMap(StyleProblem.init)
         }
     }
 

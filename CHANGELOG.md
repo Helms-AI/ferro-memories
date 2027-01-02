@@ -4,6 +4,16 @@ All notable changes to **FerroMemories** (`Helms-AI/ferro-memories`) are documen
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- The app follows the optional style file of a theme: corners, borders, text sizes and weights, headings, line heights, links, chosen, hovered and pressed rows, lists and sheets, focus ring, icon weight, motion, and the colours of a signed record. It updates while the app runs. Reduced motion always wins.
+- Settings says so when a theme's style file isn't used, and why. The theme itself keeps working.
+
+### Changed
+- The app uses Ferro UI 0.10.0.
+- The search box and the question box show a gray outline while you type, not one in the accent colour. Without a style file, nothing else looks different.
+
 ## [0.2.0] - 2027-01-02
 
 ### Added
