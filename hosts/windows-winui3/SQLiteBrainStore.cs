@@ -218,7 +218,7 @@ public static partial class RedactorChain
 public sealed class SQLiteBrainStore : IDisposable
 {
     public const string ContractId = "@ferro/memories@1";
-    public const string Version = "0.1.0";
+    public const string Version = "0.2.0";
 
     private readonly SqliteConnection _conn;
     private readonly object _gate = new();

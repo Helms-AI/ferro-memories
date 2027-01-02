@@ -118,11 +118,8 @@ public sealed class FileSystemWatcherService : IDisposable
         var newOffset = cursor + chunk.Length;
         var linesRead = 0;
         var episodes = 0;
-        var fixes = 0;
         var noise = 0;
         var dupes = 0;
-        var lastErr = "";
-        var lastPath = "";
         var seenFailures = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var rawLine in Encoding.UTF8.GetString(chunk).Split('\n'))
@@ -155,67 +152,25 @@ public sealed class FileSystemWatcherService : IDisposable
                 int? exitCode = TryGetInt(root, "exit_code") ?? TryGetInt(root, "exitCode") ?? TryGetInt(root, "returncode");
                 var cited = TryGetString(root, "file_path") ?? TryGetString(root, "path") ?? "";
                 if (GitAndTomlPolicy.IsHardExcludedPath(cited)) cited = "";
-                var verifiedFix = false;
+                // The transcript does not supply a trusted check receipt.
 
                 if (exitCode is not null && exitCode != 0)
                 {
                     var key = $"{errSig}|{cited}";
                     if (!seenFailures.Add(key)) dupes++;
-                    lastErr = string.IsNullOrEmpty(errSig) ? "shell_error" : errSig;
-                    lastPath = cited;
-                }
-                else if (exitCode == 0 && !string.IsNullOrEmpty(lastErr))
-                {
-                    verifiedFix = true;
-                    errSig = lastErr;
-                    if (string.IsNullOrEmpty(cited)) cited = lastPath;
-                    lastErr = "";
-                    lastPath = "";
                 }
 
                 var epId = "ep_" + ShortHash($"{source.FilePath}:{cursor}:{linesRead}");
                 var title = redacted.Split('\n')[0];
                 if (title.Length > 120) title = title[..120];
-                _store.AppendEpisode(new EpisodicTurn(epId, source.HarnessId, source.RepoSlug, title, redacted[..Math.Min(2000, redacted.Length)], verifiedFix, errSig, cited, newOffset, SQLiteBrainStore.UnixNow()));
+                _store.AppendEpisode(new EpisodicTurn(epId, source.HarnessId, source.RepoSlug, title, redacted[..Math.Min(2000, redacted.Length)], false, errSig, cited, newOffset, SQLiteBrainStore.UnixNow()));
                 episodes++;
-
-                if (verifiedFix)
-                {
-                    var fixId = "fix_" + ShortHash($"{epId}|{title}");
-                    _store.Remember(new MemoryAtom(
-                        Id: fixId,
-                        ContentHash: "",
-                        Kind: AtomKind.FixPlaybook,
-                        Title: $"Verified Fix ({(string.IsNullOrEmpty(errSig) ? "resolved" : errSig)}): {title[..Math.Min(80, title.Length)]}",
-                        Summary: redacted[..Math.Min(320, redacted.Length)],
-                        Body: redacted[..Math.Min(2000, redacted.Length)],
-                        VaultId: "personal",
-                        Ring: TrustRing.Ring1Personal,
-                        HarnessId: source.HarnessId,
-                        RepoSlug: source.RepoSlug,
-                        ValidAsOfCommit: validCommit,
-                        CitedPaths: string.IsNullOrEmpty(cited) ? [] : [cited],
-                        ErrorSig: errSig,
-                        Confidence: 0.92,
-                        SynapticWeight: 0.85,
-                        RecallCount: 0,
-                        Pinned: false,
-                        CorroborationCount: 0,
-                        TrustTier: TrustTier.SelfAuthored,
-                        SupersededBy: null,
-                        Freshness: FreshnessState.Fresh,
-                        DriftedFileCount: 0,
-                        CreatedAt: SQLiteBrainStore.UnixNow(),
-                        LastRecalledAt: SQLiteBrainStore.UnixNow()
-                    ));
-                    fixes++;
-                }
             }
         }
 
         _store.SetCursor(source.FilePath, newOffset, source.HarnessId, source.RepoSlug);
         sw.Stop();
-        var ev = new IngestEvent("ing_" + ShortHash($"{source.FilePath}:{newOffset}:{sw.ElapsedTicks}"), source.HarnessId, source.FilePath, source.RepoSlug, linesRead, chunk.Length, episodes, fixes, noise, dupes, newOffset, sw.Elapsed.TotalMilliseconds, SQLiteBrainStore.UnixNow());
+        var ev = new IngestEvent("ing_" + ShortHash($"{source.FilePath}:{newOffset}:{sw.ElapsedTicks}"), source.HarnessId, source.FilePath, source.RepoSlug, linesRead, chunk.Length, episodes, 0, noise, dupes, newOffset, sw.Elapsed.TotalMilliseconds, SQLiteBrainStore.UnixNow());
         if (chunk.Length > 0) _store.RecordIngestEvent(ev);
         return ev;
     }

@@ -51,7 +51,8 @@ final class IntelligenceBenchmarkTests: XCTestCase {
         ]
 
         let turns = HarnessWatcherService.extractTurns(fromLines: lines, harnessId: "codex", repoSlug: "helms-ai/ferro-memories")
-        let promoted = turns.filter(\.verifiedFix)
+        let promoted = turns.filter(\.teaches)
+        XCTAssertFalse(turns.contains(where: \.verifiedFix))
         XCTAssertEqual(promoted.count, 1, "Expected exactly 1 genuine fix promoted, got \(promoted.map(\.title))")
         XCTAssertEqual(promoted.first?.errorSig, "G004")
         XCTAssertEqual(promoted.first?.citedPath, "plugger.lock")

@@ -136,7 +136,12 @@ public enum RulebookGraduator {
         frontmatter.append("---")
 
         let markdown = frontmatter.joined(separator: "\n") + "\n\n# \(safeTitle)\n\n\(safeBody)\n"
-        try Data(markdown.utf8).write(to: canonicalTarget, options: .atomic)
+        // Manual drafts are create-only. Link the complete draft atomically so
+        // another editor winning the race keeps their entire file.
+        let draft = canonicalRulesDir.appendingPathComponent(".draft-\(UUID().uuidString)")
+        try Data(markdown.utf8).write(to: draft, options: .withoutOverwriting)
+        defer { try? fm.removeItem(at: draft) }
+        try fm.linkItem(at: draft, to: targetURL)
 
         var syncRan = false
         var syncCommand = ""

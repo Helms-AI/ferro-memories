@@ -12,10 +12,10 @@ final class FerroMemoriesKitTests: XCTestCase {
             EpisodicTurn(id: "t2", harnessId: "claude", repoSlug: "helms-ai/ferro-memories", title: "retry 2 failed G004", rawOutput: noisyStdout, verifiedFix: false, errorSig: "G004", citedPath: "plugger.lock"),
             EpisodicTurn(id: "t3", harnessId: "claude", repoSlug: "helms-ai/ferro-memories", title: "retry 3 failed G004", rawOutput: noisyStdout, verifiedFix: false, errorSig: "G004", citedPath: "plugger.lock"),
             EpisodicTurn(id: "t4", harnessId: "claude", repoSlug: "helms-ai/ferro-memories", title: "retry 4 failed G004", rawOutput: noisyStdout, verifiedFix: false, errorSig: "G004", citedPath: "plugger.lock"),
-            EpisodicTurn(id: "t5", harnessId: "claude", repoSlug: "helms-ai/ferro-memories", title: "VERIFIED FIX: Recompute FIPS 180-4 SHA-256 digests in plugger.lock", rawOutput: "Recomputed SHA-256 digests in plugger.lock for G004; verification passed.", verifiedFix: true, errorSig: "G004", citedPath: "plugger.lock"),
+            EpisodicTurn(id: "t5", harnessId: "claude", repoSlug: "helms-ai/ferro-memories", title: "VERIFIED FIX: Recompute FIPS 180-4 SHA-256 digests in plugger.lock", rawOutput: "Recomputed SHA-256 digests in plugger.lock for G004; verification passed.", verifiedFix: true, errorSig: "G004", citedPath: "plugger.lock", evidence: testReceipt()),
         ]
 
-        let report = store.ingestSession(turns, headCommit: "8233b1b")
+        let report = store.ingestSession(turns, headCommit: "r1")
         XCTAssertEqual(report.episodesIngested, 5)
         XCTAssertGreaterThanOrEqual(report.noiseLinesStripped, 400)
         XCTAssertGreaterThanOrEqual(report.duplicatesFolded, 3)
@@ -209,7 +209,8 @@ final class FerroMemoriesKitTests: XCTestCase {
         XCTAssertEqual(first, 2)
         XCTAssertEqual(second, 0) // byte-offset cursor skips already-read bytes
 
-        let gradId = try XCTUnwrap(store.atoms.first?.id)
+        XCTAssertTrue(store.atoms.isEmpty)
+        let gradId = try store.remember(MemoryAtom(id: "manual", kind: .gotcha, title: "Ferro constants", summary: "Use a function")).id
         let md = try XCTUnwrap(store.graduateToRulebookMarkdown(atomId: gradId))
         XCTAssertTrue(md.hasPrefix("---\n"))
         XCTAssertTrue(md.contains("description:"))

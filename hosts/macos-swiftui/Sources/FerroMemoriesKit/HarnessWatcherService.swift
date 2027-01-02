@@ -217,6 +217,15 @@ public enum HarnessWatcherService {
         return ""
     }
 
+    /// Whether two commands run the same check: the same program and first argument, whatever the folder and options.
+    static func isSameCheck(_ one: String, _ other: String) -> Bool {
+        func check(_ command: String) -> [Substring] {
+            let last = command.components(separatedBy: "&&").last ?? command
+            return Array(last.split(whereSeparator: \.isWhitespace).prefix(2))
+        }
+        return one.isEmpty || other.isEmpty || check(one) == check(other)
+    }
+
     /// Parses structured Claude Code, Codex CLI, Antigravity, OpenCode, and Cursor JSONL lines
     /// into compact `EpisodicTurn` records with noise folding and verified `FixPlaybook` detection.
     public static func extractTurns(
@@ -227,6 +236,8 @@ public enum HarnessWatcherService {
     ) -> [EpisodicTurn] {
         struct PendingFailure {
             let command: String
+            /// The command that failed. Only the same command can show that the failure is fixed.
+            let failed: String
             let errorSig: String
             let citedPath: String
             let summary: String
@@ -238,6 +249,7 @@ public enum HarnessWatcherService {
         var runningOffset = startOffset
         var sessionRepoSlug = repoSlug
         var lastToolName = ""
+        var lastCommand = ""
 
         for (idx, rawLine) in lines.enumerated() {
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -247,7 +259,6 @@ public enum HarnessWatcherService {
             // Legacy/plain marker fallback
             guard let jsonData = trimmed.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] else {
-                let verified = trimmed.contains("VERIFIED FIX")
                 let folded = foldLargeOutput(trimmed)
                 let errSig = extractErrorSig(from: trimmed)
                 let cited = extractCitedPath(from: trimmed)
@@ -257,7 +268,7 @@ public enum HarnessWatcherService {
                     repoSlug: sessionRepoSlug,
                     title: String(folded.prefix(90)),
                     rawOutput: folded,
-                    verifiedFix: verified,
+                    verifiedFix: false,
                     errorSig: errSig,
                     citedPath: cited,
                     byteOffset: runningOffset
@@ -284,11 +295,14 @@ public enum HarnessWatcherService {
             let isReadOnlyResult = parsed.isToolResult && MemoryAdmissionClassifier.readOnlyInspectionTools.contains(lastToolName)
             let isDumpNoise = MemoryAdmissionClassifier.isToolDumpOrWrapper(cleanedText)
 
+            let ranCommand = parsed.command.isEmpty ? lastCommand : parsed.command
             // Capture command/path metadata from tool-call invocations even when there is no stdout yet.
             if !parsed.command.isEmpty && parsed.exitCode == nil && !parsed.isToolResult && !parsed.isError {
+                lastCommand = parsed.command
                 if let prev = pendingFailure {
                     pendingFailure = PendingFailure(
                         command: parsed.command,
+                        failed: prev.failed,
                         errorSig: prev.errorSig,
                         citedPath: cited.isEmpty ? prev.citedPath : cited,
                         summary: prev.summary,
@@ -314,6 +328,7 @@ public enum HarnessWatcherService {
                         } else {
                             pendingFailure = PendingFailure(
                                 command: parsed.command,
+                                failed: ranCommand,
                                 errorSig: errSig.isEmpty ? "EXIT_\(exitCode)" : errSig,
                                 citedPath: cited,
                                 summary: folded,
@@ -333,7 +348,7 @@ public enum HarnessWatcherService {
                         byteOffset: runningOffset
                     ))
                     continue
-                } else if let prev = pendingFailure, !isReadOnlyResult, !isDumpNoise {
+                } else if let prev = pendingFailure, !isReadOnlyResult, !isDumpNoise, isSameCheck(prev.failed, ranCommand) {
                     let fixErr = prev.errorSig
                     let fixPath = cited.isEmpty ? prev.citedPath : cited
                     let cmdLabel = (parsed.command.isEmpty ? prev.command : parsed.command).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -363,10 +378,11 @@ public enum HarnessWatcherService {
                         repoSlug: effectiveRepo,
                         title: title,
                         rawOutput: summary,
-                        verifiedFix: adm.admitted,
+                        verifiedFix: false,
                         errorSig: fixErr,
                         citedPath: MemoryAdmissionClassifier.isCleanCitedPath(fixPath) ? fixPath : "",
-                        byteOffset: runningOffset
+                        byteOffset: runningOffset,
+                        teaches: adm.admitted
                     ))
                     continue
                 }
@@ -377,13 +393,14 @@ public enum HarnessWatcherService {
                 if !parsed.command.isEmpty || !errSig.isEmpty || !cited.isEmpty {
                     pendingFailure = PendingFailure(
                         command: parsed.command,
+                        failed: ranCommand,
                         errorSig: errSig.isEmpty ? "TOOL_ERROR" : errSig,
                         citedPath: cited,
                         summary: folded,
                         retries: (pendingFailure?.retries ?? 0) + 1
                     )
                 }
-            } else if (parsed.verifiedHint || (parsed.isToolResult && pendingFailure != nil && parsed.succeeded && !isReadOnlyResult)) && !folded.isEmpty && !isDumpNoise {
+            } else if (parsed.verifiedHint || (parsed.isToolResult && parsed.succeeded && !isReadOnlyResult && pendingFailure.map { isSameCheck($0.failed, ranCommand) } == true)) && !folded.isEmpty && !isDumpNoise {
                 let prev = pendingFailure
                 pendingFailure = nil
                 let fixErr = prev?.errorSig ?? errSig
@@ -411,10 +428,11 @@ public enum HarnessWatcherService {
                     repoSlug: effectiveRepo,
                     title: title,
                     rawOutput: folded,
-                    verifiedFix: adm.admitted,
+                    verifiedFix: false,
                     errorSig: fixErr,
                     citedPath: MemoryAdmissionClassifier.isCleanCitedPath(fixPath) ? fixPath : "",
-                    byteOffset: runningOffset
+                    byteOffset: runningOffset,
+                    teaches: adm.admitted
                 ))
                 continue
             }
@@ -449,10 +467,11 @@ public enum HarnessWatcherService {
                             repoSlug: effectiveRepo,
                             title: title,
                             rawOutput: folded,
-                            verifiedFix: true,
+                            verifiedFix: false,
                             errorSig: errSig,
                             citedPath: MemoryAdmissionClassifier.isCleanCitedPath(cited) ? cited : "",
-                            byteOffset: runningOffset
+                            byteOffset: runningOffset,
+                            teaches: true
                         ))
                         continue
                     }

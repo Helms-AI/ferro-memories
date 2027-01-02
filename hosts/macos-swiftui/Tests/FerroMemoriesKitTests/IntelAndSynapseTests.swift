@@ -516,7 +516,8 @@ final class IntelAndSynapseTests: XCTestCase {
                 rawOutput: "Recomputed SHA-256 digest",
                 verifiedFix: true,
                 errorSig: "G004",
-                citedPath: "plugger.lock"
+                citedPath: "plugger.lock",
+                evidence: testReceipt()
             ),
         ]
         let record = await scheduler.runOnce(
@@ -625,6 +626,14 @@ final class IntelAndSynapseTests: XCTestCase {
         let md = try String(contentsOfFile: res.ruleFileURL, encoding: .utf8)
         XCTAssertTrue(md.hasPrefix("---\n"))
         XCTAssertTrue(md.contains("SQLite WAL Locking"))
+
+        // A repeated manual export cannot replace the rule a developer edited.
+        try "Keep my edit".write(toFile: res.ruleFileURL, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(try RulebookGraduator.graduate(RulebookGraduationRequest(
+            repoRoot: repo, slug: "sqlite-wal-locking", description: "New", title: "New",
+            body: "Unexpected overwrite", runSync: false
+        )))
+        XCTAssertEqual(try String(contentsOfFile: res.ruleFileURL, encoding: .utf8), "Keep my edit")
 
         // Traversal & invalid slugs MUST fail closed
         for bad in ["../escape", "a/b", "a\\b", "..", "/etc/passwd", "UPPERCASE", "-leading", ""] {

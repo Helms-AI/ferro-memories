@@ -4,14 +4,55 @@ All notable changes to **FerroMemories** (`Helms-AI/ferro-memories`) are documen
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - Unreleased
+
+### Added
+- **Quarantine:** sleep, tidying and "this is noise" set memories aside instead of deleting them. `ferro-memories hygiene --action list` shows them, and `hygiene --action restore --id ID` brings one back.
+- **Assistant** tab on the Overview: ask your memories a question, and see what came in from your agents.
+- `ferro-memories feedback --id ID --rating helpful|noise` tells the search what helped. The app has the same under **More**.
+- `ferro-memories tune` adapts the ranking in small, reversible steps. You can switch this off under Activity & Sleep.
+- `ferro-memories hygiene` finds noise, near copies and stale memories. The app has the same under **Tidy**.
+- Agent sessions teach memories again. These memories have the trust level `observed`, because nobody confirmed them.
+- **Still correct** confirms a memory whose file changed. Saving an edit does the same.
+- The macOS app follows shared Ferro appearance and installed themes. Saved local choices stay in effect until you choose **Follow shared appearance** in Settings. The former Helms swatch uses Cobalt.
+- Separate `ferro-memories-knowledge` worker for Workshop discovery, lifecycle probes and scoped handoff. Reads require a qualified plugin identity and an independently authenticated ledger.
+- Standalone FerroScopedKnowledge dynamic library for injected, summary-only project reads, with pinned Harness SPI wire and behavior checks.
+- Preview recurring verified incidents as project Rulebook changes. Require fresh source access, exact approval and separate rollback consent. Manual macOS drafts preserve existing rules.
+- Recipient-bound Agent Bus reference exchange with durable SQLite receipts and withdrawal tracking on macOS. Legacy full-atom relay requests now fail closed on all three hosts.
+- Injected `project-knowledge@0.1` provider for live authorized reads, cited cards, bounded expansion and non-learning replay.
+- Portable checks, independent review, source invalidation and replacement history for project knowledge. Existing records are preserved as observations.
+
+### Changed
+- The Activity & Sleep screen now says what the last sleep did, and lists the memories that are set aside, each with its reason and **Bring back**. Below them is what your agents taught it. The settings say in plain words when sleep runs and what it may do.
+- The choice of a language model for sleep is gone from the app. Sleep never used one.
+- `sleep` no longer takes `--elapsed-days`.
+- The Search screen now answers one question: what does an agent get if it asks this? It searches as you type, underlines the words it found, says why each memory was found, and shows which ones don't fit in the token budget.
+- The Synapse screen is now **Sharing**. It shows the exact words that leave this Mac, puts copies with an email address, a server name, a long number or a changed file first, and underlines what to check. You approve each copy after you read it, so **Approve All** is gone.
+- **Keep on this Mac** changes who may read the memory, so the next sleep doesn't offer it again. **Take back approval** returns an approved copy to the review.
+- The app remembers what it sent. A send that fails or stays in the local repository says so, and the activity log no longer records it as a success.
+- The Overview screen of the macOS app starts with the memories that the next agent will get. Memories whose file changed or was deleted come first, each with its reason. One panel holds the chosen memory and its actions.
+- The app checks the open project against Git when it starts.
 
 ### Fixed
-- **Data loss:** sleep never deletes a memory for good. Each sleep aged every memory by 30 days, and sleep can run every 30 minutes. Now a memory goes only when its files are gone and nobody used it for 180 days, and it goes to the quarantine, where it can be restored.
-- **Data loss:** sleep reads the saved memories again before it starts. Before, `ferro-memories watch` could undo a pin or an edit, or bring back a forgotten memory.
-- **Data loss:** sleep folds two memories only when they are exact copies, and merges near-duplicates only inside one vault.
-- The switches for removing and sharing memories now work, and `watch` follows a changed setting without a restart.
-- All processes share the time of the last sleep, and "Deterministic Only (Off)" no longer sleeps every minute.
+- **Data loss:** sleep no longer deletes recent memories. Each sleep aged every memory by 30 days, and sleep can run every 30 minutes, so a memory whose file was deleted, or only missing on another branch, could be gone after three idle hours. Now a memory goes to the quarantine, and only when its files are gone and nobody used it for 180 days.
+- **Data loss:** sleep folds two memories only when they are exact copies in the same project and vault, and merges near copies only inside one vault. Before, the same words in two projects left one project without its memory.
+- **Data loss:** sleep reads the saved memories again before it starts. Before, `ferro-memories watch` could remove a memory that you just pinned or used, undo an edit, or bring back a memory that you forgot.
+- `ferro-memories watch` follows a changed sleep setting without a restart.
+- The switches for removing and sharing memories now work. Before, sleep did both with the switches off, and reported 0.
+- "Deterministic Only (Off)" no longer sleeps every minute while the Mac is idle. The app, the command line and agents now share the time of the last sleep.
+- **Security:** a copy of a memory that you forgot, edited, replaced or kept on this Mac is never sent. Before, its approved copy stayed in the queue.
+- **Security:** home folders are removed from shared text wherever they stand, for example in backticks, quotes or brackets. Before, only a path after a space was shortened.
+- Search no longer returns memories that only share words such as "the" or "is" with the question, or that only look similar letter by letter. An agent that asks about something you never saved now gets nothing, instead of unrelated memories.
+- Search finds singular and plural forms: "refund" finds "refunds".
+- Sleep no longer queues the same memory twice or clears its approval.
+- Looking at a memory in the app no longer counts as use by an agent, so it no longer raises the strength of that memory.
+- Themes show their own fonts and bold text again. The app read the theme's list of fonts as the name of one font.
+- Editing a memory also updates the longer text when it was the same as the summary.
+- The tabs no longer cover the Lens menu in a small window.
+- Pin `ferro.memories` as the Workshop owner for lifecycle probes, discovery and scoped reads. The offer and personal plugin retain `ferro-memories`.
+- A memory in the quarantine is never sent: its copy leaves the sharing queue.
+- A store made by either development line gets the missing tables and columns when it opens.
+- A successful command or transcript label alone can no longer certify a failed check.
 
 ## [0.1.0] - 2026-12-29
 

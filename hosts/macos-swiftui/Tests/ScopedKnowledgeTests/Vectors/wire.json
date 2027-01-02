@@ -1,0 +1,1324 @@
+{
+  "contract": "project-knowledge@0.1",
+  "version": "0.1.0",
+  "spiVersion": "0.2",
+  "summary": "Use generation 3 with grant-a for reads and grant-<operation> for each optional operation on a synthetic manual. utf8-byte counts UTF-8 bytes of the complete compact result, including citations.",
+  "requiredFeatures": [
+    "describe",
+    "lookup",
+    "expand"
+  ],
+  "validateOutputSchema": true,
+  "fixtures": [
+    {
+      "id": "metadata",
+      "op": "describe",
+      "params": {},
+      "result": {
+        "contributions": [
+          {
+            "id": "example.org/retrieval",
+            "owner": "publisher",
+            "versionRange": "^0.1.0",
+            "dependencies": [],
+            "dimensions": [
+              "example.org/team"
+            ],
+            "kinds": [
+              "example.org/decision"
+            ],
+            "operations": [
+              "describe",
+              "lookup",
+              "expand",
+              "ingest",
+              "supersede",
+              "withdraw",
+              "exchange"
+            ],
+            "permissions": [
+              "example.org/read",
+              "example.org/ingest",
+              "example.org/supersede",
+              "example.org/withdraw",
+              "example.org/exchange"
+            ],
+            "settingsSchemaRef": "settings-v1",
+            "health": "healthy",
+            "failure": "deny-required"
+          }
+        ]
+      }
+    },
+    {
+      "id": "query",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "result": {
+        "outcome": "complete",
+        "cards": [
+          {
+            "ref": "lesson-1",
+            "kind": "example.org/decision",
+            "summary": "Retry only after checking delivery.",
+            "sourceId": "manual",
+            "owner": "author",
+            "revision": "r1",
+            "observedAt": "2026-01-01T00:00:00Z",
+            "freshness": "current",
+            "evidenceState": "reviewed",
+            "evidenceRef": "review-1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "detail",
+      "op": "expand",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "ref": "lesson-1"
+      },
+      "result": {
+        "outcome": "complete",
+        "cards": [
+          {
+            "ref": "lesson-1",
+            "kind": "example.org/decision",
+            "summary": "Retry only after checking delivery.",
+            "sourceId": "manual",
+            "owner": "author",
+            "revision": "r1",
+            "observedAt": "2026-01-01T00:00:00Z",
+            "freshness": "current",
+            "evidenceState": "reviewed",
+            "evidenceRef": "review-1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "capture",
+      "op": "ingest",
+      "whenFeature": "ingest",
+      "params": {
+        "requestId": "add",
+        "scope": {
+          "scopeRef": "grant-ingest",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/ingest",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "card": {
+          "ref": "lesson-2",
+          "kind": "example.org/decision",
+          "summary": "Retry only after checking delivery.",
+          "sourceId": "manual",
+          "owner": "author",
+          "revision": "r1",
+          "observedAt": "2026-01-01T00:00:00Z",
+          "freshness": "current",
+          "evidenceState": "proposed",
+          "evidenceRef": "review-1"
+        }
+      },
+      "result": {
+        "requestId": "add",
+        "ref": "lesson-2"
+      }
+    },
+    {
+      "id": "replace",
+      "op": "supersede",
+      "whenFeature": "supersede",
+      "params": {
+        "requestId": "replace",
+        "scope": {
+          "scopeRef": "grant-supersede",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/supersede",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "ref": "lesson-0",
+        "replacementRef": "lesson-1"
+      },
+      "result": {
+        "requestId": "replace",
+        "ref": "lesson-0"
+      }
+    },
+    {
+      "id": "remove",
+      "op": "withdraw",
+      "whenFeature": "withdraw",
+      "params": {
+        "requestId": "remove",
+        "scope": {
+          "scopeRef": "grant-withdraw",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/withdraw",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "ref": "lesson-3"
+      },
+      "result": {
+        "requestId": "remove",
+        "ref": "lesson-3"
+      }
+    },
+    {
+      "id": "share",
+      "op": "exchange",
+      "whenFeature": "exchange",
+      "params": {
+        "requestId": "share",
+        "scope": {
+          "scopeRef": "grant-exchange",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/exchange",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "ref": "lesson-1",
+        "destinationRef": "room-a",
+        "recipientRef": "reader-a"
+      },
+      "result": {
+        "requestId": "share",
+        "exchangeRef": "recipient-reference",
+        "expiresAt": "2099-01-01T00:00:00Z"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "id": "unknown-op",
+      "title": "Reject unsupported operations",
+      "op": "__tck_nonexistent_op__",
+      "params": {},
+      "expectOk": false,
+      "expectErrorCode": "UNSUPPORTED_OP"
+    },
+    {
+      "id": "describe",
+      "title": "Advertise a contribution",
+      "op": "describe",
+      "params": {},
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "contributions",
+          "minItems": 1
+        }
+      ]
+    },
+    {
+      "id": "preview",
+      "title": "Read a cited decision twice in preview mode",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "repeat": 2,
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "outcome",
+          "equals": "complete"
+        },
+        {
+          "path": "cards.0.ref",
+          "equals": "lesson-1"
+        },
+        {
+          "path": "cards.0.evidenceRef",
+          "equals": "review-1"
+        }
+      ]
+    },
+    {
+      "id": "explain",
+      "title": "Read a cited decision twice in explain mode",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "explain",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "repeat": 2,
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "outcome",
+          "equals": "complete"
+        },
+        {
+          "path": "cards.0.ref",
+          "equals": "lesson-1"
+        },
+        {
+          "path": "cards.0.evidenceRef",
+          "equals": "review-1"
+        }
+      ]
+    },
+    {
+      "id": "replay",
+      "title": "Read a cited decision twice in replay mode",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "replay",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "repeat": 2,
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "outcome",
+          "equals": "complete"
+        },
+        {
+          "path": "cards.0.ref",
+          "equals": "lesson-1"
+        },
+        {
+          "path": "cards.0.evidenceRef",
+          "equals": "review-1"
+        }
+      ]
+    },
+    {
+      "id": "expand",
+      "title": "Resolve an authorized reference",
+      "op": "expand",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "ref": "lesson-1"
+      },
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "cards.0.sourceId",
+          "equals": "manual"
+        },
+        {
+          "path": "cards.0.revision",
+          "equals": "r1"
+        }
+      ]
+    },
+    {
+      "id": "stale-generation",
+      "title": "Recheck generation on expansion",
+      "op": "expand",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 2,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "ref": "lesson-1"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "unscoped",
+      "title": "Deny a bare reference",
+      "op": "expand",
+      "params": {
+        "ref": "lesson-1"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "no-source",
+      "title": "Deny no-source",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "no-dimension",
+      "title": "Deny no-dimension",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": []
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "unknown-mandatory",
+      "title": "Deny unknown-mandatory",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "other.org/unknown",
+              "valueRef": "x",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "expired-grant",
+      "title": "Deny expired-grant",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2000-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "changed-binding",
+      "title": "Deny changed-binding",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-b",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "incompatible-channel",
+      "title": "Deny incompatible-channel",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "1.0.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "changed-provider",
+      "title": "Deny changed-provider",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "unselected",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "wrong-purpose",
+      "title": "Deny wrong-purpose",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/share",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "other-source",
+      "title": "Deny other-source",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "notes"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "wrong-revision",
+      "title": "Deny wrong-revision",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r2",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "missing-authority",
+      "title": "Deny missing-authority",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "absent",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "budget",
+      "title": "Omit the entire decision when it cannot fit",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 64,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "outcome",
+          "equals": "omitted"
+        },
+        {
+          "path": "cards",
+          "maxItems": 0
+        }
+      ]
+    },
+    {
+      "id": "impossible-budget",
+      "title": "Reject a budget too small for the outcome",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 1,
+        "tokenizer": "utf8-byte",
+        "query": "retry"
+      },
+      "expectOk": false,
+      "expectErrorCode": "INVALID_PARAMS"
+    },
+    {
+      "id": "no-match",
+      "title": "Abstain on an unrelated query",
+      "op": "lookup",
+      "params": {
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "mode": "preview",
+        "maxTokens": 600,
+        "tokenizer": "utf8-byte",
+        "query": "unrelated"
+      },
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "outcome",
+          "equals": "abstained"
+        },
+        {
+          "path": "cards",
+          "maxItems": 0
+        }
+      ]
+    },
+    {
+      "id": "read-only-ingest",
+      "title": "A read grant cannot authorize ingest",
+      "op": "ingest",
+      "whenFeature": "ingest",
+      "params": {
+        "requestId": "add",
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "card": {
+          "ref": "lesson-2",
+          "kind": "example.org/decision",
+          "summary": "Retry only after checking delivery.",
+          "sourceId": "manual",
+          "owner": "author",
+          "revision": "r1",
+          "observedAt": "2026-01-01T00:00:00Z",
+          "freshness": "current",
+          "evidenceState": "proposed",
+          "evidenceRef": "review-1"
+        }
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "read-only-supersede",
+      "title": "A read grant cannot authorize supersede",
+      "op": "supersede",
+      "whenFeature": "supersede",
+      "params": {
+        "requestId": "replace",
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "ref": "lesson-0",
+        "replacementRef": "lesson-1"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "read-only-withdraw",
+      "title": "A read grant cannot authorize withdraw",
+      "op": "withdraw",
+      "whenFeature": "withdraw",
+      "params": {
+        "requestId": "remove",
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "ref": "lesson-3"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "read-only-exchange",
+      "title": "A read grant cannot authorize exchange",
+      "op": "exchange",
+      "whenFeature": "exchange",
+      "params": {
+        "requestId": "share",
+        "scope": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "ref": "lesson-1",
+        "destinationRef": "room-a",
+        "recipientRef": "reader-a"
+      },
+      "expectOk": false,
+      "expectErrorCode": "PERMISSION_DENIED"
+    },
+    {
+      "id": "ingest",
+      "title": "Acknowledge an identical retry of ingest",
+      "op": "ingest",
+      "params": {
+        "requestId": "add",
+        "scope": {
+          "scopeRef": "grant-ingest",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/ingest",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "card": {
+          "ref": "lesson-2",
+          "kind": "example.org/decision",
+          "summary": "Retry only after checking delivery.",
+          "sourceId": "manual",
+          "owner": "author",
+          "revision": "r1",
+          "observedAt": "2026-01-01T00:00:00Z",
+          "freshness": "current",
+          "evidenceState": "proposed",
+          "evidenceRef": "review-1"
+        }
+      },
+      "whenFeature": "ingest",
+      "repeat": 2,
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "requestId",
+          "equals": "add"
+        }
+      ]
+    },
+    {
+      "id": "supersede",
+      "title": "Acknowledge an identical retry of supersede",
+      "op": "supersede",
+      "params": {
+        "requestId": "replace",
+        "scope": {
+          "scopeRef": "grant-supersede",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/supersede",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "ref": "lesson-0",
+        "replacementRef": "lesson-1"
+      },
+      "whenFeature": "supersede",
+      "repeat": 2,
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "requestId",
+          "equals": "replace"
+        }
+      ]
+    },
+    {
+      "id": "withdraw",
+      "title": "Acknowledge an identical retry of withdraw",
+      "op": "withdraw",
+      "params": {
+        "requestId": "remove",
+        "scope": {
+          "scopeRef": "grant-withdraw",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/withdraw",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "ref": "lesson-3"
+      },
+      "whenFeature": "withdraw",
+      "repeat": 2,
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "requestId",
+          "equals": "remove"
+        }
+      ]
+    },
+    {
+      "id": "exchange",
+      "title": "Acknowledge an identical retry of exchange",
+      "op": "exchange",
+      "params": {
+        "requestId": "share",
+        "scope": {
+          "scopeRef": "grant-exchange",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/exchange",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 3,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            }
+          ]
+        },
+        "ref": "lesson-1",
+        "destinationRef": "room-a",
+        "recipientRef": "reader-a"
+      },
+      "whenFeature": "exchange",
+      "repeat": 2,
+      "expectOk": true,
+      "assertions": [
+        {
+          "path": "requestId",
+          "equals": "share"
+        }
+      ]
+    }
+  ]
+}

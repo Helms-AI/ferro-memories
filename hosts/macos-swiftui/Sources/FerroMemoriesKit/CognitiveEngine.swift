@@ -66,6 +66,42 @@ public enum CodeTokenizer {
         return tokens
     }
 
+    /// Words that carry a sentence and say nothing about its subject.
+    private static let fillers: Set<String> = Set("""
+    a about all also am an and any are as at be been but by can could did do does for from get had has have how i if in into is it its
+    just like may me might my need not of off on or our out please shall should so some than that the their them then there these they
+    this those to too up us very was we were what when where which while who why will with would you your
+    """.split(whereSeparator: \.isWhitespace).map(String.init))
+
+    /// The words of a question that say what it is about, each once, without punctuation around them.
+    public static func subjectWords(_ question: String) -> [String] {
+        let plain = question.split(whereSeparator: \.isWhitespace)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "?!.,;:\"'()[]{}<>`")) }
+            .joined(separator: " ")
+        var seen = Set<String>()
+        return tokenize(plain).filter { !fillers.contains($0) && seen.insert($0).inserted }
+    }
+
+    /// One form for singular and plural, so "refund" finds "refunds".
+    static func singular(_ word: String) -> String {
+        guard word.count > 3, word.hasSuffix("s"), !["ss", "us", "is"].contains(where: word.hasSuffix) else { return word }
+        return word.count > 4 && word.hasSuffix("ies") ? word.dropLast(3) + "y" : String(word.dropLast())
+    }
+
+    /// Terms to index: each word as written, and in its singular form.
+    static func terms(_ text: String) -> Set<String> {
+        let words = tokenize(text)
+        return Set(words).union(words.map(singular))
+    }
+
+    /// The words of `question` that `text` contains, as the person typed them.
+    public static func sharedWords(_ question: String, in text: String) -> [String] {
+        let found = terms(text)
+        return subjectWords(question).filter { word in
+            found.contains(singular(word)) || expandAlias(word).map(found.contains) == true
+        }
+    }
+
     public static func expandAlias(_ token: String) -> String? {
         switch token {
         case "stop", "prevent": return "prevents"
@@ -134,10 +170,10 @@ public final class BrainStore: @unchecked Sendable {
         let ngramSig: (UInt64, UInt64, UInt64, UInt64)
 
         init(atom: MemoryAtom) {
-            self.titleTerms = Set(CodeTokenizer.tokenize(atom.title))
-            self.summaryTerms = Set(CodeTokenizer.tokenize(atom.summary))
-            self.errTerms = Set(CodeTokenizer.tokenize(atom.errorSig))
-            self.pathTerms = Set(CodeTokenizer.tokenize(atom.citedPaths.joined(separator: " ")))
+            self.titleTerms = CodeTokenizer.terms(atom.title)
+            self.summaryTerms = CodeTokenizer.terms(atom.summary)
+            self.errTerms = CodeTokenizer.terms(atom.errorSig)
+            self.pathTerms = CodeTokenizer.terms(atom.citedPaths.joined(separator: " "))
             self.normTokenSet = MemoryAdmissionClassifier.normalizedTokenSet("\(atom.title) \(atom.summary)")
             self.cardTokens = atom.compactCardTokens
             let tSig = CodeTokenizer.ngramSignature(atom.title, maxChars: 64)
@@ -459,9 +495,11 @@ public final class BrainStore: @unchecked Sendable {
         let entry = AtomIndexEntry(atom: finalClean)
         try sqlite.upsertAtom(finalClean, notify: notify)
 
-        let newRedactions = lock.withLock { cache -> Int in
+        let (newRedactions, needsNewReview) = lock.withLock { cache -> (Int, Bool) in
             cache.redactionsApplied += totalRed
+            var changed = false
             if let idx = cache.atomPos[finalClean.id] {
+                changed = !finalClean.sharesSameContent(as: cache.atoms[idx])
                 cache.atoms[idx] = finalClean
                 cache.entries[idx] = entry
                 cache.postingsDirty = true
@@ -474,8 +512,9 @@ public final class BrainStore: @unchecked Sendable {
                     cache.appendToPostings(index: newIdx, entry: entry)
                 }
             }
-            return cache.redactionsApplied
+            return (cache.redactionsApplied, changed)
         }
+        if needsNewReview { withdrawCopies(ofAtoms: [finalClean.id]) }
         if totalRed > 0 {
             try? sqlite.setMeta(key: "redactions_applied", value: String(newRedactions), notify: false)
         }
@@ -487,6 +526,12 @@ public final class BrainStore: @unchecked Sendable {
         try remember(rawAtom, repoRoot: repoRoot)
     }
 
+    /// Reads a memory without counting it as use. For screens; agents fetch with `getAtom`.
+    public func atom(id: String) -> MemoryAtom? {
+        lock.withLock { cache in cache.atomPos[id].map { cache.atoms[$0] } }
+    }
+
+    /// Fetches a memory for an agent: counts the use and raises its weight.
     public func getAtom(id: String) -> MemoryAtom? {
         reinforceAtom(id: id, factor: nil)
     }
@@ -504,6 +549,22 @@ public final class BrainStore: @unchecked Sendable {
         }
         if let updated {
             try? sqlite.upsertAtom(updated, notify: false)
+        }
+        return updated
+    }
+
+    /// Marks a memory as checked by a person at `headCommit`. Nil when it doesn't exist or a newer memory replaced it.
+    @discardableResult
+    public func confirmStillCorrect(id: String, headCommit: String) -> MemoryAtom? {
+        let updated: MemoryAtom? = lock.withLock { cache in
+            guard let idx = cache.atomPos[id], cache.atoms[idx].supersededBy == nil else { return nil }
+            cache.atoms[idx].freshness = .fresh
+            cache.atoms[idx].driftedFileCount = 0
+            if !headCommit.isEmpty { cache.atoms[idx].validAsOfCommit = headCommit }
+            return cache.atoms[idx]
+        }
+        if let updated {
+            try? sqlite.upsertAtom(updated, notify: true)
         }
         return updated
     }
@@ -548,6 +609,7 @@ public final class BrainStore: @unchecked Sendable {
             return true
         }
         _ = try? sqlite.deleteAtom(id: id, notify: true)
+        withdrawCopies(ofAtoms: [id])
         return removed
     }
 
@@ -561,6 +623,7 @@ public final class BrainStore: @unchecked Sendable {
             return cache.atoms[idx]
         }
         if let oldUpdated {
+            withdrawCopies(ofAtoms: [oldId])
             try? sqlite.upsertAtom(oldUpdated, notify: true)
             let edge = GraphEdge(fromId: storedNew.id, toId: oldId, relation: "supersedes", weight: 1.0)
             try? sqlite.upsertGraphEdge(edge, notify: false)
@@ -829,6 +892,7 @@ public final class BrainStore: @unchecked Sendable {
         guard let target else { return false }
         let rec = QuarantinedAtomRecord(atom: target, reason: reason, noiseScore: noiseScore, patternSignature: patternSignature)
         try? sqlite.quarantineAtom(rec, notify: true)
+        withdrawCopies(ofAtoms: [id])
         return true
     }
 
@@ -914,20 +978,22 @@ public final class BrainStore: @unchecked Sendable {
             let safeOutput = RedactorChain.shared.redact(t.rawOutput).text
             let safeTitle = RedactorChain.shared.redact(t.title).text
             let safeErr = RedactorChain.shared.redact(t.errorSig).text
+            let checked = t.verifiedFix && t.evidence?.success.revision == resolvedHead
             cleanEpisodes.append(EpisodicTurn(
                 id: t.id,
                 harnessId: t.harnessId,
                 repoSlug: t.repoSlug,
                 title: safeTitle,
                 rawOutput: safeOutput,
-                verifiedFix: t.verifiedFix,
+                verifiedFix: checked,
                 errorSig: safeErr,
                 citedPath: t.citedPath,
                 byteOffset: t.byteOffset,
-                timestamp: t.timestamp
+                timestamp: t.timestamp,
+                evidence: t.evidence
             ))
 
-            if !t.verifiedFix {
+            if !checked && !t.teaches {
                 stripped += max(1, t.rawOutput.split(separator: "\n", omittingEmptySubsequences: false).count)
                 let sigKey = "\(t.repoSlug)|\(t.errorSig)|\(t.citedPath)"
                 if !seenRetries.insert(sigKey).inserted {
@@ -951,7 +1017,8 @@ public final class BrainStore: @unchecked Sendable {
                     existingAtoms: existingSnapshot,
                     policy: activePolicy
                 )
-                if !adm.admitted {
+                // A matching receipt is proof, so only observations must pass the noise filter.
+                if !checked && !adm.admitted {
                     if adm.matchedPattern == "near_duplicate" {
                         folded += 1
                     } else {
@@ -962,7 +1029,7 @@ public final class BrainStore: @unchecked Sendable {
                 let atom = MemoryAtom(
                     id: "\(inferredKind == .fixPlaybook ? "fix" : inferredKind.rawValue.lowercased())_\(t.id)",
                     kind: inferredKind,
-                    title: safeTitle,
+                    title: checked ? safeTitle : safeTitle.replacingOccurrences(of: "VERIFIED FIX", with: "Fix seen"),
                     summary: compactSummary,
                     body: safeOutput,
                     vaultId: "helms-ai",
@@ -972,7 +1039,7 @@ public final class BrainStore: @unchecked Sendable {
                     validAsOfCommit: resolvedHead,
                     citedPaths: t.citedPath.isEmpty ? [] : [t.citedPath],
                     errorSig: safeErr,
-                    trustTier: .selfAuthored
+                    trustTier: checked ? .selfAuthored : .observed
                 )
                 if (try? remember(atom, notify: false)) != nil {
                     promoted += 1
@@ -1121,11 +1188,7 @@ public final class BrainStore: @unchecked Sendable {
             quarantineAtom(id: id, reason: "Its files are gone and nobody used it for \(MemoryAtom.daysUnused) days", noiseScore: 0, patternSignature: "unused")
         }
         for envelope in offered { try? sqlite.upsertAirlock(envelope, notify: false) }
-        clock.lastRun = now
-        saveSleepClock(clock)
-        sqlite.postChangedNotification()
-
-        return SleepReport(
+        let report = SleepReport(
             episodesIngested: 0,
             noiseLinesStripped: 0,
             duplicatesFolded: folded.count,
@@ -1134,6 +1197,11 @@ public final class BrainStore: @unchecked Sendable {
             airlockStaged: offered.count,
             durationMs: Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
         )
+        clock.lastRun = now
+        clock.lastReport = report
+        saveSleepClock(clock)
+        sqlite.postChangedNotification()
+        return report
     }
 
     public var sleepClock: SleepClock {
@@ -1161,8 +1229,10 @@ public final class BrainStore: @unchecked Sendable {
     ) -> SearchResponse {
         let t0 = DispatchTime.now().uptimeNanoseconds
         let effectiveLens = lens ?? activeLens
-        let qTokens = CodeTokenizer.tokenize(query)
-        let qAliases = qTokens.compactMap { CodeTokenizer.expandAlias($0) }
+        let subject = CodeTokenizer.subjectWords(query)
+        let qTokens = subject.map(CodeTokenizer.singular)
+        let qAliases = subject.compactMap { CodeTokenizer.expandAlias($0) }
+        let isListing = query.allSatisfy(\.isWhitespace)
         let qSig = CodeTokenizer.ngramSignature(query, maxChars: 128)
         let queryIntent = QueryIntentClassifier.classify(query)
         let quantizedQuery = queryVector.map { SIMDVectorMath.quantizeInt8($0) }
@@ -1249,7 +1319,9 @@ public final class BrainStore: @unchecked Sendable {
                 fieldWeights: fieldWeights,
                 now: now
             )
-            let matches = qTokens.isEmpty ? (sb.graph >= 0.35) : (sb.bm25 > 0.0 || sb.vector >= 0.35 || (graphBoost[atom.id] ?? 0.0) >= 0.25)
+            // Similar letters only help to order memories that share a word. Long texts all look alike.
+            let sameMeaning = quantizedQuery != nil && sb.vector >= 0.35
+            let matches = isListing ? sb.graph >= 0.35 : (sb.bm25 > 0 || sameMeaning || (graphBoost[atom.id] ?? 0) >= 0.25)
             if matches {
                 scored.append((atom, idxEntry, sb))
             }
@@ -1265,11 +1337,6 @@ public final class BrainStore: @unchecked Sendable {
             for tk in qAliases {
                 if let list = snapshotPostings[tk] {
                     for i in list { candidateFlags[i] = true }
-                }
-            }
-            for i in snapshotEntries.indices where !candidateFlags[i] {
-                if CodeTokenizer.jaccard256(qSig, snapshotEntries[i].ngramSig) >= 0.35 {
-                    candidateFlags[i] = true
                 }
             }
             for atomId in graphBoost.keys {
@@ -1458,6 +1525,7 @@ public final class BrainStore: @unchecked Sendable {
         }
         do {
             let env = try SynapseAirlock.prepareEnvelope(atom: atom, channel: channel)
+            withdrawCopies(ofAtoms: [atomId])
             try sqlite.upsertAirlock(env, notify: true)
             lock.withLock { $0.airlock.insert(env, at: 0) }
             return env
@@ -1478,6 +1546,51 @@ public final class BrainStore: @unchecked Sendable {
         }
         if ok { _ = try? sqlite.setAirlockApproved(atomHash: atomHash, approved: true, notify: true) }
         return ok
+    }
+
+    /// The copies that may leave this Mac: approved by a person, and still backed by a memory that holds.
+    public var approvedToShare: [SynapseEnvelope] {
+        lock.withLock { cache in
+            cache.airlock.filter { copy in
+                guard copy.approved, let idx = cache.atomPos[copy.atomId] else { return false }
+                return cache.atoms[idx].supersededBy == nil
+            }
+        }
+    }
+
+    /// The copies that reached every route they were sent on, by envelope hash. An edited memory gets a new hash.
+    public var sentCopies: Set<String> {
+        guard let text = sqlite.getMeta(key: Self.sentCopiesKey) else { return [] }
+        return Set(text.split(separator: "\n").map(String.init))
+    }
+
+    public func markSent(_ copies: [SynapseEnvelope]) throws {
+        let hashes = sentCopies.union(copies.map(\.envelopeHash))
+        try sqlite.setMeta(key: Self.sentCopiesKey, value: hashes.sorted().joined(separator: "\n"), notify: true)
+    }
+
+    private static let sentCopiesKey = "sent_copies"
+
+    /// Takes an approval back. The copy waits for review again.
+    @discardableResult
+    public func withdrawApproval(atomHash: String) -> Bool {
+        let found: Bool = lock.withLock { cache in
+            guard let idx = cache.airlock.firstIndex(where: { $0.atomHash == atomHash }) else { return false }
+            cache.airlock[idx].approved = false
+            return true
+        }
+        if found { _ = try? sqlite.setAirlockApproved(atomHash: atomHash, approved: false, notify: true) }
+        return found
+    }
+
+    /// Removes the waiting and approved copies of memories that changed or are gone.
+    private func withdrawCopies(ofAtoms ids: Set<String>) {
+        let hashes: [String] = lock.withLock { cache in
+            let gone = cache.airlock.filter { ids.contains($0.atomId) }.map(\.atomHash)
+            cache.airlock.removeAll { ids.contains($0.atomId) }
+            return gone
+        }
+        for hash in hashes { try? sqlite.deleteAirlock(atomHash: hash, notify: true) }
     }
 
     public func rejectAirlock(atomHash: String) {

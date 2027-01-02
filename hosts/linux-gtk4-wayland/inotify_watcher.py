@@ -107,10 +107,37 @@ def _extract_text_from_event(obj: dict[str, object]) -> tuple[str, Optional[int]
     return text, exit_code, cited
 
 
+@dataclass(frozen=True)
+class CheckReceipt:
+    check: str
+    revision: str
+    passed: bool
+    reference: str
+
+
+@dataclass(frozen=True)
+class FixEvidence:
+    """Trusted adapter receipts for a specific episode, never parsed from transcript content."""
+
+    failure: CheckReceipt
+    success: CheckReceipt
+
+    def matches(self, revision: str) -> bool:
+        return (
+            not self.failure.passed and self.success.passed
+            and self.failure.check == self.success.check
+            and self.failure.revision == self.success.revision == revision
+            and self.failure.reference != self.success.reference
+            and all(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,255}", value)
+                    for value in (self.failure.check, revision, self.failure.reference, self.success.reference))
+        )
+
+
 def ingest_jsonl_incremental(
     store: SQLiteBrainStore,
     source: HarnessTranscriptSource,
     valid_commit: str = "",
+    evidence_for: Optional[Callable[[str], Optional[FixEvidence]]] = None,
 ) -> IngestEvent:
     """Reads only newly appended bytes from `source.path` using SQLite `jsonl_cursors`."""
     t0 = time.perf_counter()
@@ -130,8 +157,6 @@ def ingest_jsonl_incremental(
     fixes_promoted = 0
     noise_stripped = 0
     duplicates_folded = 0
-    last_error_sig = ""
-    last_error_path = ""
     seen_failures: set[str] = set()
 
     for raw_line in chunk.decode("utf-8", errors="replace").splitlines():
@@ -160,7 +185,6 @@ def ingest_jsonl_incremental(
         redacted = RedactorChain.redact_text(compact).text
         err_match = _ERR_SIG_RE.search(redacted)
         err_sig = err_match.group(1) if err_match else ""
-        verified_fix = False
         is_failure = (exit_code is not None and exit_code != 0) or bool(obj.get("is_error"))
 
         if is_failure:
@@ -169,19 +193,9 @@ def ingest_jsonl_incremental(
                 duplicates_folded += 1
             else:
                 seen_failures.add(fail_key)
-            last_error_sig = err_sig or "shell_error"
-            last_error_path = cited
-        elif exit_code == 0 and last_error_sig:
-            verified_fix = True
-            err_sig = last_error_sig
-            if not cited:
-                cited = last_error_path
-            last_error_sig = ""
-            last_error_path = ""
-        elif bool(obj.get("verified_fix")):
-            verified_fix = True
-
         ep_id = f"ep_{hashlib.blake2b(f'{path_str}:{cursor}:{lines_read}'.encode(), digest_size=6).hexdigest()}"
+        evidence = evidence_for(ep_id) if evidence_for is not None else None
+        verified_fix = exit_code == 0 and not is_failure and evidence is not None and evidence.matches(valid_commit)
         title = redacted.splitlines()[0][:120] if redacted else f"{source.harness_id} turn {lines_read}"
         store.append_episode(
             EpisodicTurn(

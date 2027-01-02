@@ -1,8 +1,8 @@
-// FerroMemories — Canonical Version & Contract Identifiers (`0.1.0`).
+// FerroMemories — Canonical Version & Contract Identifiers (`0.2.0`).
 // Cross-namespace string constants exported as `pub fn` per Ferro v0.2.0 rules.
 namespace ferromemories;
 
-pub fn ferro_memories_version() -> str { "0.1.0" }
+pub fn ferro_memories_version() -> str { "0.2.0" }
 pub fn ferro_memories_contract_id() -> str { "@ferro/memories@1" }
 pub fn ferro_embedder_contract_id() -> str { "@ferro/embedder@1" }
 pub fn ferro_synapse_contract_id() -> str { "@ferro/synapse-transport@1" }

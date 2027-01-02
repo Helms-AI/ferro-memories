@@ -1,0 +1,113 @@
+// An append-only observation identity per binding, plus explicit lifecycle transitions.
+namespace ferromemories;
+
+pub struct ClaimEdge {
+    pub binding_id: str,
+    pub from_ref: str,
+    pub kind: str,
+    pub to_ref: str,
+}
+
+pub struct KnowledgeLedger {
+    // Set by the host when publishing an immutable view. Zero is never readable.
+    pub snapshot: u64,
+    pub claims: Vec<KnowledgeClaim>,
+    pub edges: Vec<ClaimEdge>,
+}
+
+pub fn KnowledgeLedger.new() -> KnowledgeLedger {
+    KnowledgeLedger { snapshot: 0u64, claims: Vec.new(), edges: Vec.new() }
+}
+
+pub fn valid_ref(value: str) -> bool {
+    if value.len() == 0u64 || value.len() > 256u64 { return false }
+    let i: u64 = 0u64
+    while i < value.len() {
+        let b: u8 = value.byte(i)
+        if !is_alnum(b) && (i == 0u64 || (b != 46u8 && b != 95u8 && b != 58u8 && b != 47u8 && b != 45u8)) { return false }
+        i = i + 1u64
+    }
+    !has_secret_pattern(value)
+}
+
+pub fn valid_contribution(value: str) -> bool {
+    if !valid_ref(value) || value.len() > 160u64 { return false }
+    let slash: u64 = value.find("/")
+    if slash >= value.len() || slash + 1u64 >= value.len() || !is_alnum(value.byte(slash + 1u64)) { return false }
+    let i: u64 = 0u64
+    while i < value.len() {
+        let b: u8 = value.byte(i)
+        if is_upper(b) || b == 58u8 || (i < slash && b == 95u8) || (i != slash && b == 47u8) { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn same_observation(a: KnowledgeClaim, b: KnowledgeClaim) -> bool {
+    let x: ClaimOrigin = a.origin
+    let y: ClaimOrigin = b.origin
+    if x.dimensions.len() != y.dimensions.len() { return false }
+    let i: u64 = 0u64
+    while i < x.dimensions.len() {
+        if x.dimensions[i].id != y.dimensions[i].id || x.dimensions[i].value_ref != y.dimensions[i].value_ref ||
+            x.dimensions[i].mandatory != y.dimensions[i].mandatory { return false }
+        i = i + 1u64
+    }
+    a.ref_id == b.ref_id && x.source_id == y.source_id && x.owner == y.owner && x.observed_at == y.observed_at &&
+        x.artifact_ref == y.artifact_ref && x.check_id == y.check_id && x.failure_condition == y.failure_condition &&
+        x.kind == y.kind && a.atom.id == b.atom.id && a.atom.vault_id == b.atom.vault_id &&
+        ring_to_u8(a.atom.ring) == ring_to_u8(b.atom.ring) && a.atom.valid_as_of_commit == b.atom.valid_as_of_commit &&
+        a.atom.cited_path == b.atom.cited_path && a.atom.repo_slug == b.atom.repo_slug &&
+        a.atom.title == b.atom.title && a.atom.summary == b.atom.summary && a.atom.body == b.atom.body &&
+        a.atom.error_sig == b.atom.error_sig && a.atom.harness_id == b.atom.harness_id &&
+        atom_kind_str(a.atom.kind) == atom_kind_str(b.atom.kind) && trust_tier_str(a.atom.trust_tier) == trust_tier_str(b.atom.trust_tier)
+}
+
+pub fn record_observation(mut book: KnowledgeLedger, c: KnowledgeClaim) -> str {
+    if !valid_ref(c.origin.binding_id) || !valid_ref(c.origin.source_id) || !valid_ref(c.origin.owner) ||
+        !valid_ref(c.request_id) || !valid_ref(c.ref_id) || !valid_contribution(c.origin.kind) ||
+        evidence_state(c) != "observed" || !claim_available(c) ||
+        is_hard_excluded_path(c.atom.cited_path) || has_secret_pattern(c.atom.title) ||
+        has_secret_pattern(c.atom.body) || has_secret_pattern(c.atom.summary) ||
+        has_secret_pattern(c.origin.failure_condition) { return "INVALID_PARAMS" }
+    let i: u64 = 0u64
+    while i < book.claims.len() {
+        let old: KnowledgeClaim = book.claims[i]
+        if old.origin.binding_id == c.origin.binding_id {
+            if old.request_id == c.request_id {
+                if same_observation(old, c) { return "replayed" }
+                return "CONFLICT"
+            }
+            if old.ref_id == c.ref_id { return "CONFLICT" }
+        }
+        i = i + 1u64
+    }
+    book.claims.push(c)
+    "accepted"
+}
+
+priv fn active_index(book: KnowledgeLedger, binding: str, ref_id: str) -> u64 {
+    let i: u64 = 0u64
+    while i < book.claims.len() {
+        let c: KnowledgeClaim = book.claims[i]
+        if c.origin.binding_id == binding && c.ref_id == ref_id && claim_available(c) { return i }
+        i = i + 1u64
+    }
+    book.claims.len()
+}
+
+pub fn relate_claims(mut book: KnowledgeLedger, binding: str, from_ref: str, kind: str, to_ref: str) -> bool {
+    if from_ref == to_ref || !valid_contribution(kind) ||
+        active_index(book, binding, from_ref) == book.claims.len() ||
+        active_index(book, binding, to_ref) == book.claims.len() { return false }
+    book.edges.push(ClaimEdge { binding_id: binding, from_ref: from_ref, kind: kind, to_ref: to_ref })
+    true
+}
+
+pub fn replace_claim(mut book: KnowledgeLedger, binding: str, old_ref: str, new_ref: str) -> bool {
+    let idx: u64 = active_index(book, binding, old_ref)
+    if !relate_claims(mut book, binding, old_ref, "ferro-memories/replaced-by", new_ref) { return false }
+    book.claims[idx].replacement_ref = new_ref
+    book.claims[idx].state = EvidenceState.Superseded
+    true
+}

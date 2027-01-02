@@ -11,6 +11,44 @@ final class ProductionStorageTests: XCTestCase {
         return dir
     }
 
+    func testLookingAtAMemoryDoesNotCountAsUse() throws {
+        let dir = try makeTempDir("fm_look")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = BrainStore(persistenceURL: dir.appendingPathComponent("brain.db"))
+        let saved = try store.remember(MemoryAtom(id: "atom_look", kind: .decision, title: "Prices are whole cents", summary: "Store cents."))
+
+        XCTAssertEqual(store.atom(id: saved.id), saved)
+        XCTAssertEqual(store.atom(id: saved.id)?.recallCount, 0)
+        XCTAssertNil(store.atom(id: "atom_missing"))
+
+        XCTAssertEqual(store.getAtom(id: saved.id)?.recallCount, 1, "an agent that fetches it does count")
+        XCTAssertEqual(store.atom(id: saved.id)?.recallCount, 1)
+    }
+
+    func testAPersonCanConfirmAMemoryWhoseFileChanged() throws {
+        let dir = try makeTempDir("fm_confirm")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("brain.db")
+        let store = BrainStore(persistenceURL: url)
+        _ = try store.remember(MemoryAtom(
+            id: "atom_tax", kind: .gotcha, title: "The tax table loads once", summary: "Restart after an edit.",
+            validAsOfCommit: "aaa", citedPaths: ["src/tax.ferro"]
+        ))
+        store.applyAtomFreshness(atomId: "atom_tax", headCommit: "bbb", modifiedPaths: ["src/tax.ferro"], deletedPaths: [], isCodeowned: false)
+        XCTAssertEqual(store.atom(id: "atom_tax")?.freshness, .drifted)
+
+        let confirmed = try XCTUnwrap(store.confirmStillCorrect(id: "atom_tax", headCommit: "bbb"))
+        XCTAssertEqual(confirmed.freshness, .fresh)
+        XCTAssertEqual(confirmed.driftedFileCount, 0)
+        XCTAssertEqual(confirmed.validAsOfCommit, "bbb", "later checks compare with the commit it was confirmed at")
+        XCTAssertEqual(confirmed.recallCount, 0)
+        XCTAssertEqual(BrainStore(persistenceURL: url).atom(id: "atom_tax")?.freshness, .fresh, "it is saved")
+
+        XCTAssertNil(store.confirmStillCorrect(id: "atom_missing", headCommit: "bbb"))
+        _ = try store.supersede(oldId: "atom_tax", with: MemoryAtom(kind: .gotcha, title: "The tax table reloads", summary: "No restart needed."))
+        XCTAssertNil(store.confirmStillCorrect(id: "atom_tax", headCommit: "ccc"), "a replaced memory stays replaced")
+    }
+
     // MARK: - SQLite WAL, Zero Seeded Data, Multi-Handle Concurrency & Raw Byte Secret Scan
 
     func testZeroSeededDataAndAllTablesRoundTrip() throws {
@@ -390,7 +428,23 @@ final class ProductionStorageTests: XCTestCase {
         let count1 = watcher.syncNow()
         XCTAssertEqual(count1, 7)
 
-        let fixes = store.atoms.filter { $0.kind == .fixPlaybook }
+        XCTAssertEqual(store.episodes.count, 7)
+        XCTAssertTrue(store.atoms.allSatisfy { $0.trustTier == .observed })
+        XCTAssertFalse(store.episodes.contains(where: \.verifiedFix))
+        // The check adapter supplies independent receipts. The transcript alone never certifies success.
+        let checks = [("G004", "plugger.lock"), ("ERR_TIMEOUT", "Sources/Net.swift"), ("E_LINK_FAIL", "Package.swift")]
+        for (signature, path) in checks {
+            let episode = try XCTUnwrap(store.episodes.first { $0.errorSig == signature })
+            let evidence = FixEvidence(
+                failure: .init(check: signature, revision: "r1", passed: false, reference: "fail/" + signature),
+                success: .init(check: signature, revision: "r1", passed: true, reference: "pass/" + signature)
+            )
+            let checked = EpisodicTurn(id: "verified_" + episode.id, harnessId: episode.harnessId, repoSlug: episode.repoSlug,
+                                       title: "Resolved " + signature, rawOutput: "Check passed", verifiedFix: true,
+                                       errorSig: episode.errorSig, citedPath: path, evidence: evidence)
+            XCTAssertEqual(store.ingestSession([checked], headCommit: "r1").atomsPromoted, 1)
+        }
+        let fixes = store.atoms.filter { $0.kind == .fixPlaybook && $0.trustTier == .selfAuthored }
         XCTAssertEqual(fixes.count, 3)
         XCTAssertTrue(fixes.contains(where: { $0.errorSig == "G004" && $0.citedPaths.contains("plugger.lock") }))
         XCTAssertTrue(fixes.contains(where: { $0.errorSig == "ERR_TIMEOUT" && $0.citedPaths.contains("Sources/Net.swift") }))
@@ -703,7 +757,8 @@ final class ProductionStorageTests: XCTestCase {
             #"{"type":"response_item","payload":{"type":"function_call_output","output":[{"type":"input_text","text":"Process exited with code 0\nExecuted 34 tests, with 0 failures"}]}}"#,
         ]
         let turns = HarnessWatcherService.extractTurns(fromLines: lines, harnessId: "codex", repoSlug: "")
-        let fixes = turns.filter(\.verifiedFix)
+        let fixes = turns.filter(\.teaches)
+        XCTAssertFalse(turns.contains(where: \.verifiedFix))
         XCTAssertEqual(fixes.count, 1)
         XCTAssertEqual(fixes[0].repoSlug, "Helms-AI/ferro-memories")
         XCTAssertEqual(fixes[0].errorSig, "G004")
@@ -718,7 +773,7 @@ final class ProductionStorageTests: XCTestCase {
             #"{"type":"response_item","payload":{"type":"function_call_output","output":[{"type":"input_text","text":"Script completed Wall time 1.2 seconds Output: Warning: truncated output (original token count: 826) Total output lines: 87\nPASS internal/mcp/resources.go"}]}}"#,
         ]
         let cleanTurns = HarnessWatcherService.extractTurns(fromLines: noisyCodex, harnessId: "codex", repoSlug: "")
-        let cleanFixes = cleanTurns.filter(\.verifiedFix)
+        let cleanFixes = cleanTurns.filter(\.teaches)
         XCTAssertEqual(cleanFixes.count, 1)
         XCTAssertFalse(cleanFixes[0].title.contains("Script completed"))
         XCTAssertFalse(cleanFixes[0].title.contains("chunk_id"))

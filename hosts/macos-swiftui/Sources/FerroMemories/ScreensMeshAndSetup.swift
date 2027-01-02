@@ -1,371 +1,6 @@
 import FerroMemoriesKit
 import SwiftUI
 
-// MARK: - 5. Synapse Mesh & Outbound Airlock
-
-struct SynapseMeshView: View {
-    @Environment(\.uiTheme) private var theme
-    @Bindable var model: FerroMemoriesAppModel
-
-    var body: some View {
-        let selectedEnv = model.airlockQueue.first(where: { $0.atomHash == model.selectedAirlockHash }) ?? model.airlockQueue.first
-
-        VStack(spacing: 0) {
-            FerroSubbar {
-                HStack(spacing: 10) {
-                    FerroSubbarTabs(selection: $model.synapseTab, options: SynapseTab.allCases, label: \.rawValue)
-                    FerroStatusDot(label: "Ed25519 + BLAKE3 + X25519 AEAD", color: theme.success)
-                }
-            } trailing: {
-                HStack(spacing: 8) {
-                    FerroSecondaryButton("Test Ring-0 Block", height: 28) { model.testRing0EgressBlock() }
-                    FerroSecondaryButton("Accept Invite", height: 28) { model.showAcceptInviteSheet = true }
-                    FerroSecondaryButton("Pair QR", height: 28) { model.generatePairingInvite() }
-                    FerroPrimaryButton(title: model.isSyncingSynapse ? "Syncing…" : "Sync Mesh", disabled: model.isSyncingSynapse) {
-                        model.syncSynapseNow()
-                    }
-                }
-            }
-
-            Group {
-                switch model.synapseTab {
-                case .airlockTrust:
-                    VStack(spacing: 14) {
-                        if !model.ring0TestFeedback.isEmpty {
-                            HStack {
-                                FerroStatusDot(label: model.ring0TestFeedback, color: theme.danger)
-                                Spacer()
-                                FerroQuietButton(title: "Dismiss") { model.ring0TestFeedback = "" }
-                            }
-                            .padding(10)
-                            .background(theme.danger.opacity(0.12))
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.danger, lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                        }
-
-                        if !model.synapseSyncFeedback.isEmpty {
-                            HStack {
-                                FerroStatusDot(label: model.synapseSyncFeedback, color: theme.info)
-                                Spacer()
-                                FerroQuietButton(title: "Dismiss") { model.synapseSyncFeedback = "" }
-                            }
-                            .padding(10)
-                            .background(theme.surface)
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                        }
-
-                        HStack(spacing: 12) {
-                            ForEach(TrustRing.allCases) { ring in
-                                FerroCard {
-                                    HStack {
-                                        Text(ring.displayName).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                        Spacer()
-                                        if ring == .ring0Subconscious {
-                                            FerroCategoryTag("Protected", tint: theme.success)
-                                        } else {
-                                            FerroStatusDot(label: ring == .ring2Team ? "Daily Review" : "Active", color: theme.success)
-                                        }
-                                    }
-                                    Text(ringDescription(ring))
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(theme.textSecondary)
-                                }
-                            }
-                        }
-
-                        HStack(alignment: .top, spacing: 14) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("3-Gate Outbound Airlock · Daily Sleep Review").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                        Text("Audit the redacted, path-generalized wire payload before approval")
-                                            .font(.system(size: 11.5)).foregroundStyle(theme.textMuted)
-                                    }
-                                    Spacer()
-                                    let pending = model.airlockQueue.filter { !$0.approved }.count
-                                    if pending > 0 {
-                                        FerroQuietButton(title: "Approve All (\(pending))") { model.approveAllAirlock() }
-                                    }
-                                    Text("\(pending) pending").font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
-                                }
-
-                                if model.airlockQueue.isEmpty {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text("Outbound Airlock is empty")
-                                            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                        Text("Run REM Sleep or stage Ring 1–3 atoms to review their signed Merkle-DAG envelopes before sync.")
-                                            .font(.system(size: 11.5)).foregroundStyle(theme.textSecondary)
-                                    }
-                                    .padding(12)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(theme.elevated)
-                                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                                    Spacer(minLength: 0)
-                                } else {
-                                    ScrollView {
-                                        LazyVStack(spacing: 7) {
-                                            ForEach(model.airlockQueue) { env in
-                                                let isSel = env.atomHash == selectedEnv?.atomHash
-                                                Button {
-                                                    model.selectedAirlockHash = env.atomHash
-                                                } label: {
-                                                    HStack {
-                                                        VStack(alignment: .leading, spacing: 3) {
-                                                            Text(env.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
-                                                            Text("Ring \(env.ring) · \(env.generalizedPath) · \(env.atomHash.prefix(12))")
-                                                                .font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted).lineLimit(1)
-                                                        }
-                                                        Spacer()
-                                                        if env.approved {
-                                                            FerroStatusDot(label: "Approved", color: theme.success)
-                                                        } else {
-                                                            FerroQuietButton(title: "Approve") { model.approveAirlockItem(env.atomHash) }
-                                                            FerroQuietButton(title: "Drop") { model.rejectAirlockItem(env.atomHash) }
-                                                        }
-                                                    }
-                                                    .padding(10)
-                                                    .background(theme.elevated)
-                                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(isSel ? theme.accent : theme.borderSubtle, lineWidth: 1))
-                                                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                                                    .contentShape(Rectangle())
-                                                }
-                                                .buttonStyle(.plain)
-                                            }
-                                        }
-                                    }
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                }
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .background(theme.surface)
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
-
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Text("Wire Payload Inspector (0 Raw Vectors)")
-                                        .font(.system(size: 13.5, weight: .semibold))
-                                        .foregroundStyle(theme.textPrimary)
-                                    Spacer()
-                                    FerroCategoryTag("vectors_omitted: true", tint: theme.success)
-                                }
-                                if let sel = selectedEnv {
-                                    ScrollView {
-                                        Text(sel.payloadJson)
-                                            .font(theme.monoFont(10.5))
-                                            .foregroundStyle(theme.textSecondary)
-                                            .padding(10)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    .background(theme.canvas)
-                                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                                } else {
-                                    Text("Select an Airlock envelope to inspect its redacted, path-generalized wire payload.")
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(theme.textMuted)
-                                    Spacer(minLength: 0)
-                                }
-                            }
-                            .padding(14)
-                            .frame(width: 440)
-                            .frame(maxHeight: .infinity, alignment: .topLeading)
-                            .background(theme.surface)
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-
-                case .peersTransports:
-                    HStack(alignment: .top, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text("Trusted Peer Roster").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                Spacer()
-                                Text("\(model.storedPeers.count) paired").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
-                            }
-                            if model.storedPeers.isEmpty {
-                                Text("No paired peers yet. Click Pair QR to share your Ed25519 invite, or Accept Invite to add a teammate's node.")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(theme.textMuted)
-                                    .padding(12)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(theme.elevated)
-                                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                                Spacer(minLength: 0)
-                            } else {
-                                ScrollView {
-                                    LazyVStack(spacing: 7) {
-                                        ForEach(model.storedPeers) { peer in
-                                            HStack {
-                                                VStack(alignment: .leading, spacing: 2) {
-                                                    Text(peer.displayName).font(theme.monoFont(11.5)).foregroundStyle(theme.textPrimary)
-                                                    Text("\(peer.fingerprint.prefix(16)) · \(peer.transport) · Rings \(peer.trustedRings.map(String.init).joined(separator: ","))")
-                                                        .font(theme.monoFont(10)).foregroundStyle(theme.textMuted)
-                                                }
-                                                Spacer()
-                                                FerroStatusDot(label: peer.verified ? "Verified" : "Unverified", color: peer.verified ? theme.success : theme.warning)
-                                                FerroQuietButton(title: "Remove") { model.removePeer(id: peer.id) }
-                                            }
-                                            .padding(9)
-                                            .background(theme.elevated)
-                                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                                        }
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .background(theme.surface)
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
-
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text("5 Pluggable Transports").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                Spacer()
-                                FerroQuietButton(title: "Check Health") { model.refreshTransportHealth() }
-                            }
-                            ScrollView {
-                                VStack(spacing: 8) {
-                                    ForEach(SynapseTransportKind.allCases) { kind in
-                                        let enabled = model.enabledTransports.contains(kind)
-                                        let health = model.transportHealth[kind]
-                                        HStack(spacing: 10) {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                HStack(spacing: 6) {
-                                                    Text(kind.displayName).font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                                    if let h = health {
-                                                        Circle()
-                                                            .fill(h.healthy ? theme.success : theme.textMuted)
-                                                            .frame(width: 6, height: 6)
-                                                    }
-                                                }
-                                                Text(health?.detail ?? kind.detail)
-                                                    .font(theme.monoFont(10))
-                                                    .foregroundStyle(theme.textMuted)
-                                                    .lineLimit(2)
-                                            }
-                                            Spacer()
-                                            FerroToggleSwitch(isOn: enabled) {
-                                                if enabled { model.enabledTransports.remove(kind) } else { model.enabledTransports.insert(kind) }
-                                            }
-                                        }
-                                        .padding(10)
-                                        .background(theme.elevated)
-                                        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                                    }
-                                }
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                        .padding(14)
-                        .frame(width: 440)
-                        .frame(maxHeight: .infinity, alignment: .topLeading)
-                        .background(theme.surface)
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
-                    }
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .sheet(isPresented: Binding(
-            get: { !model.pairingInviteToken.isEmpty },
-            set: { if !$0 { model.pairingInviteToken = ""; model.pairingQrImage = nil } }
-        )) {
-            FerroCard(highlighted: true) {
-                HStack(alignment: .top, spacing: 16) {
-                    if let qr = model.pairingQrImage {
-                        Image(nsImage: qr)
-                            .interpolation(.none)
-                            .resizable()
-                            .frame(width: 140, height: 140)
-                            .padding(6)
-                            .background(Color.white)
-                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Signed Ring 2 Peer Invite (15m TTL)").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                            Spacer()
-                            FerroQuietButton(title: "Copy Token") { model.copyPairingToken() }
-                            FerroQuietButton(title: "Close") {
-                                model.pairingInviteToken = ""
-                                model.pairingQrImage = nil
-                            }
-                        }
-                        Text(model.pairingStatusMessage)
-                            .font(theme.monoFont(10.5))
-                            .foregroundStyle(theme.success)
-                        Text(model.pairingInviteToken)
-                            .font(theme.monoFont(10))
-                            .foregroundStyle(theme.textSecondary)
-                            .lineLimit(4)
-                            .padding(8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(theme.canvas)
-                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                    }
-                }
-            }
-            .padding(16)
-            .frame(minWidth: 640)
-            .background(theme.canvas)
-            .environment(\.uiTheme, theme)
-            .preferredColorScheme(theme.isDark ? .dark : .light)
-        }
-        .sheet(isPresented: $model.showAcceptInviteSheet) {
-            FerroCard(highlighted: true) {
-                HStack {
-                    Text("Accept Peer Invite (`ferro-synapse://pair?...`)").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                    Spacer()
-                    FerroQuietButton(title: "Cancel") { model.showAcceptInviteSheet = false }
-                }
-                HStack(spacing: 8) {
-                    TextField("Paste signed ferro-synapse:// token…", text: $model.acceptInviteInput)
-                        .textFieldStyle(.plain)
-                        .font(theme.monoFont(11.5))
-                        .foregroundStyle(theme.textPrimary)
-                        .padding(8)
-                        .background(theme.canvas)
-                        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
-                    FerroSecondaryButton("Verify & Pair", highlighted: true, height: 32) {
-                        model.acceptPeerInvite()
-                    }
-                }
-                if !model.pairingStatusMessage.isEmpty {
-                    Text(model.pairingStatusMessage)
-                        .font(theme.monoFont(10.5))
-                        .foregroundStyle(theme.textSecondary)
-                }
-            }
-            .padding(16)
-            .frame(minWidth: 620)
-            .background(theme.canvas)
-            .environment(\.uiTheme, theme)
-            .preferredColorScheme(theme.isDark ? .dark : .light)
-        }
-    }
-
-    private func ringDescription(_ ring: TrustRing) -> String {
-        switch ring {
-        case .ring0Subconscious: return "Local only. Raw transcripts never leave node (E_RING_VIOLATION)."
-        case .ring1Personal: return "E2EE personal cortex across your paired devices."
-        case .ring2Team: return "Redacted, path-generalized atoms in trusted team circles."
-        case .ring3Ecosystem: return "Maintainer-signed read-only framework gotcha packs."
-        }
-    }
-}
-
 // MARK: - 6. Vaults & Routing Studio + Full Layer 3 CRUD + Live TOML Readout
 
 struct VaultsRoutingView: View {
@@ -465,8 +100,8 @@ struct VaultsRoutingView: View {
                             .padding(14)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                             .background(theme.surface)
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
 
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack {
@@ -505,8 +140,8 @@ struct VaultsRoutingView: View {
                             .padding(14)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                             .background(theme.surface)
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -563,8 +198,8 @@ struct VaultsRoutingView: View {
                     .padding(16)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .background(theme.surface)
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                 }
             }
             .padding(16)
@@ -887,7 +522,79 @@ struct HarnessEmbedderView: View {
     }
 }
 
-// MARK: - 8. Settings, 6-Theme Swatches, Pin-able Pillars, Real Help & Live Audit Log
+// MARK: - 8. Settings, Appearance, Pinned Pillars, Help & Live Audit Log
+
+private struct AppearanceCard: View {
+    @Environment(\.uiTheme) private var theme
+    let model: FerroMemoriesAppModel
+
+    var body: some View {
+        let appearance = model.appearance
+        let shared = appearance.selection == .shared
+        FerroCard {
+            HStack {
+                Text("Appearance")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary)
+                Spacer()
+                if !shared {
+                    FerroSecondaryButton("Follow shared appearance") {
+                        model.selectTheme(.shared)
+                    }
+                }
+            }
+            if appearance.lastError != nil {
+                Text(shared
+                     ? "Shared appearance unavailable. Showing \(theme.name)."
+                     : "Saved theme unavailable. Showing \(theme.name).")
+                    .foregroundStyle(theme.warning)
+            } else {
+                Text(shared ? "Following shared appearance · \(theme.name)" : "FerroMemories only · \(theme.name)")
+                    .foregroundStyle(theme.textSecondary)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+                ForEach(AppAppearance.presets) { preset in
+                    let active = appearance.selection.localPreferences?.theme == preset.id
+                    Button {
+                        model.selectTheme(.init(preferenceID: preset.id))
+                    } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 4) {
+                                swatch(preset.canvas)
+                                swatch(preset.surface)
+                                swatch(preset.accent)
+                                Spacer()
+                                if active {
+                                    Image(systemName: "checkmark").foregroundStyle(theme.accent)
+                                }
+                            }
+                            Text(preset.name).font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(theme.textPrimary)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.elevated)
+                        .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius)
+                            .strokeBorder(active ? theme.accent : theme.borderSubtle, lineWidth: active ? 1.5 : 1))
+                        .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(preset.name)
+                    .accessibilityHint("Use this theme in FerroMemories only")
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func swatch(_ color: Color) -> some View {
+        Circle().fill(color)
+            .overlay(Circle().strokeBorder(theme.borderStrong, lineWidth: 0.7))
+            .frame(width: 12, height: 12)
+    }
+}
+
 
 struct SettingsCliMcpView: View {
     @Environment(\.uiTheme) private var theme
@@ -930,41 +637,7 @@ struct SettingsCliMcpView: View {
                         }
 
                         HStack(alignment: .top, spacing: 14) {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text("Appearance (@ferro/theme@1 · 6 Live Themes)").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                                    ForEach(FerroThemeTokensDTO.catalog) { dto in
-                                        let active = model.theme.id == dto.id
-                                        Button {
-                                            model.selectTheme(dto.id)
-                                        } label: {
-                                            VStack(alignment: .leading, spacing: 6) {
-                                                HStack(spacing: 4) {
-                                                    Circle().fill(Color(ferroHex: dto.bgCanvas)).overlay(Circle().strokeBorder(theme.borderStrong, lineWidth: 0.7)).frame(width: 12, height: 12)
-                                                    Circle().fill(Color(ferroHex: dto.bgSurface)).overlay(Circle().strokeBorder(theme.borderStrong, lineWidth: 0.7)).frame(width: 12, height: 12)
-                                                    Circle().fill(Color(ferroHex: dto.accent)).frame(width: 12, height: 12)
-                                                    Spacer()
-                                                    Text(dto.isDark ? "Dark" : "Light").font(theme.monoFont(9.5)).foregroundStyle(theme.textMuted)
-                                                }
-                                                Text(dto.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                            }
-                                            .padding(10)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .background(theme.elevated)
-                                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(active ? theme.accent : theme.borderSubtle, lineWidth: active ? 1.5 : 1))
-                                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                                            .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .background(theme.surface)
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                            AppearanceCard(model: model)
 
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("Landing Mode, Pin-able Pillars & Safety").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
@@ -1016,8 +689,8 @@ struct SettingsCliMcpView: View {
                             .padding(14)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                             .background(theme.surface)
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -1061,8 +734,8 @@ struct SettingsCliMcpView: View {
                     .padding(16)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .background(theme.surface)
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
 
                 case .auditLog:
                     VStack(alignment: .leading, spacing: 10) {
@@ -1110,8 +783,8 @@ struct SettingsCliMcpView: View {
                     .padding(16)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .background(theme.surface)
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                 }
             }
             .padding(16)

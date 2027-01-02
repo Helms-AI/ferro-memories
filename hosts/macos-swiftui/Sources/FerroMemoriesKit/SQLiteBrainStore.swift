@@ -66,6 +66,7 @@ public final class SQLiteBrainStore: @unchecked Sendable {
             try exec("PRAGMA synchronous = NORMAL;")
         }
         try migrate()
+        try prepareReferenceJournal()
     }
 
     deinit {
@@ -238,8 +239,12 @@ public final class SQLiteBrainStore: @unchecked Sendable {
             }
         }
 
-        if currentVersion < 2 {
+        // Two development lines used version 2 for different changes, so a store can have either half. This completes both.
+        if currentVersion < 3 {
+            let hasEvidence = scalarInt("SELECT COUNT(*) FROM pragma_table_info('episodes') WHERE name = 'check_evidence';") ?? 0
             try withTransaction(notify: false) {
+                // Existing booleans carry no portable evidence.
+                if hasEvidence == 0 { try exec("ALTER TABLE episodes ADD COLUMN check_evidence TEXT;") }
                 try exec("""
                 CREATE TABLE IF NOT EXISTS usage_signals (
                     id TEXT PRIMARY KEY,
@@ -289,7 +294,7 @@ public final class SQLiteBrainStore: @unchecked Sendable {
                     created_at REAL NOT NULL
                 );
 
-                INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, \(Date().timeIntervalSince1970));
+                INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, \(Date().timeIntervalSince1970)), (3, \(Date().timeIntervalSince1970));
                 """)
             }
         }
@@ -803,8 +808,8 @@ public final class SQLiteBrainStore: @unchecked Sendable {
         try withTransaction(notify: notify) {
             let sql = """
             INSERT OR REPLACE INTO episodes (
-                id, harness_id, repo_slug, title, raw_output, verified_fix, error_sig, cited_path, byte_offset, timestamp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                id, harness_id, repo_slug, title, raw_output, verified_fix, error_sig, cited_path, byte_offset, timestamp, check_evidence
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
             let stmt = try prepare(sql)
             defer { sqlite3_finalize(stmt) }
@@ -820,6 +825,12 @@ public final class SQLiteBrainStore: @unchecked Sendable {
                 bindText(stmt, index: 8, value: ep.citedPath)
                 sqlite3_bind_int64(stmt, 9, Int64(bitPattern: ep.byteOffset))
                 sqlite3_bind_double(stmt, 10, ep.timestamp.timeIntervalSince1970)
+                if let evidence = ep.evidence, ep.verifiedFix {
+                    let encoded = try JSONEncoder().encode(evidence)
+                    bindText(stmt, index: 11, value: String(decoding: encoded, as: UTF8.self))
+                } else {
+                    sqlite3_bind_null(stmt, 11)
+                }
                 try stepDone(stmt)
             }
         }
@@ -829,7 +840,7 @@ public final class SQLiteBrainStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let sql = """
-        SELECT id, harness_id, repo_slug, title, raw_output, verified_fix, error_sig, cited_path, byte_offset, timestamp
+        SELECT id, harness_id, repo_slug, title, raw_output, verified_fix, error_sig, cited_path, byte_offset, timestamp, check_evidence
         FROM episodes ORDER BY timestamp DESC LIMIT ?;
         """
         guard let stmt = try? prepare(sql) else { return [] }
@@ -847,7 +858,8 @@ public final class SQLiteBrainStore: @unchecked Sendable {
                 errorSig: columnText(stmt, index: 6),
                 citedPath: columnText(stmt, index: 7),
                 byteOffset: UInt64(bitPattern: sqlite3_column_int64(stmt, 8)),
-                timestamp: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 9))
+                timestamp: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 9)),
+                evidence: try? JSONDecoder().decode(FixEvidence.self, from: Data(columnText(stmt, index: 10).utf8))
             ))
         }
         return out
@@ -1523,5 +1535,128 @@ public final class SQLiteBrainStore: @unchecked Sendable {
         if checkpointWal && databaseURL != nil, (try? exec("PRAGMA wal_checkpoint(PASSIVE);")) != nil { walOk = true }
         let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
         return MaintenanceReport(optimizedSqlite: optOk, optimizedFts: ftsOk, walCheckpointed: walOk, durationMs: dtMs)
+    }
+}
+
+// Each committed receipt is the import or rejection itself. A crash cannot persist
+// a cursor without its corresponding decision. No content or access grants are stored.
+extension SQLiteBrainStore {
+    private func prepareReferenceJournal() throws {
+        try exec("""
+        CREATE TABLE IF NOT EXISTS synapse_receipts (
+            stream TEXT NOT NULL, sequence INTEGER NOT NULL,
+            source TEXT NOT NULL, revision TEXT NOT NULL, notice TEXT NOT NULL,
+            disposition TEXT NOT NULL, PRIMARY KEY(stream, sequence)
+        );
+        CREATE INDEX IF NOT EXISTS synapse_by_source
+        ON synapse_receipts(stream, source, revision, disposition);
+        """)
+    }
+
+    private func referenceKey<T: Encodable>(_ value: T) throws -> String {
+        let codec = JSONEncoder()
+        codec.outputFormatting = [.sortedKeys]
+        return try codec.encode(value).base64EncodedString()
+    }
+
+    public func referenceCursor(_ route: ReferenceRoute) throws -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        let stmt = try prepare("SELECT COALESCE(MAX(sequence), 0) FROM synapse_receipts WHERE stream = ?")
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, index: 1, value: try referenceKey(route))
+        guard sqlite3_step(stmt) == SQLITE_ROW else { throw SQLiteStoreError.stepFailed(lastErrorMessage()) }
+        return sqlite3_column_int64(stmt, 0)
+    }
+
+    private func history(_ notice: ReferenceNotice) throws -> ReferenceDisposition? {
+        let stmt = try prepare("""
+        SELECT disposition, notice FROM synapse_receipts
+        WHERE stream = ? AND source = ? AND revision = ? AND disposition IN ('imported','withdrawn')
+        ORDER BY sequence DESC LIMIT 1
+        """)
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, index: 1, value: try referenceKey(notice.route))
+        bindText(stmt, index: 2, value: notice.source.uuidString)
+        bindText(stmt, index: 3, value: notice.revision)
+        switch sqlite3_step(stmt) {
+        case SQLITE_DONE: return nil
+        case SQLITE_ROW:
+            if columnText(stmt, index: 0) == "withdrawn" { return .withdrawn }
+            return columnText(stmt, index: 1) == (try referenceKey(notice)) ? .imported : .duplicate
+        default: throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+    }
+
+    func recordReference(_ notice: ReferenceNotice, accepted: Bool) throws -> ReferenceDisposition {
+        var decision = ReferenceDisposition.rejected
+        try withTransaction(notify: false) {
+            let cursor = try referenceCursor(notice.route)
+            if notice.sequence <= cursor {
+                let prior = try prepare("SELECT notice FROM synapse_receipts WHERE stream = ? AND sequence = ?")
+                defer { sqlite3_finalize(prior) }
+                bindText(prior, index: 1, value: try referenceKey(notice.route))
+                sqlite3_bind_int64(prior, 2, notice.sequence)
+                guard sqlite3_step(prior) == SQLITE_ROW, columnText(prior, index: 0) == (try referenceKey(notice)) else {
+                    throw TransportError.invalidPayload("Conflicting receipt")
+                }
+                decision = .duplicate
+                return
+            }
+            guard notice.sequence == cursor + 1 else { decision = .gap; return }
+            if accepted {
+                if notice.action == .withdraw {
+                    decision = .withdrawn
+                } else if try history(notice) == nil {
+                    decision = .imported
+                }
+            }
+            let stmt = try prepare("""
+            INSERT INTO synapse_receipts(stream, sequence, source, revision, notice, disposition)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """)
+            defer { sqlite3_finalize(stmt) }
+            bindText(stmt, index: 1, value: try referenceKey(notice.route))
+            sqlite3_bind_int64(stmt, 2, notice.sequence)
+            bindText(stmt, index: 3, value: notice.source.uuidString)
+            bindText(stmt, index: 4, value: notice.revision)
+            bindText(stmt, index: 5, value: try referenceKey(notice))
+            bindText(stmt, index: 6, value: decision.rawValue)
+            try stepDone(stmt)
+        }
+        return decision
+    }
+
+    public func canResolve<A: SynapseReferenceAuthority>(_ notice: ReferenceNotice, authority: A) throws -> Bool {
+        guard notice.action == .share, authority.permits(notice, for: .resolve),
+              notice.expires > authority.now, notice.eligible(authority) else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        return try history(notice) == .imported
+    }
+}
+
+extension SQLiteBrainStore {
+    private func importedReference(at sequence: Int64, route: ReferenceRoute) throws -> ReferenceNotice? {
+        lock.lock()
+        defer { lock.unlock() }
+        let stmt = try prepare("""
+        SELECT notice FROM synapse_receipts WHERE stream = ? AND sequence = ? AND disposition = 'imported'
+        """)
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, index: 1, value: try referenceKey(route))
+        sqlite3_bind_int64(stmt, 2, sequence)
+        guard sqlite3_step(stmt) == SQLITE_ROW,
+              let data = Data(base64Encoded: columnText(stmt, index: 0)) else { return nil }
+        return try JSONDecoder().decode(ReferenceNotice.self, from: data)
+    }
+
+    public func reference<A: SynapseReferenceAuthority>(
+        at sequence: Int64, route: ReferenceRoute, authority: A
+    ) throws -> ReferenceNotice? {
+        guard let notice = try importedReference(at: sequence, route: route),
+              notice.route == route, notice.sequence == sequence,
+              try canResolve(notice, authority: authority) else { return nil }
+        return notice
     }
 }

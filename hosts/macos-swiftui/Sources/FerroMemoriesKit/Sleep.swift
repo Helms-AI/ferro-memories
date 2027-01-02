@@ -14,6 +14,8 @@ public struct SleepOptions: Sendable, Equatable {
 /// When the memories last slept and faded. Every process reads the same clock.
 public struct SleepClock: Codable, Sendable, Equatable {
     public internal(set) var lastRun: Date?
+    /// What the last sleep did. Older versions did not store it.
+    public internal(set) var lastReport: SleepReport?
     var lastFaded: Date?
 
     public init() {}
@@ -44,8 +46,7 @@ extension MemoryAtom {
 
     /// Two memories are copies only when everything a reader sees, and everyone who may read it, is the same.
     func isCopy(of other: MemoryAtom) -> Bool {
-        kind == other.kind && title == other.title && summary == other.summary && body == other.body && ring == other.ring
-            && vaultId == other.vaultId && repoSlug == other.repoSlug && citedPaths == other.citedPaths && errorSig == other.errorSig
+        sharesSameContent(as: other) && body == other.body && repoSlug == other.repoSlug && citedPaths == other.citedPaths && errorSig == other.errorSig
             && supersededBy == other.supersededBy
     }
 }

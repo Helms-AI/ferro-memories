@@ -92,7 +92,9 @@ fi
 
 echo "==> [3/6] Running macOS SwiftUI host tests (swift test)..."
 if [ "$OS_NAME" = "Darwin" ] || command -v swift >/dev/null 2>&1; then
-  swift test --package-path "$ROOT/hosts/macos-swiftui"
+  # Swift Build nests resources in each test bundle. Resolve them beside the built executables.
+  PACKAGE_RESOURCE_BUNDLE_PATH="$ROOT/hosts/macos-swiftui/.build/debug" \
+    swift test -j 2 --package-path "$ROOT/hosts/macos-swiftui"
 else
   echo "    Skipped swift test (swift toolchain not available on $OS_NAME)."
 fi

@@ -95,7 +95,7 @@ struct KnowledgeGraph3DView: View {
                             .foregroundStyle(theme.textPrimary)
                             .onSubmit {
                                 if let top = searchMatches.first {
-                                    withAnimation(.easeOut(duration: 0.35)) {
+                                    withAnimation(theme.graphAnimation) {
                                         model.focusCameraOnNode(top)
                                     }
                                 }
@@ -183,15 +183,15 @@ struct KnowledgeGraph3DView: View {
                             }
                             FerroSecondaryButton("+ Remember Atom", height: 28) {
                                 model.selectPillar(.overview)
-                                model.showRememberSheet = true
+                                model.homeForm = .remember
                             }
                         }
                         .padding(.top, 4)
                     }
                     .padding(32)
                     .background(theme.surface.opacity(0.94))
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(18)
@@ -206,7 +206,7 @@ struct KnowledgeGraph3DView: View {
                                     .foregroundStyle(theme.accent)
                                 ForEach(searchMatches.prefix(5)) { m in
                                     FerroQuietButton(title: m.shortLabel, highlighted: m.id == selected?.id) {
-                                        withAnimation(.easeOut(duration: 0.3)) {
+                                        withAnimation(theme.graphAnimation) {
                                             model.focusCameraOnNode(m)
                                         }
                                     }
@@ -217,7 +217,7 @@ struct KnowledgeGraph3DView: View {
                                     .foregroundStyle(theme.textMuted)
                                 ForEach(quickTraceChips.prefix(5), id: \.label) { chip in
                                     FerroQuietButton(title: chip.label, highlighted: model.graphSearchQuery.lowercased() == chip.query.lowercased()) {
-                                        withAnimation(.easeOut(duration: 0.35)) {
+                                        withAnimation(theme.graphAnimation) {
                                             model.applyGraphSearch(chip.query, autoFocus: true)
                                         }
                                     }
@@ -240,8 +240,8 @@ struct KnowledgeGraph3DView: View {
                         .background(theme.surface)
                         .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
 
-                        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !model.graphAutoOrbit)) { timeline in
-                            let liveYaw = model.graphAutoOrbit
+                        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !model.graphAutoOrbit || theme.reducedMotion)) { timeline in
+                            let liveYaw = model.graphAutoOrbit && !theme.reducedMotion
                                 ? model.graphYaw + timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 60.0) * 0.22
                                 : model.graphYaw
                             GeometryReader { geo in
@@ -251,9 +251,7 @@ struct KnowledgeGraph3DView: View {
 
                                 ZStack {
                                     LinearGradient(
-                                        colors: theme.isDark
-                                            ? [theme.canvas, Color(ferroHex: "#0e131e"), theme.canvas]
-                                            : [theme.surface, Color(ferroHex: "#eef2f8"), theme.surface],
+                                        colors: [theme.canvas, theme.surface, theme.canvas],
                                         startPoint: .topLeading,
                                         endPoint: .bottomTrailing
                                     )
@@ -330,7 +328,7 @@ struct KnowledgeGraph3DView: View {
                                             let dy = location.y - p.screenPos.y
                                             let hitRadius = max(22, p.radius + 10)
                                             if dx * dx + dy * dy <= hitRadius * hitRadius {
-                                                withAnimation(.easeOut(duration: 0.28)) {
+                                                withAnimation(theme.graphAnimation) {
                                                     model.focusCameraOnNode(p.node)
                                                 }
                                                 return
@@ -370,14 +368,16 @@ struct KnowledgeGraph3DView: View {
                             Text("Drag to Orbit · Pinch Zoom · Yaw \(Int(model.graphYaw * 57.3))° · Pitch \(Int(model.graphPitch * 57.3))°")
                                 .font(theme.monoFont(10))
                                 .foregroundStyle(theme.textMuted)
-                            FerroQuietButton(title: model.graphAutoOrbit ? "Orbit: On" : "Orbit", highlighted: model.graphAutoOrbit) {
-                                model.graphAutoOrbit.toggle()
+                            if !theme.reducedMotion {
+                                FerroQuietButton(title: model.graphAutoOrbit ? "Orbit: On" : "Orbit", highlighted: model.graphAutoOrbit) {
+                                    model.graphAutoOrbit.toggle()
+                                }
                             }
                             FerroQuietButton(title: "−") { model.graphZoom = max(0.70, model.graphZoom - 0.12) }
                             Text("\(Int(model.graphZoom * 100))%").font(theme.monoFont(10.5)).foregroundStyle(theme.textSecondary)
                             FerroQuietButton(title: "+") { model.graphZoom = min(1.45, model.graphZoom + 0.12) }
                             FerroQuietButton(title: "Reset 3D") {
-                                withAnimation(.easeOut(duration: 0.3)) {
+                                withAnimation(theme.graphAnimation) {
                                     model.resetCameraForTopology(model.graphTopology)
                                     model.graphPathTargetId = ""
                                 }
@@ -388,8 +388,8 @@ struct KnowledgeGraph3DView: View {
                         .background(theme.surface)
                         .overlay(alignment: .top) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
                     }
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusMd).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     // Right Inspector
@@ -473,7 +473,7 @@ struct KnowledgeGraph3DView: View {
                                                 let peerId = e.fromId == node.id ? e.toId : e.fromId
                                                 if let peer = nodes.first(where: { $0.id == peerId }) {
                                                     Button {
-                                                        withAnimation(.easeOut(duration: 0.3)) {
+                                                        withAnimation(theme.graphAnimation) {
                                                             model.focusCameraOnNode(peer)
                                                         }
                                                     } label: {
@@ -512,7 +512,7 @@ struct KnowledgeGraph3DView: View {
                                     // Inspector Actions (Pin / Edit / Supersede / Forget / Open File / Graduate)
                                     VStack(alignment: .leading, spacing: 6) {
                                         HStack(spacing: 6) {
-                                            if let aid = node.atomId, let atom = model.store.getAtom(id: aid) {
+                                            if let aid = node.atomId, let atom = model.store.atom(id: aid) {
                                                 FerroSecondaryButton(atom.pinned ? "Unpin" : "Pin", height: 26) { model.togglePin(aid) }
                                                 FerroSecondaryButton("Edit", height: 26) {
                                                     model.beginEditAtom(atom)
@@ -538,7 +538,7 @@ struct KnowledgeGraph3DView: View {
                                                     model.selectPillar(.overview)
                                                 }
                                                 FerroQuietButton(title: "Forget") {
-                                                    model.pendingForgetAtomId = aid
+                                                    model.homeForm = .forget(aid)
                                                     model.selectPillar(.overview)
                                                 }
                                             }
@@ -558,7 +558,7 @@ struct KnowledgeGraph3DView: View {
             }
         }
         .onChange(of: model.graphTopology) { _, newTopology in
-            withAnimation(.easeOut(duration: 0.35)) {
+            withAnimation(theme.graphAnimation) {
                 model.resetCameraForTopology(newTopology)
             }
         }

@@ -1,4 +1,4 @@
-project('ferro-memories-linux', version: '0.1.0', meson_version: '>= 0.60')
+project('ferro-memories-linux', version: '0.2.0', meson_version: '>= 0.60')
 
 install_data(
   'ferro_memories_gtk4.py',

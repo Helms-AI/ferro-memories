@@ -31,6 +31,8 @@ test "fm_01_trap1_transcript_soup_extracts_verified_fix_playbook" {
     turns.push(EpisodicTurn.new("t4", "claude", "helms-ai/ferro-memories", "retry 4 failed: G004 lockfile digest error", noisy.clone(), false, "G004", "plugger.lock"))
     turns.push(EpisodicTurn.new("t5", "claude", "helms-ai/ferro-memories", "VERIFIED FIX: Recompute FIPS 180-4 SHA-256 digests in plugger.lock for G004", "Ran shasum -a 256 and updated plugger.lock; ferro-architect verify passed.", true, "G004", "plugger.lock"))
 
+    turns[4u64].receipts.push(CheckReceipt.new("verify-lock", "8233b1b", false, "run-failed"))
+    turns[4u64].receipts.push(CheckReceipt.new("verify-lock", "8233b1b", true, "run-passed"))
     let rep: SleepReport = ingest_and_extract_session(mut store, turns, "8233b1b")
     assert rep.episodes_ingested == 5u64
     assert rep.noise_lines_stripped >= 400u64

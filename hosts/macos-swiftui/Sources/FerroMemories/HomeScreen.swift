@@ -1,0 +1,458 @@
+import FerroMemoriesKit
+import SwiftUI
+
+// MARK: - Home: what the next agent will know, and the memories that need a look
+
+struct HomeScreen: View {
+    @Environment(\.uiTheme) private var theme
+    @Bindable var model: FerroMemoriesAppModel
+
+    var body: some View {
+        let home = HomePresentation(
+            atoms: model.visibleOverviewAtoms, cue: model.primingCue, selectedID: model.selectedOverviewAtomId
+        )
+        VStack(spacing: 0) {
+            if !model.atoms.isEmpty {
+                FerroSubbar {
+                    FerroSubbarTabs(selection: $model.overviewTab, options: OverviewTab.allCases, label: \.rawValue)
+                } trailing: { EmptyView() }
+            }
+            if model.overviewTab == .assistant && !model.atoms.isEmpty {
+                AssistantScreen(model: model)
+            } else {
+                memories(home)
+            }
+            HomeStatusLine(model: model)
+        }
+    }
+
+    @ViewBuilder private func memories(_ home: HomePresentation) -> some View {
+        if let form = model.homeForm {
+            editor(form)
+                .padding(20)
+                .overlay(alignment: .bottom) { HairLine() }
+        } else if !model.atoms.isEmpty {
+            BriefingBand(model: model, home: home)
+        }
+        if model.atoms.isEmpty {
+            EmptyHome(model: model)
+        } else {
+            HStack(spacing: 0) {
+                MemoryList(model: model, home: home)
+                if let selected = home.selected {
+                    Rectangle().fill(theme.borderSubtle).frame(width: 1)
+                    MemoryDetail(model: model, atom: selected).frame(width: 400)
+                }
+            }
+        }
+    }
+
+    /// Only one form is open at a time. It takes the briefing's place, so the list stays visible.
+    @ViewBuilder private func editor(_ form: FerroMemoriesAppModel.HomeForm) -> some View {
+        switch form {
+        case .remember: RememberAtomPanel(model: model)
+        case let .edit(id): EditAtomPanel(model: model, atomId: id)
+        case let .replace(id): SupersedeAtomPanel(model: model, oldAtomId: id)
+        case let .forget(id): ForgetConfirmBanner(model: model, atomId: id)
+        }
+    }
+}
+
+/// What a menu button looks like, the same on every screen.
+struct MenuLabel: View {
+    @Environment(\.uiTheme) private var theme
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title).font(theme.bodyFont(12, weight: .medium))
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
+        }
+        .foregroundStyle(theme.textPrimary)
+        .padding(.horizontal, 11)
+        .frame(height: 28)
+        .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.borderStrong, lineWidth: 1))
+        .contentShape(Rectangle())
+    }
+}
+
+struct HairLine: View {
+    @Environment(\.uiTheme) private var theme
+    var body: some View { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+}
+
+// MARK: - The briefing
+
+private struct BriefingBand: View {
+    @Environment(\.uiTheme) private var theme
+    let model: FerroMemoriesAppModel
+    let home: HomePresentation
+
+    var body: some View {
+        HStack(spacing: 24) {
+            CharacterPicture(pose: home.briefing.isEmpty ? .emptyDrawer : .handingOver)
+                .frame(width: 280)
+                .frame(minHeight: 168, maxHeight: .infinity)
+                .clipped()
+            VStack(alignment: .leading, spacing: 10) {
+                Text(home.headline(project: model.repoDisplayName == "No repo open" ? nil : model.repoDisplayName))
+                    .font(theme.displayFont(20))
+                    .foregroundStyle(theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                if home.briefing.isEmpty {
+                    Text("None of your memories fits this project yet.")
+                        .font(theme.bodyFont(13, weight: .regular))
+                        .foregroundStyle(theme.textSecondary)
+                } else {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 20), GridItem(.flexible())], alignment: .leading, spacing: 4) {
+                        ForEach(Array(home.briefing.enumerated()), id: \.offset) { _, card in
+                            BriefingCardRow(card: card) { model.selectedOverviewAtomId = $0 }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !home.briefing.isEmpty {
+                VStack(alignment: .trailing, spacing: 10) {
+                    Text("\(model.primingCue.usedTokens) of 150 tokens used")
+                        .font(theme.bodyFont(12, weight: .regular))
+                        .foregroundStyle(theme.textSecondary)
+                    FerroSecondaryButton("Copy briefing") { model.copyPrimingCueToClipboard() }
+                }
+                .fixedSize()
+            }
+        }
+        .padding(.trailing, 20)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(theme.surface)
+        .overlay(alignment: .bottom) { HairLine() }
+    }
+}
+
+private struct BriefingCardRow: View {
+    @Environment(\.uiTheme) private var theme
+    let card: HomePresentation.BriefingCard
+    let open: (String) -> Void
+
+    var body: some View {
+        Button { card.atomID.map(open) } label: {
+            HStack(spacing: 10) {
+                Rectangle().fill(card.needsLook ? theme.warning : theme.info).frame(width: 2)
+                Text(card.title)
+                    .font(theme.bodyFont(13, weight: .medium))
+                    .foregroundStyle(theme.textPrimary)
+                    .lineLimit(1)
+                if card.needsLook {
+                    Image(systemName: "exclamationmark.triangle").font(.system(size: 11)).foregroundStyle(theme.warning)
+                        .accessibilityLabel("Needs a look")
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(card.atomID == nil)
+        .help(card.title)
+    }
+}
+
+/// The Ferro Memories character. The picture only decorates, so VoiceOver skips it.
+struct CharacterPicture: View {
+    enum Pose: String {
+        case handingOver = "memories-briefing"
+        case emptyDrawer = "memories-empty"
+        case holdingTheDoor = "memories-door"
+        case asleep = "memories-asleep"
+    }
+
+    @Environment(\.uiTheme) private var theme
+    let pose: Pose
+
+    var body: some View {
+        if let url = Bundle.module.url(forResource: pose.rawValue, withExtension: "jpg"), let image = NSImage(contentsOf: url) {
+            Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).accessibilityHidden(true)
+        } else {
+            theme.canvas
+        }
+    }
+}
+
+// MARK: - The list
+
+private struct MemoryList: View {
+    @Environment(\.uiTheme) private var theme
+    @Bindable var model: FerroMemoriesAppModel
+    let home: HomePresentation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Memories").font(theme.displayFont(15)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                FerroDropdown(
+                    selection: $model.overviewKindFilter,
+                    options: ["All", "Drifted"] + AtomKind.allCases.map(\.rawValue),
+                    label: Self.filterName, prefix: "Show", minWidth: 120
+                )
+                FerroSecondaryButton("Check against Git") { model.checkGitFreshnessNow() }
+                FerroPrimaryButton(title: "Add a memory", disabled: model.homeForm == .remember) { model.homeForm = .remember }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+            if home.groups.isEmpty {
+                Text("Nothing matches this filter. Choose All to see every memory.")
+                    .font(theme.bodyFont(13, weight: .regular))
+                    .foregroundStyle(theme.textSecondary)
+                    .padding(20)
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(home.entries) { entry in
+                            switch entry {
+                            case let .heading(title, count, needsLook):
+                                HStack(spacing: 6) {
+                                    Text(title).font(theme.bodyFont(12.5, weight: .semibold))
+                                    Text("\(count)").font(theme.bodyFont(12.5, weight: .regular))
+                                }
+                                .foregroundStyle(needsLook ? theme.warning : theme.textSecondary)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(.isHeader)
+                                .padding(.top, 10)
+                                .padding(.bottom, 6)
+                            case let .memory(atom):
+                                MemoryRow(atom: atom, selected: atom.id == home.selected?.id) { model.selectedOverviewAtomId = atom.id }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private static func filterName(_ raw: String) -> String {
+        raw == "Drifted" ? "Needs a look" : AtomKind(rawValue: raw)?.displayName ?? raw
+    }
+}
+
+private struct MemoryRow: View {
+    @Environment(\.uiTheme) private var theme
+    let atom: MemoryAtom
+    let selected: Bool
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(atom.title).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
+                    if atom.pinned {
+                        Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(theme.textSecondary).accessibilityLabel("Pinned")
+                    }
+                    Spacer(minLength: 8)
+                    Text(atom.kind.displayName).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
+                }
+                Text(atom.attentionReason ?? atom.summary)
+                    .font(theme.bodyFont(12.5, weight: .regular))
+                    .foregroundStyle(atom.attentionReason == nil ? theme.textSecondary : theme.warning)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? theme.elevated : hovering ? theme.surface : .clear)
+            .overlay(alignment: .leading) { if selected { Rectangle().fill(theme.accent).frame(width: 3) } }
+            .overlay(alignment: .top) { HairLine() }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+// MARK: - The chosen memory
+
+private struct MemoryDetail: View {
+    @Environment(\.uiTheme) private var theme
+    let model: FerroMemoriesAppModel
+    let atom: MemoryAtom
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(atom.pinned ? "\(atom.kind.displayName), pinned" : atom.kind.displayName)
+                        .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    Text(atom.title)
+                        .font(theme.displayFont(18)).foregroundStyle(theme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 4)
+                    Text(atom.body.isEmpty ? atom.summary : atom.body)
+                        .font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textPrimary).lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .padding(.top, 10)
+                    if let reason = atom.attentionReason { attention(reason) }
+                    facts.padding(.top, 18)
+                    if model.graduatePreviewAtomId == atom.id, !model.graduatedPreview.isEmpty { ruleDraft }
+                }
+                .padding(22)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            actions
+        }
+        .frame(maxHeight: .infinity)
+        .background(theme.surface)
+    }
+
+    private func attention(_ reason: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(reason).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.warning)
+            Text("Agents can still find this memory, but it ranks lower.")
+                .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            if atom.canConfirm {
+                FerroSecondaryButton("Still correct") { model.confirmStillCorrect(atom) }
+                    .padding(.top, 6)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.canvas)
+        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+        .padding(.top, 16)
+    }
+
+    private var facts: some View {
+        VStack(spacing: 0) {
+            ForEach(atom.citedPaths, id: \.self) { path in
+                fact(path == atom.citedPaths.first ? "Cites" : "") {
+                    Button { model.openCitedFile(path) } label: {
+                        Text(path).font(theme.monoFont(12)).foregroundStyle(theme.info).lineLimit(1).truncationMode(.middle)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open \(path)")
+                }
+            }
+            fact("Used by agents") { Text(atom.useText) }
+            fact("May be shared with") { Text(atom.ring.audience) }
+            fact("Vault") { Text(atom.vaultId) }
+        }
+    }
+
+    private func fact(_ name: String, @ViewBuilder value: () -> some View) -> some View {
+        HStack(spacing: 16) {
+            Text(name).foregroundStyle(theme.textSecondary).fixedSize()
+            Spacer(minLength: 8)
+            value().foregroundStyle(theme.textPrimary)
+        }
+        .font(theme.bodyFont(13, weight: .regular))
+        .frame(minHeight: 36)
+        .overlay(alignment: .top) { HairLine() }
+    }
+
+    private var ruleDraft: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Draft rule for this project").font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+            Text(model.graduatedPreview)
+                .font(theme.monoFont(11.5)).foregroundStyle(theme.textSecondary).textSelection(.enabled)
+                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.canvas).clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+            FerroSecondaryButton("Save to .rules") { model.writeGraduatedRuleToRepo(atomId: atom.id) }
+            if !model.graduateResultSummary.isEmpty {
+                Text(model.graduateResultSummary).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.top, 18)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            FerroSecondaryButton("Edit") { model.beginEditAtom(atom) }
+            FerroSecondaryButton("Replace") { model.beginSupersedeAtom(atom) }
+            FerroSecondaryButton(atom.pinned ? "Unpin" : "Pin") { model.togglePin(atom.id) }
+            Spacer(minLength: 0)
+            Menu {
+                Button("This helped") { model.submitAtomFeedback(atomId: atom.id, rating: "helpful") }
+                Button("This is noise, rank it lower") { model.submitAtomFeedback(atomId: atom.id, rating: "noise") }
+                Button("This is noise, set it aside") { model.submitAtomFeedback(atomId: atom.id, rating: "noise", quarantine: true) }
+                Divider()
+                Button("Make it a project rule") { model.graduateAtom(atom.id) }
+                Divider()
+                Button("Forget this memory…", role: .destructive) { model.homeForm = .forget(atom.id) }
+            } label: {
+                MenuLabel(title: "More")
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+        .padding(.horizontal, 22)
+        .frame(height: 52)
+        .overlay(alignment: .top) { HairLine() }
+    }
+}
+
+// MARK: - Nothing stored yet, and the status line
+
+private struct EmptyHome: View {
+    @Environment(\.uiTheme) private var theme
+    let model: FerroMemoriesAppModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            CharacterPicture(pose: .emptyDrawer)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                .clipped()
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Your next agent starts without any memories")
+                    .font(theme.displayFont(26)).foregroundStyle(theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text("FerroMemories reads the agent sessions on this Mac and keeps the decisions, fixes and traps it finds. You can also write one yourself.")
+                    .font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textSecondary).lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    FerroPrimaryButton(title: model.isSyncing ? "Syncing…" : "Sync sessions", height: 32, disabled: model.isSyncing) { model.syncHarnessesNow() }
+                    FerroSecondaryButton("Add a memory", height: 32) { model.homeForm = .remember }
+                }
+            }
+            .padding(40)
+            .frame(width: 500, alignment: .leading)
+            .frame(maxHeight: .infinity)
+            .background(theme.surface)
+        }
+    }
+}
+
+private struct HomeStatusLine: View {
+    @Environment(\.uiTheme) private var theme
+    let model: FerroMemoriesAppModel
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Text(model.workingContext.branch.isEmpty ? model.repoDisplayName : "\(model.repoDisplayName), branch \(model.workingContext.branch)")
+            Spacer(minLength: 8)
+            Text(model.statusBanner)
+        }
+        .font(theme.bodyFont(12, weight: .regular))
+        .foregroundStyle(theme.textSecondary)
+        .lineLimit(1)
+        .padding(.horizontal, 20)
+        .frame(height: 28)
+        .background(theme.surface)
+        .overlay(alignment: .top) { HairLine() }
+    }
+}

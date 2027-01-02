@@ -1,0 +1,207 @@
+namespace ferromemories.tests;
+
+priv fn incident(id: str, failure: str, pass: str) -> KnowledgeClaim {
+    let c: KnowledgeClaim = example_claim(id, id)
+    c.origin.artifact_ref = id
+    c.origin.dimensions.push(dimension("example.org/team", "team-a"))
+    assert propose_claim(mut c)
+    assert reproduce_claim(mut c, CheckReceipt.new("queue-test", "r1", false, failure))
+    assert verify_claim(mut c, CheckReceipt.new("queue-test", "r1", true, pass))
+    c
+}
+
+test "graduation_excludes_personal_episodes_and_stale_sources" {
+    let c: KnowledgeClaim = incident("run-1", "fail-1", "pass-1")
+    assert graduation_candidate(c)
+    c.atom.ring = TrustRing.Ring0Subconscious
+    assert !graduation_candidate(c)
+    c.atom.ring = TrustRing.Ring2Team
+    c.atom.vault_id = "isolated"
+    assert !graduation_candidate(c)
+    c.atom.vault_id = "team"
+    assert invalidate_claim(mut c, "queue", SourceChange.Changed, "")
+    assert !graduation_candidate(c)
+}
+
+priv struct DisposableRules {
+    pub target: RuleTarget,
+    pub denied: str,
+    pub approved: str,
+    pub failures: u64,
+    pub writes: u64,
+    pub unrelated: str,
+    pub recorded: str,
+    pub rollback_diff: str,
+}
+
+impl GraduationAuthority for DisposableRules {
+    fn inspect(self, policy: GraduationPolicy, command: RuleMutation) -> RuleTarget { self.target }
+    fn allows(self, policy: GraduationPolicy, c: KnowledgeClaim) -> bool {
+        c.ref_id != self.denied
+    }
+    fn authorized(self, approval: str, change: RuleChange) -> bool {
+        if approval == "undo" { return self.rollback_diff == change.exact_diff }
+        approval == "human-review" && change.exact_diff == self.approved
+    }
+    fn committed_revision(self, approval: str, change: RuleChange) -> str {
+        if self.recorded == approval && change.exact_diff == self.approved { return "after-1" }
+        ""
+    }
+    fn apply_once(mut self, approval: str, change: RuleChange, command: RuleMutation) -> str {
+        if self.recorded == approval { return "replayed" }
+        if self.failures > 0u64 {
+            self.failures = self.failures - 1u64
+            return "failed"
+        }
+        if self.target.revision != change.target.revision { return "changed" }
+        self.target.before = command.body
+        self.target.revision = "after-1"
+        self.recorded = approval
+        self.writes = self.writes + 1u64
+        "applied"
+    }
+}
+
+priv fn rules_host() -> DisposableRules {
+    let target: RuleTarget = RuleTarget {
+        online: true, revision: "base-1", before: "Original rule", conflicts: "",
+        affected: "Project contributors", effective: "Applies to queue handlers",
+    }
+    DisposableRules { target: target, denied: "", approved: "", failures: 0u64, writes: 0u64,
+        unrelated: "Keep this rule", recorded: "" }
+}
+
+priv fn candidate_policy() -> GraduationPolicy {
+    GraduationPolicy { binding_id: "binding-a", project: "repo", name: "queue-delivery", threshold: 2u64 }
+}
+
+priv fn occurrences() -> KnowledgeLedger {
+    let book: KnowledgeLedger = KnowledgeLedger.new()
+    book.snapshot = 1u64
+    book.claims.push(incident("run-1", "fail-1", "pass-1"))
+    book.claims.push(incident("run-2", "fail-2", "pass-2"))
+    book
+}
+
+test "graduation_preview_recurrence_exclusions_and_dismissal" {
+    let host: DisposableRules = rules_host()
+    let policy: GraduationPolicy = candidate_policy()
+    let book: KnowledgeLedger = occurrences()
+    let proposal: RuleChange = preview_graduation(host, policy, book, "run-1")
+    assert proposal.status == "ready"
+    assert proposal.exact_diff.contains("rules_upsert")
+    assert proposal.exact_diff.contains("on-demand")
+    assert proposal.evidence.len() == 2u64
+    assert proposal.exact_diff.contains("fail-2")
+    assert proposal.exact_diff.contains("pass-1")
+    assert proposal.exact_diff.contains("Original rule")
+    assert proposal.exact_diff.contains("queue-delivery")
+    assert proposal.exact_diff.contains("Project contributors")
+    assert host.writes == 0u64
+    policy.threshold = 3u64
+    assert preview_graduation(host, policy, book, "run-1").status == "insufficient"
+    policy.threshold = 2u64
+    book.claims[1u64].origin.artifact_ref = "run-1"
+    assert preview_graduation(host, policy, book, "run-1").status == "insufficient"
+    book.claims[1u64].origin.artifact_ref = "run-2"
+    book.claims[1u64].failure.evidence_ref = "fail-1"
+    assert preview_graduation(host, policy, book, "run-1").status == "insufficient"
+    book.claims[1u64].failure.evidence_ref = "fail-2"
+    book.claims[1u64].atom.ring = TrustRing.Ring1Personal
+    assert preview_graduation(host, policy, book, "run-1").status == "insufficient"
+    assert host.writes == 0u64
+}
+
+test "graduation_approval_and_source_target_fences" {
+    let host: DisposableRules = rules_host()
+    let policy: GraduationPolicy = candidate_policy()
+    let book: KnowledgeLedger = occurrences()
+    let proposal: RuleChange = preview_graduation(host, policy, book, "run-1")
+    assert apply_graduation(mut host, policy, book, "run-1", "human-review") == "denied"
+    host.approved = proposal.exact_diff
+    host.target.online = false
+    assert apply_graduation(mut host, policy, book, "run-1", "human-review") == "offline"
+    host.target.online = true
+    host.target.conflicts = "other rule"
+    assert apply_graduation(mut host, policy, book, "run-1", "human-review") == "conflict"
+    host.target.conflicts = ""
+    host.target.before = "Local edit"
+    assert apply_graduation(mut host, policy, book, "run-1", "human-review") == "denied"
+    assert host.target.before == "Local edit"
+    host.target.before = "Original rule"
+    host.target.revision = "base-2"
+    assert apply_graduation(mut host, policy, book, "run-1", "human-review") == "denied"
+    host.target.revision = "base-1"
+    host.denied = "run-2"
+    assert apply_graduation(mut host, policy, book, "run-1", "human-review") == "insufficient"
+    host.denied = ""
+    assert withdraw_claim(mut book.claims[1u64])
+    assert apply_graduation(mut host, policy, book, "run-1", "human-review") == "insufficient"
+    assert host.writes == 0u64
+}
+
+test "graduation_failed_apply_retry_and_rollback" {
+    let host: DisposableRules = rules_host()
+    let policy: GraduationPolicy = candidate_policy()
+    let book: KnowledgeLedger = occurrences()
+    let proposal: RuleChange = preview_graduation(host, policy, book, "run-1")
+    host.approved = proposal.exact_diff
+    host.failures = 1u64
+    assert apply_graduation(mut host, policy, book, "run-1", "human-review") == "failed"
+    assert host.target.before == "Original rule"
+    assert apply_graduation(mut host, policy, book, "run-1", "human-review") == "applied"
+    assert host.target.before == proposal.after
+    assert apply_graduation(mut host, policy, book, "run-1", "human-review") != "applied"
+    assert host.writes == 1u64
+    assert host.unrelated == "Keep this rule"
+}
+
+test "graduation_rollback_requires_new_consent_and_exact_installed_revision" {
+    let host: DisposableRules = rules_host()
+    let policy: GraduationPolicy = candidate_policy()
+    let book: KnowledgeLedger = occurrences()
+    let proposal: RuleChange = preview_graduation(host, policy, book, "run-1")
+    host.approved = proposal.exact_diff
+    assert apply_graduation(mut host, policy, book, "run-1", "human-review") == "applied"
+    let forged: RuleChange = preview_graduation(rules_host(), policy, book, "run-1")
+    forged.target.before = "Forged prior rule"
+    assert preview_rollback(host, forged, "human-review").status == "changed"
+    let undo: RuleChange = preview_rollback(host, proposal, "human-review")
+    assert undo.status == "ready"
+    assert rollback_graduation(mut host, proposal, "human-review", "undo") == "denied"
+    host.rollback_diff = undo.exact_diff
+    host.target.revision = "other"
+    assert rollback_graduation(mut host, proposal, "human-review", "undo") == "changed"
+    host.target.revision = "after-1"
+    host.target.before = "Unrelated human edit"
+    assert rollback_graduation(mut host, proposal, "human-review", "undo") == "changed"
+    assert host.target.before == "Unrelated human edit"
+    host.target.before = proposal.after
+    assert rollback_graduation(mut host, proposal, "human-review", "undo") == "applied"
+    assert host.target.before == "Original rule"
+    assert host.unrelated == "Keep this rule"
+    assert host.writes == 2u64
+}
+
+test "graduation_invalid_paths_empty_bindings_and_cross_scope_evidence" {
+    let host: DisposableRules = rules_host()
+    let policy: GraduationPolicy = candidate_policy()
+    let book: KnowledgeLedger = occurrences()
+    policy.name = "../elsewhere"
+    assert preview_graduation(host, policy, book, "run-1").status == "invalid"
+    policy.name = "queue-delivery"
+    book.claims[1u64].origin.dimensions[0u64].value_ref = "other-team"
+    assert preview_graduation(host, policy, book, "run-1").status == "insufficient"
+    book.claims[1u64].origin.dimensions[0u64].value_ref = "team-a"
+    book.claims[1u64].origin.binding_id = ""
+    assert preview_graduation(host, policy, book, "run-1").status == "insufficient"
+    book.claims[1u64].origin.binding_id = "binding-a"
+    book.claims[1u64].origin.failure_condition = ""
+    assert preview_graduation(host, policy, book, "run-1").status == "insufficient"
+    book.claims[1u64].origin.failure_condition = "lost"
+    host.target.before.push_byte(1u8)
+    let result: RuleChange = preview_graduation(host, policy, book, "run-1")
+    assert result.status != "ready"
+    assert result.target.before == ""
+    assert host.writes == 0u64
+}

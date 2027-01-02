@@ -1,0 +1,2240 @@
+{
+  "version": "1.0.0",
+  "contract": "project-knowledge@0.1",
+  "contractVersion": "0.1.0",
+  "tokenizer": "utf8-byte",
+  "summary": "Verify scoped reads, evidence, byte budgets, routing and read-only behavior with synthetic knowledge.",
+  "rules": [
+    "Start each case with a disposable fixture, shallowly overriding the named setup fields. Keep the same instance for repeats.",
+    "Append privateBody.text repeated privateBody.repeat times to each private record, never to a card.",
+    "Abort before invoking for before-dispatch. For deadline-at-dispatch, signal a timeout at the first provider call.",
+    "Compare provider IDs in order for each attempt. No unselected provider may receive a request.",
+    "Measure UTF-8 bytes of the complete compact JSON result, including citations and unescaped Unicode, excluding the SPI envelope.",
+    "Compare complete results with exact card fields, ignoring only card order. Errors and cancellations contain no result data.",
+    "Check learning, host commands, publications and persistent state before and after every attempt, including failures."
+  ],
+  "fixture": {
+    "grant": {
+      "scopeRef": "grant-a",
+      "bindingId": "binding-a",
+      "providerId": "sample-knowledge",
+      "contractVersion": "0.1.0",
+      "purpose": "example.org/investigate",
+      "permittedSources": [
+        "manual"
+      ],
+      "revision": "r1",
+      "expiresAt": "2099-01-01T00:00:00Z",
+      "revocationGeneration": 3,
+      "dimensions": [
+        {
+          "id": "example.org/team",
+          "valueRef": "team-a",
+          "mandatory": true
+        },
+        {
+          "id": "example.org/account",
+          "valueRef": "alpha",
+          "mandatory": true
+        },
+        {
+          "id": "vendor.example/residency",
+          "valueRef": "local",
+          "mandatory": true
+        }
+      ]
+    },
+    "now": "2026-02-01T00:00:00Z",
+    "selectedProvider": "sample-knowledge",
+    "installedVersion": "0.1.0",
+    "requiredStage": "example.org/filter",
+    "installedStages": [
+      "example.org/filter"
+    ],
+    "fallbackProvider": null,
+    "records": [
+      {
+        "card": {
+          "ref": "lesson-1",
+          "kind": "vendor.example/retry",
+          "sourceId": "manual",
+          "owner": "author",
+          "revision": "r1",
+          "evidenceState": "reviewed",
+          "evidenceRef": "review-1",
+          "freshness": "conflicting",
+          "observedAt": "2026-01-01T00:00:00Z",
+          "summary": "Vérifier la livraison avant de réessayer. 送信済み？ 🧭"
+        },
+        "queries": [
+          "retry",
+          "unicode"
+        ]
+      },
+      {
+        "card": {
+          "ref": "lesson-2",
+          "kind": "vendor.example/retry",
+          "sourceId": "manual",
+          "owner": "author",
+          "revision": "r1",
+          "evidenceState": "proposed",
+          "evidenceRef": "proposal-2",
+          "freshness": "unknown",
+          "observedAt": "2026-01-02T00:00:00Z",
+          "summary": "A second source recommends a delay."
+        },
+        "queries": [
+          "retry"
+        ]
+      }
+    ],
+    "privateBody": {
+      "text": "synthetic-hidden-record-",
+      "repeat": 65536
+    }
+  },
+  "cases": [
+    {
+      "id": "lookup-unknown-scope",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              },
+              {
+                "id": "other.example/unknown",
+                "mandatory": true,
+                "valueRef": "x"
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "lookup-wrong-residency",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "away",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "lookup-cross-account",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "beta",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "lookup-expired",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {
+        "now": "2099-01-01T00:00:00Z"
+      },
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "lookup-revoked",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {
+        "grant": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 4,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            },
+            {
+              "id": "example.org/account",
+              "valueRef": "alpha",
+              "mandatory": true
+            },
+            {
+              "id": "vendor.example/residency",
+              "valueRef": "local",
+              "mandatory": true
+            }
+          ]
+        }
+      },
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "lookup-stale",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r0",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "lookup-forged",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-forged",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "lookup-no-provider",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "UNAVAILABLE"
+      },
+      "setup": {
+        "selectedProvider": null
+      },
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "lookup-missing-stage",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {
+        "installedStages": []
+      },
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "lookup-fallback",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "UNAVAILABLE"
+      },
+      "setup": {
+        "selectedProvider": null,
+        "fallbackProvider": "another-provider"
+      },
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "lookup-version",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "SCHEMA_MISMATCH"
+      },
+      "setup": {
+        "installedVersion": "1.0.0"
+      },
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "lookup-cancelled",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "cancelled"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "before-dispatch",
+      "dispatches": []
+    },
+    {
+      "id": "lookup-timeout",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "TIMEOUT"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "deadline-at-dispatch",
+      "dispatches": [
+        "sample-knowledge"
+      ]
+    },
+    {
+      "id": "lookup-exact",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 325,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "result",
+        "result": {
+          "outcome": "complete",
+          "cards": [
+            {
+              "ref": "lesson-1",
+              "kind": "vendor.example/retry",
+              "sourceId": "manual",
+              "owner": "author",
+              "revision": "r1",
+              "evidenceState": "reviewed",
+              "evidenceRef": "review-1",
+              "freshness": "conflicting",
+              "observedAt": "2026-01-01T00:00:00Z",
+              "summary": "Vérifier la livraison avant de réessayer. 送信済み？ 🧭"
+            }
+          ]
+        }
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": [
+        "sample-knowledge"
+      ]
+    },
+    {
+      "id": "lookup-too-small",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 324,
+          "query": "unicode"
+        }
+      },
+      "expected": {
+        "kind": "result",
+        "result": {
+          "outcome": "omitted",
+          "cards": []
+        }
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": [
+        "sample-knowledge"
+      ]
+    },
+    {
+      "id": "lookup-preview",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "retry"
+        }
+      },
+      "expected": {
+        "kind": "result",
+        "result": {
+          "outcome": "complete",
+          "cards": [
+            {
+              "ref": "lesson-1",
+              "kind": "vendor.example/retry",
+              "sourceId": "manual",
+              "owner": "author",
+              "revision": "r1",
+              "evidenceState": "reviewed",
+              "evidenceRef": "review-1",
+              "freshness": "conflicting",
+              "observedAt": "2026-01-01T00:00:00Z",
+              "summary": "Vérifier la livraison avant de réessayer. 送信済み？ 🧭"
+            },
+            {
+              "ref": "lesson-2",
+              "kind": "vendor.example/retry",
+              "sourceId": "manual",
+              "owner": "author",
+              "revision": "r1",
+              "evidenceState": "proposed",
+              "evidenceRef": "proposal-2",
+              "freshness": "unknown",
+              "observedAt": "2026-01-02T00:00:00Z",
+              "summary": "A second source recommends a delay."
+            }
+          ]
+        }
+      },
+      "setup": {},
+      "repeat": 2,
+      "interruption": "none",
+      "dispatches": [
+        "sample-knowledge"
+      ]
+    },
+    {
+      "id": "lookup-explain",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "explain",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "retry"
+        }
+      },
+      "expected": {
+        "kind": "result",
+        "result": {
+          "outcome": "complete",
+          "cards": [
+            {
+              "ref": "lesson-1",
+              "kind": "vendor.example/retry",
+              "sourceId": "manual",
+              "owner": "author",
+              "revision": "r1",
+              "evidenceState": "reviewed",
+              "evidenceRef": "review-1",
+              "freshness": "conflicting",
+              "observedAt": "2026-01-01T00:00:00Z",
+              "summary": "Vérifier la livraison avant de réessayer. 送信済み？ 🧭"
+            },
+            {
+              "ref": "lesson-2",
+              "kind": "vendor.example/retry",
+              "sourceId": "manual",
+              "owner": "author",
+              "revision": "r1",
+              "evidenceState": "proposed",
+              "evidenceRef": "proposal-2",
+              "freshness": "unknown",
+              "observedAt": "2026-01-02T00:00:00Z",
+              "summary": "A second source recommends a delay."
+            }
+          ]
+        }
+      },
+      "setup": {},
+      "repeat": 2,
+      "interruption": "none",
+      "dispatches": [
+        "sample-knowledge"
+      ]
+    },
+    {
+      "id": "lookup-replay",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "replay",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "retry"
+        }
+      },
+      "expected": {
+        "kind": "result",
+        "result": {
+          "outcome": "complete",
+          "cards": [
+            {
+              "ref": "lesson-1",
+              "kind": "vendor.example/retry",
+              "sourceId": "manual",
+              "owner": "author",
+              "revision": "r1",
+              "evidenceState": "reviewed",
+              "evidenceRef": "review-1",
+              "freshness": "conflicting",
+              "observedAt": "2026-01-01T00:00:00Z",
+              "summary": "Vérifier la livraison avant de réessayer. 送信済み？ 🧭"
+            },
+            {
+              "ref": "lesson-2",
+              "kind": "vendor.example/retry",
+              "sourceId": "manual",
+              "owner": "author",
+              "revision": "r1",
+              "evidenceState": "proposed",
+              "evidenceRef": "proposal-2",
+              "freshness": "unknown",
+              "observedAt": "2026-01-02T00:00:00Z",
+              "summary": "A second source recommends a delay."
+            }
+          ]
+        }
+      },
+      "setup": {},
+      "repeat": 2,
+      "interruption": "none",
+      "dispatches": [
+        "sample-knowledge"
+      ]
+    },
+    {
+      "id": "lookup-empty",
+      "request": {
+        "op": "lookup",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "query": "unrelated"
+        }
+      },
+      "expected": {
+        "kind": "result",
+        "result": {
+          "outcome": "abstained",
+          "cards": []
+        }
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": [
+        "sample-knowledge"
+      ]
+    },
+    {
+      "id": "expand-unknown-scope",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              },
+              {
+                "id": "other.example/unknown",
+                "mandatory": true,
+                "valueRef": "x"
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "expand-wrong-residency",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "away",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "expand-cross-account",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "beta",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "expand-expired",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {
+        "now": "2099-01-01T00:00:00Z"
+      },
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "expand-revoked",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {
+        "grant": {
+          "scopeRef": "grant-a",
+          "bindingId": "binding-a",
+          "providerId": "sample-knowledge",
+          "contractVersion": "0.1.0",
+          "purpose": "example.org/investigate",
+          "permittedSources": [
+            "manual"
+          ],
+          "revision": "r1",
+          "expiresAt": "2099-01-01T00:00:00Z",
+          "revocationGeneration": 4,
+          "dimensions": [
+            {
+              "id": "example.org/team",
+              "valueRef": "team-a",
+              "mandatory": true
+            },
+            {
+              "id": "example.org/account",
+              "valueRef": "alpha",
+              "mandatory": true
+            },
+            {
+              "id": "vendor.example/residency",
+              "valueRef": "local",
+              "mandatory": true
+            }
+          ]
+        }
+      },
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "expand-stale",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r0",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "expand-forged",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-forged",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "expand-no-provider",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "UNAVAILABLE"
+      },
+      "setup": {
+        "selectedProvider": null
+      },
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "expand-missing-stage",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "PERMISSION_DENIED"
+      },
+      "setup": {
+        "installedStages": []
+      },
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "expand-fallback",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "UNAVAILABLE"
+      },
+      "setup": {
+        "selectedProvider": null,
+        "fallbackProvider": "another-provider"
+      },
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "expand-version",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "SCHEMA_MISMATCH"
+      },
+      "setup": {
+        "installedVersion": "1.0.0"
+      },
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": []
+    },
+    {
+      "id": "expand-cancelled",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "cancelled"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "before-dispatch",
+      "dispatches": []
+    },
+    {
+      "id": "expand-timeout",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "TIMEOUT"
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "deadline-at-dispatch",
+      "dispatches": [
+        "sample-knowledge"
+      ]
+    },
+    {
+      "id": "expand-exact",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 325,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "result",
+        "result": {
+          "outcome": "complete",
+          "cards": [
+            {
+              "ref": "lesson-1",
+              "kind": "vendor.example/retry",
+              "sourceId": "manual",
+              "owner": "author",
+              "revision": "r1",
+              "evidenceState": "reviewed",
+              "evidenceRef": "review-1",
+              "freshness": "conflicting",
+              "observedAt": "2026-01-01T00:00:00Z",
+              "summary": "Vérifier la livraison avant de réessayer. 送信済み？ 🧭"
+            }
+          ]
+        }
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": [
+        "sample-knowledge"
+      ]
+    },
+    {
+      "id": "expand-too-small",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 324,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "result",
+        "result": {
+          "outcome": "omitted",
+          "cards": []
+        }
+      },
+      "setup": {},
+      "repeat": 1,
+      "interruption": "none",
+      "dispatches": [
+        "sample-knowledge"
+      ]
+    },
+    {
+      "id": "expand-preview",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "preview",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "result",
+        "result": {
+          "outcome": "complete",
+          "cards": [
+            {
+              "ref": "lesson-1",
+              "kind": "vendor.example/retry",
+              "sourceId": "manual",
+              "owner": "author",
+              "revision": "r1",
+              "evidenceState": "reviewed",
+              "evidenceRef": "review-1",
+              "freshness": "conflicting",
+              "observedAt": "2026-01-01T00:00:00Z",
+              "summary": "Vérifier la livraison avant de réessayer. 送信済み？ 🧭"
+            }
+          ]
+        }
+      },
+      "setup": {},
+      "repeat": 2,
+      "interruption": "none",
+      "dispatches": [
+        "sample-knowledge"
+      ]
+    },
+    {
+      "id": "expand-explain",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "explain",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "result",
+        "result": {
+          "outcome": "complete",
+          "cards": [
+            {
+              "ref": "lesson-1",
+              "kind": "vendor.example/retry",
+              "sourceId": "manual",
+              "owner": "author",
+              "revision": "r1",
+              "evidenceState": "reviewed",
+              "evidenceRef": "review-1",
+              "freshness": "conflicting",
+              "observedAt": "2026-01-01T00:00:00Z",
+              "summary": "Vérifier la livraison avant de réessayer. 送信済み？ 🧭"
+            }
+          ]
+        }
+      },
+      "setup": {},
+      "repeat": 2,
+      "interruption": "none",
+      "dispatches": [
+        "sample-knowledge"
+      ]
+    },
+    {
+      "id": "expand-replay",
+      "request": {
+        "op": "expand",
+        "params": {
+          "scope": {
+            "scopeRef": "grant-a",
+            "bindingId": "binding-a",
+            "providerId": "sample-knowledge",
+            "contractVersion": "0.1.0",
+            "purpose": "example.org/investigate",
+            "permittedSources": [
+              "manual"
+            ],
+            "revision": "r1",
+            "expiresAt": "2099-01-01T00:00:00Z",
+            "revocationGeneration": 3,
+            "dimensions": [
+              {
+                "id": "example.org/team",
+                "valueRef": "team-a",
+                "mandatory": true
+              },
+              {
+                "id": "example.org/account",
+                "valueRef": "alpha",
+                "mandatory": true
+              },
+              {
+                "id": "vendor.example/residency",
+                "valueRef": "local",
+                "mandatory": true
+              }
+            ]
+          },
+          "mode": "replay",
+          "tokenizer": "utf8-byte",
+          "maxTokens": 1024,
+          "ref": "lesson-1"
+        }
+      },
+      "expected": {
+        "kind": "result",
+        "result": {
+          "outcome": "complete",
+          "cards": [
+            {
+              "ref": "lesson-1",
+              "kind": "vendor.example/retry",
+              "sourceId": "manual",
+              "owner": "author",
+              "revision": "r1",
+              "evidenceState": "reviewed",
+              "evidenceRef": "review-1",
+              "freshness": "conflicting",
+              "observedAt": "2026-01-01T00:00:00Z",
+              "summary": "Vérifier la livraison avant de réessayer. 送信済み？ 🧭"
+            }
+          ]
+        }
+      },
+      "setup": {},
+      "repeat": 2,
+      "interruption": "none",
+      "dispatches": [
+        "sample-knowledge"
+      ]
+    }
+  ]
+}
