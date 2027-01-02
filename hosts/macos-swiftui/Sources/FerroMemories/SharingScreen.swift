@@ -38,9 +38,9 @@ private struct SharingBand: View {
     }
 
     var body: some View {
-        HStack(spacing: 24) {
+        HStack(spacing: theme.spaceXl) {
             CharacterPicture(pose: .holdingTheDoor).frame(width: 280).frame(minHeight: 168, maxHeight: .infinity).clipped()
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: theme.spaceSm) {
                 Text(review.headline)
                     .font(theme.displayFont(20)).foregroundStyle(theme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -55,9 +55,9 @@ private struct SharingBand: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.vertical, 16)
+            .padding(.vertical, theme.spaceLg)
             .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .trailing, spacing: 8) {
+            VStack(alignment: .trailing, spacing: theme.spaceSm) {
                 if !review.waiting.isEmpty || !review.approved.isEmpty {
                     FerroPrimaryButton(
                         title: model.isSyncingSynapse ? "Sending…" : review.approved.isEmpty ? "Send" : "Send \(review.approved.count) approved",
@@ -67,7 +67,9 @@ private struct SharingBand: View {
                         Text(blocked).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary)
                     }
                 }
-                FerroSecondaryButton(model.showConnections ? "Back to the review" : "Connections") { model.showConnections.toggle() }
+                FerroSecondaryButton(model.showConnections ? "Back to the review" : "Connections") {
+                    withAnimation(theme.medMotion) { model.showConnections.toggle() }
+                }
             }
             .fixedSize()
         }
@@ -140,9 +142,9 @@ private struct CopyRow: View {
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
+                HStack(spacing: theme.spaceSm) {
                     Text(copy.title).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
-                    Spacer(minLength: 8)
+                    Spacer(minLength: theme.spaceSm)
                     Text(copy.audience).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
                 }
                 Text(copy.cautions.first?.text ?? copy.summary)
@@ -150,12 +152,11 @@ private struct CopyRow: View {
                     .foregroundStyle(copy.cautions.isEmpty ? theme.textSecondary : theme.warning)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, theme.spaceMd)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? theme.elevated : hovering ? theme.surface : .clear)
-            .overlay(alignment: .leading) { if selected { Rectangle().fill(theme.accent).frame(width: 3) } }
-            .overlay(alignment: .top) { HairLine() }
+            .chosenRow(selected, hovering: hovering)
+            .overlay(alignment: .top) { HairLine(betweenRows: true) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -204,7 +205,7 @@ private struct CopyDetail: View {
 
     /// Exactly the words that are sent, set apart from everything the app says about them.
     private var letter: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: theme.spaceSm) {
             Text(copy.audience == TrustRing.ring3Ecosystem.audience ? "Everyone can read this" : "\(copy.audience) \(copy.sent ? "can" : "will") read this")
                 .font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textSecondary)
             VStack(alignment: .leading, spacing: 10) {
@@ -215,7 +216,7 @@ private struct CopyDetail: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
-            .padding(16)
+            .padding(theme.spaceLg)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(theme.canvas)
             .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
@@ -238,7 +239,7 @@ private struct CopyDetail: View {
     }
 
     private func section(_ title: String, _ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: theme.spaceXs) {
             Text(title).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textSecondary)
             Text(text).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textPrimary)
         }
@@ -246,17 +247,20 @@ private struct CopyDetail: View {
     }
 
     private var record: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            FerroSecondaryButton(showsRecord ? "Hide the signed record" : "Show the signed record") { showsRecord.toggle() }
+        VStack(alignment: .leading, spacing: theme.spaceSm) {
+            FerroSecondaryButton(showsRecord ? "Hide the signed record" : "Show the signed record") {
+                withAnimation(theme.medMotion) { showsRecord.toggle() }
+            }
             if showsRecord {
-                Text(copy.record).font(theme.monoFont(11.5)).foregroundStyle(theme.textSecondary).textSelection(.enabled)
+                Text(copy.record).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                    .outputBlock()
             }
         }
     }
 
     private var actions: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: theme.spaceSm) {
             if copy.sent {
                 Text("Already sent. It can't be taken back from here.")
                     .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
@@ -279,7 +283,7 @@ private struct NothingToReview: View {
     let model: FerroMemoriesAppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: theme.spaceMd) {
             Text("New memories for your team appear here after each sleep.")
                 .font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textPrimary)
             Text("Sleep is when FerroMemories sorts what your agents learned. It runs by itself, or you can start it now.")
@@ -305,7 +309,7 @@ private struct ConnectionsPanel: View {
                 people.frame(maxWidth: .infinity, alignment: .leading)
                 routes.frame(width: 400, alignment: .leading)
             }
-            .padding(24)
+            .padding(theme.spaceXl)
         }
     }
 
@@ -318,25 +322,27 @@ private struct ConnectionsPanel: View {
     }
 
     private var people: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: theme.spaceMd) {
             heading("Paired Macs")
             if model.storedPeers.isEmpty { note("None yet. Create an invite for another Mac, or paste one you received.") }
             ForEach(model.storedPeers) { peer in
-                HStack(spacing: 12) {
+                HStack(spacing: theme.spaceMd) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(peer.displayName).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary)
                         Text(peer.verified ? "Key \(peer.fingerprint.prefix(16))" : "Key not verified")
                             .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(peer.verified ? theme.textSecondary : theme.warning)
                     }
-                    Spacer(minLength: 8)
+                    Spacer(minLength: theme.spaceSm)
                     FerroSecondaryButton("Remove") { model.removePeer(id: peer.id) }
                 }
-                .padding(.vertical, 8)
-                .overlay(alignment: .top) { HairLine() }
+                .padding(.vertical, theme.spaceSm)
+                .overlay(alignment: .top) { HairLine(betweenRows: true) }
             }
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 FerroSecondaryButton("Create an invite") { model.generatePairingInvite() }
-                FerroSecondaryButton("Use an invite") { model.showAcceptInviteSheet.toggle() }
+                FerroSecondaryButton("Use an invite") {
+                    withAnimation(theme.medMotion) { model.showAcceptInviteSheet.toggle() }
+                }
             }
             if model.showAcceptInviteSheet { useInvite }
             if !model.pairingInviteToken.isEmpty { invite }
@@ -347,11 +353,11 @@ private struct ConnectionsPanel: View {
     private var useInvite: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Invite from the other Mac").font(theme.bodyFont(13, weight: .medium)).foregroundStyle(theme.textPrimary)
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 TextField("ferro-synapse://pair?…", text: $model.acceptInviteInput)
                     .textFieldStyle(.plain).font(theme.monoFont(12)).foregroundStyle(theme.textPrimary)
-                    .padding(8)
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+                    .padding(theme.spaceSm)
+                    .inputFrame()
                     .accessibilityLabel("Invite from the other Mac")
                 FerroSecondaryButton("Pair", height: 32) { model.acceptPeerInvite() }
             }
@@ -359,14 +365,14 @@ private struct ConnectionsPanel: View {
     }
 
     private var invite: some View {
-        HStack(alignment: .top, spacing: 16) {
+        HStack(alignment: .top, spacing: theme.spaceLg) {
             if let code = model.pairingQrImage {
                 Image(nsImage: code).interpolation(.none).resizable().frame(width: 132, height: 132).padding(6).background(Color.white)
                     .accessibilityLabel("Invite as a QR code")
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: theme.spaceSm) {
                 note("This invite works for 15 minutes. Send it only to someone you trust.")
-                HStack(spacing: 8) {
+                HStack(spacing: theme.spaceSm) {
                     FerroSecondaryButton("Copy invite") { model.copyPairingToken() }
                     FerroSecondaryButton("Close") {
                         model.pairingInviteToken = ""
@@ -379,23 +385,23 @@ private struct ConnectionsPanel: View {
     }
 
     private var routes: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: theme.spaceMd) {
             heading("Send through")
             ForEach(SynapseTransportKind.sendRoutes) { route in
                 let on = model.enabledTransports.contains(route)
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: theme.spaceMd) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(route.routeName).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary)
                         note(route.routeNote)
                     }
-                    Spacer(minLength: 8)
+                    Spacer(minLength: theme.spaceSm)
                     FerroToggleSwitch(isOn: on) {
                         if on { model.enabledTransports.remove(route) } else { model.enabledTransports.insert(route) }
                     }
                     .accessibilityLabel(route.routeName)
                 }
                 .padding(.vertical, 10)
-                .overlay(alignment: .top) { HairLine() }
+                .overlay(alignment: .top) { HairLine(betweenRows: true) }
             }
         }
     }

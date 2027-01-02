@@ -100,7 +100,7 @@ final class ThemePresentationTests: XCTestCase {
         let style = appearance.style
         XCTAssertEqual(style.id, "ada.midnight")
         XCTAssertEqual(style.name, "Midnight")
-        XCTAssertNil(style.graphAnimation)
+        XCTAssertNil(style.medMotion)
         if !FerroThemeSystem.current.highContrast {
             XCTAssertEqual(style.accent, Color(ferroHex: "#1d4ed8"))
             XCTAssertEqual(style.radiusSm, 6)
