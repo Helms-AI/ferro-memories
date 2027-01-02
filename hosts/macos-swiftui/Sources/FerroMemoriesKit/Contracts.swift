@@ -114,11 +114,11 @@ public enum ContextLens: String, Codable, Sendable, CaseIterable, Identifiable {
 
     public var displayName: String {
         switch self {
-        case .auto: return "Auto: Repo + Global"
-        case .repoOnly: return "This Repo Only"
-        case .allWork: return "All Work Vaults"
-        case .isolated: return "Isolated Vault"
-        case .vault: return "Selected Vault"
+        case .auto: return "Everything"
+        case .repoOnly: return "This project"
+        case .allWork: return "All work"
+        case .isolated: return "Isolated vault"
+        case .vault: return "One vault"
         }
     }
 }

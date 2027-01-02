@@ -65,6 +65,12 @@ final class MeaningSearchTests: XCTestCase {
         XCTAssertEqual(found, ["a", "b"])
     }
 
+    func testAMemoryWhoseFileIsGoneComesAfterTheOtherPicks() async throws {
+        try store.remember(MemoryAtom(id: "gone", kind: .decision, title: "Dates only", summary: "No times.", repoSlug: "acme/shop", freshness: .orphaned))
+        let found = await find("how do we represent money", Picker(["Dates", "Prices", "Receipts"]))
+        XCTAssertEqual(found, ["a", "c", "gone"])
+    }
+
     func testWithoutAModelTheResultIsTheWordSearch() async {
         let words = store.search(query: "why is the bank so slow").hits.map(\.id)
         let failed = await find("why is the bank so slow", Picker(["Prices"], fails: true))

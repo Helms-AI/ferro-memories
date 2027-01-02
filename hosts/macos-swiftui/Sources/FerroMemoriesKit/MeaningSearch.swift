@@ -65,8 +65,10 @@ public struct MeaningSearch: Sendable {
         var seen = Set<String>()
         let picked = positions.filter(candidates.indices.contains).map { candidates[$0] }.filter { seen.insert($0.id).inserted }
         guard !picked.isEmpty else { return words }
+        // Nobody can check a memory whose file is gone, so it follows the others.
+        let reliable = picked.filter { $0.freshness != .orphaned } + picked.filter { $0.freshness == .orphaned }
         let known = Dictionary(words.hits.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let ordered = picked.map { known[$0.id] ?? Self.hit($0) } + words.hits.filter { !seen.contains($0.id) }
+        let ordered = reliable.map { known[$0.id] ?? Self.hit($0) } + words.hits.filter { !seen.contains($0.id) }
 
         var hits: [SearchHit] = []
         var used = 0
