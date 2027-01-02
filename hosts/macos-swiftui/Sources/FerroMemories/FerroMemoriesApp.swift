@@ -16,7 +16,7 @@ struct FerroMemoriesApp: App {
         WindowGroup(BuildIdentity.name) {
             let style = model.appearance.style
             FerroMemoriesRootShell(model: model)
-                .environment(\.uiTheme, style)
+                .uiTheme(style)
                 .preferredColorScheme(style.colorScheme)
                 .tint(style.accent)
                 .onChange(of: style.id, initial: true) { model.syncThemeToCore() }
@@ -87,10 +87,10 @@ struct FerroMemoriesRootShell: View {
                     }
                     (
                         Text("FERRO")
-                            .font(.custom("Syne", size: 13))
+                            .font(.wordmark)
                             .foregroundStyle(theme.textPrimary)
                         + Text("MEMORIES")
-                            .font(.custom("Syne", size: 13))
+                            .font(.wordmark)
                             .foregroundStyle(theme.accent)
                     )
                     .tracking(1.0)
@@ -102,31 +102,13 @@ struct FerroMemoriesRootShell: View {
                 // Segmented pillar bar. It sits in the row, so it can never cover its neighbours.
                 HStack(spacing: 2) {
                     ForEach(AppPillar.allCases.filter { $0.isCoreWorkspacePillar && model.pinnedPillars.contains($0) }) { pillar in
-                        let active = model.activePillar == pillar
-                        let corner = theme.insideRadius
                         Button { model.selectPillar(pillar) } label: {
-                            Text(pillar.label)
-                                .font(theme.bodyFont(12, weight: .medium))
-                                .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
-                                .padding(.horizontal, 11)
-                                .frame(height: 26)
-                                .background(RoundedRectangle(cornerRadius: corner).fill(active ? theme.elevated : .clear))
-                                .overlay(alignment: .bottom) {
-                                    if active {
-                                        Rectangle().fill(theme.accent).frame(height: 2)
-                                    }
-                                }
-                                .clipShape(RoundedRectangle(cornerRadius: corner))
-                                .animation(theme.fastMotion, value: active)
-                                .contentShape(Rectangle())
+                            TabLabel(title: pillar.label, active: model.activePillar == pillar, size: .control, padding: 11, height: 26)
                         }
-                        .buttonStyle(.plain)
+                        .pressable(.row)
                     }
                 }
-                .padding(3)
-                .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                .tabFrame(theme.canvas, inset: 3)
                 .fixedSize()
 
                 Spacer(minLength: 12)
@@ -153,15 +135,9 @@ struct FerroMemoriesRootShell: View {
                         .padding(.horizontal, 4)
 
                     Button { model.selectPillar(.settings) } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 13))
-                            .foregroundStyle(model.activePillar == .settings ? theme.textPrimary : theme.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(model.activePillar == .settings ? theme.elevated : theme.surface))
-                            .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(model.activePillar == .settings ? theme.borderStrong : theme.borderSubtle, lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
+                        SettingsIcon(active: model.activePillar == .settings)
                     }
-                    .buttonStyle(.plain)
+                    .pressable(.filled)
                     .accessibilityLabel("Settings")
                 }
                 .padding(.trailing, 14)
@@ -188,5 +164,22 @@ struct FerroMemoriesRootShell: View {
         }
         .background(FerroTitlebarChrome())
         .ignoresSafeArea(.container, edges: .top)
+    }
+}
+
+private struct SettingsIcon: View {
+    @Environment(\.uiTheme) private var base
+    @Environment(\.controlPhase) private var phase
+    let active: Bool
+
+    var body: some View {
+        let theme = base.over(active ? .chosen : phase == .idle ? nil : .hover)
+        Image(systemName: "gearshape")
+            .font(theme.iconFont(.settings))
+            .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
+            .frame(width: 28, height: 28)
+            .controlFill(active ? theme.elevated : theme.surface, chosen: active, radius: theme.buttonRadius)
+            .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(active ? theme.borderStrong : theme.borderSubtle, lineWidth: theme.borderWidth))
+            .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
     }
 }

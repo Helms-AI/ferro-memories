@@ -19,6 +19,11 @@ enum ThemeFonts {
     }
 }
 
+extension Font {
+    /// The app's own name keeps its font in every theme.
+    static var wordmark: Font { .custom("Syne", size: 13) }
+}
+
 /// Themes name their fonts as a web font list, such as `"Syne", -apple-system, sans-serif`.
 enum FontList {
     private static let systemNames: Set<String> = ["-apple-system", "blinkmacsystemfont", "system-ui", "sans-serif", "ui-sans-serif"]
@@ -53,15 +58,20 @@ struct UiThemeStyle: Sendable, Equatable, Identifiable {
     let elevated: Color
     let borderSubtle: Color
     let borderStrong: Color
-    let textPrimary: Color
-    let textSecondary: Color
-    let textMuted: Color
+    private var text: TextColors
+    var textPrimary: Color { text.primary }
+    var textSecondary: Color { text.secondary }
+    var textMuted: Color { text.muted }
+    /// For icons, fills, borders and the wordmark. Small words use `accentText`.
     let accent: Color
+    let accentText: Color
     let accentFg: Color
     let success: Color
-    let warning: Color
+    var warning: Color { text.warning }
     let danger: Color
     let info: Color
+    /// A name or path that opens something.
+    var link: Color { text.link }
     let radiusSm: CGFloat
     let buttonRadius: CGFloat
     let badgeRadius: CGFloat
@@ -79,6 +89,14 @@ struct UiThemeStyle: Sendable, Equatable, Identifiable {
     let focusRing: Color
     let terminalBg: Color
     let terminalFg: Color
+    /// A list that opens over the page, and a sheet.
+    let overlayBg: Color
+    private let choices: StyleChoices
+    private let grounds: [Ground: TextColors]
+    /// Marks the chosen row or tab beside its fill.
+    let chosenMark: Color
+    /// A check mark on top of the chosen fill.
+    let chosenTick: Color
     private let fontDisplay: String?
     private let fontMono: String?
     private let fontSans: String?
@@ -86,6 +104,47 @@ struct UiThemeStyle: Sendable, Equatable, Identifiable {
     let fastMotion: Animation?
     /// For parts that open or close. Nil means no animation.
     let medMotion: Animation?
+
+    /// Something behind text that may need other text colours than the page.
+    enum Ground: Sendable { case hover, chosen, overlay }
+
+    /// The same look, with text that can be read on that background.
+    func over(_ ground: Ground?) -> UiThemeStyle {
+        guard let ground, let text = grounds[ground] else { return self }
+        var copy = self
+        copy.text = text
+        return copy
+    }
+
+    // MARK: Shapes and lines
+
+    /// A tile, a note, or the frame around a saved text.
+    var cardRadius: CGFloat { choices.cardRadius ?? radiusSm }
+    /// A whole form.
+    var panelRadius: CGFloat { choices.panelRadius ?? cardRadius }
+    var borderWidth: CGFloat { choices.borderWidth ?? 1 }
+    /// The outline of the chosen one.
+    var strongLine: CGFloat { borderWidth + 1 }
+    /// Only its outline shows that a tick box, a switch or a text field is there.
+    var controlLine: CGFloat { min(2, max(1, borderWidth)) }
+    /// A hollow mark must not look like a full one, so its line stays thin.
+    var hollowLine: CGFloat { 2 }
+    var focusWidth: CGFloat { choices.focusWidth ?? 2 }
+    /// Nil draws the ring on the field's own outline. Labels sit close, so the ring never reaches further than 5 points.
+    var focusReach: CGFloat? { choices.focusOffset.map { min(5, $0 + focusWidth) } }
+
+    // MARK: Hovering, pressing and choosing
+
+    func hoverFill(or usual: Color) -> Color { choices.hoverBg.map { Color(ferroHex: $0) } ?? usual }
+    func pressedFill(or usual: Color) -> Color { choices.pressedBg.map { Color(ferroHex: $0) } ?? usual }
+    func chosenFill(or usual: Color) -> Color { choices.selectedBg.map { Color(ferroHex: $0) } ?? usual }
+    /// False leaves buttons as macOS draws them.
+    var changesButtons: Bool { choices.changesButtons }
+    /// Nil fades a button as macOS does.
+    var disabledOpacity: Double? { choices.disabledOpacity }
+    /// Nil if nothing may move.
+    let pressScale: CGFloat?
+    var codeColors: StyleChoices.CodeColors { choices.code }
 
     /// For a part that sits just inside a frame with `radiusSm`.
     var insideRadius: CGFloat { max(0, radiusSm - 1) }
@@ -108,15 +167,15 @@ struct UiThemeStyle: Sendable, Equatable, Identifiable {
         elevated = color(\.bgElevated, Color(nsColor: .textBackgroundColor))
         borderSubtle = color(\.borderSubtle, Color(nsColor: .separatorColor))
         borderStrong = color(\.borderStrong, .secondary)
-        textPrimary = color(\.textPrimary, .primary)
-        textSecondary = color(\.textSecondary, .secondary)
-        textMuted = color(\.textMuted, .secondary)
         accent = color(\.accent, .accentColor)
+        accentText = snapshot.map { Color(ferroHex: $0.accentText) } ?? Color(nsColor: .linkColor)
         accentFg = color(\.accentFg, Color(nsColor: .selectedControlTextColor))
         success = color(\.success, .green)
-        warning = color(\.warning, .orange)
         danger = color(\.danger, .red)
         info = color(\.info, .blue)
+        let choices = StyleChoices(snapshot?.style)
+        self.choices = choices
+        let least = snapshot?.mode == .highContrast ? 7 : 4.5
         radiusSm = CGFloat(tokens?.radiusSm ?? 4)
         buttonRadius = CGFloat(tokens?.atomButtonRadiusPx ?? 4)
         badgeRadius = CGFloat(tokens?.atomBadgeRadiusPx ?? 4)
@@ -132,43 +191,140 @@ struct UiThemeStyle: Sendable, Equatable, Identifiable {
         spaceXl = space(\.spaceXl, 24)
         // The engine doesn't compare every text with these backgrounds. One that hides its text gives way.
         func ground(
-            _ key: KeyPath<FerroResolvedTokens, String>, under texts: [KeyPath<FerroResolvedTokens, String>], else fallback: Color
+            _ key: KeyPath<FerroResolvedTokens, String>, under texts: [KeyPath<FerroResolvedTokens, String>], link: String? = nil, else fallback: Color
         ) -> Color {
-            guard let snapshot else { return fallback }
-            let least = snapshot.mode == .highContrast ? 7 : 4.5
-            let hex = snapshot.tokens[keyPath: key]
-            return texts.allSatisfy { Contrast.ratio(snapshot.tokens[keyPath: $0], hex) >= least } ? Color(ferroHex: hex) : fallback
+            guard let tokens else { return fallback }
+            let hex = tokens[keyPath: key]
+            return (texts.map { tokens[keyPath: $0] } + [link].compactMap(\.self)).allSatisfy { Contrast.ratio($0, hex) >= least } ? Color(ferroHex: hex) : fallback
         }
-        rail = ground(\.bgRail, under: [\.textPrimary, \.textSecondary, \.warning, \.info], else: surface)
+        rail = ground(\.bgRail, under: [\.textPrimary, \.textSecondary, \.warning, \.info], link: choices.link, else: surface)
         accentSoft = ground(\.accentSoft, under: [\.textPrimary], else: elevated)
         warningSoft = ground(\.warningSoft, under: [\.textPrimary, \.warning], else: canvas)
         dangerSoft = ground(\.dangerSoft, under: [\.textPrimary], else: surface)
         borderRow = color(\.borderRow, Color(nsColor: .separatorColor))
         focusRing = color(\.focusRing, accent)
         terminalBg = color(\.terminalBg, canvas)
-        terminalFg = color(\.terminalFg, textPrimary)
+        terminalFg = color(\.terminalFg, .primary)
+        overlayBg = choices.overlayBg.map { Color(ferroHex: $0) } ?? surface
+        if let tokens {
+            let hexes = TextHexes(tokens, link: choices.link)
+            text = hexes.colors
+            var grounds: [Ground: TextColors] = [:]
+            // The engine compares only the main text with these backgrounds.
+            if let hover = choices.hoverBg { grounds[.hover] = hexes.readable(on: [hover, choices.pressedBg ?? hover], least: least, else: tokens.textPrimary) }
+            if let overlay = choices.overlayBg { grounds[.overlay] = hexes.readable(on: [overlay], least: least, else: tokens.textPrimary) }
+            if let chosen = choices.selectedBg, let words = choices.selectedFg {
+                var hexes = hexes
+                hexes.primary = words
+                grounds[.chosen] = hexes.readable(on: [chosen], least: least, else: words)
+                // A fill that stands out by itself needs no second mark.
+                let tick = Contrast.ratio(tokens.accent, chosen) >= 3 ? tokens.accent : words
+                chosenTick = Color(ferroHex: tick)
+                chosenMark = tick != tokens.accent && Contrast.ratio(chosen, tokens.bgCanvas) >= 3 ? Color(ferroHex: chosen) : chosenTick
+            } else {
+                chosenMark = accent
+                chosenTick = accent
+            }
+            self.grounds = grounds
+        } else {
+            text = TextColors(primary: .primary, secondary: .secondary, muted: .secondary, warning: .orange, link: .blue)
+            grounds = [:]
+            chosenMark = accent
+            chosenTick = accent
+        }
         fontDisplay = FontList.family(in: tokens?.fontDisplay ?? "Syne")
         fontMono = FontList.family(in: tokens?.fontMono ?? "IBM Plex Mono")
         fontSans = tokens.flatMap { FontList.family(in: $0.fontSans) }
         func motion(_ key: KeyPath<FerroResolvedTokens, Int>) -> Animation? {
             guard let snapshot, !snapshot.reducedMotion, snapshot.tokens[keyPath: key] > 0 else { return nil }
-            return .easeOut(duration: Double(snapshot.tokens[keyPath: key]) / 1000)
+            let seconds = Double(snapshot.tokens[keyPath: key]) / 1000
+            return choices.curve?.animation(seconds: seconds) ?? .easeOut(duration: seconds)
         }
+        pressScale = snapshot?.reducedMotion == false ? choices.pressScale : nil
         fastMotion = motion(\.durFastMs)
         medMotion = motion(\.durMedMs)
     }
 
-    func bodyFont(_ size: CGFloat, weight: Font.Weight) -> Font {
-        (fontSans.map { Font.custom($0, size: size) } ?? .system(size: size)).weight(weight)
+    // MARK: Text
+
+    /// The size of this text. A style file moves it as far as it moves the app's body text or captions.
+    func points(_ size: TextSize) -> CGFloat {
+        switch size {
+        case .question: size.rawValue
+        case .lead, .reading, .body: size.rawValue + (choices.bodySize ?? TextSize.body.rawValue) - TextSize.body.rawValue
+        case .detail, .caption, .note: size.rawValue + (choices.captionSize ?? TextSize.caption.rawValue) - TextSize.caption.rawValue
+        }
     }
 
-    func displayFont(_ size: CGFloat) -> Font {
-        (fontDisplay.map { Font.custom($0, size: size) } ?? .system(size: size)).weight(.bold)
+    func points(_ size: HeadingSize) -> CGFloat {
+        size.rawValue * (choices.headingSize ?? HeadingSize.screen.rawValue) / HeadingSize.screen.rawValue
     }
-    func monoFont(_ size: CGFloat) -> Font {
-        fontMono.map { .custom($0, size: size) } ?? .system(size: size, design: .monospaced)
+
+    func points(_ size: CodeSize) -> CGFloat { size.rawValue + (choices.codeSize ?? CodeSize.path.rawValue) - CodeSize.path.rawValue }
+
+    private func sansFont(_ points: CGFloat, weight: Font.Weight) -> Font {
+        (fontSans.map { Font.custom($0, size: points) } ?? .system(size: points)).weight(weight)
     }
-    func metricFont(_ size: CGFloat) -> Font { .system(size: size, weight: .bold).monospacedDigit() }
+
+    func bodyFont(_ size: TextSize, weight: Font.Weight) -> Font { sansFont(points(size), weight: weight) }
+
+    /// The words on a button, a tab or a field.
+    func labelFont(_ size: LabelSize, weight: Font.Weight) -> Font { sansFont(size.rawValue, weight: choices.labelWeight ?? weight) }
+
+    func displayFont(_ size: HeadingSize) -> Font {
+        (fontDisplay.map { Font.custom($0, size: points(size)) } ?? .system(size: points(size))).weight(choices.headingWeight ?? .bold)
+    }
+
+    func monoFont(_ size: CodeSize) -> Font {
+        fontMono.map { .custom($0, size: points(size)) } ?? .system(size: points(size), design: .monospaced)
+    }
+
+    func iconFont(_ size: IconSize) -> Font { .system(size: size.points, weight: choices.iconWeight ?? size.weight) }
+
+    /// Space between the lines of a longer text. A font already takes about 1.2 times its size for a line.
+    func lineSpacing(_ size: TextSize) -> CGFloat { choices.bodyLineHeight.map { max(0, $0 - 1.2) * points(size) } ?? size.lineSpacing }
+    /// The same for all other text, which has no extra space without a style file.
+    var otherLineSpacing: CGFloat { choices.bodyLineHeight == nil ? 0 : lineSpacing(.caption) }
+    func lineSpacing(_ size: HeadingSize) -> CGFloat { max(0, (choices.headingLineHeight ?? 0) - 1.2) * points(size) }
+    func tracking(_ size: HeadingSize) -> CGFloat { (choices.headingTracking ?? 0) * points(size) }
+}
+
+// MARK: - Text colours on each background
+
+private struct TextColors: Sendable, Equatable {
+    let primary: Color
+    let secondary: Color
+    let muted: Color
+    let warning: Color
+    let link: Color
+}
+
+private struct TextHexes {
+    var primary: String
+    let secondary: String
+    let muted: String
+    let warning: String
+    let link: String
+
+    init(_ tokens: FerroResolvedTokens, link: String?) {
+        primary = tokens.textPrimary
+        secondary = tokens.textSecondary
+        muted = tokens.textMuted
+        warning = tokens.warning
+        self.link = link ?? tokens.info
+    }
+
+    var colors: TextColors { colors { $0 } }
+
+    /// Each colour that can't be read on one of these backgrounds gives way.
+    func readable(on grounds: [String], least: Double, else fallback: String) -> TextColors {
+        colors { hex in grounds.allSatisfy { Contrast.ratio(hex, $0) >= least } ? hex : fallback }
+    }
+
+    private func colors(_ pick: (String) -> String) -> TextColors {
+        func color(_ hex: String) -> Color { Color(ferroHex: pick(hex)) }
+        return TextColors(primary: color(primary), secondary: color(secondary), muted: color(muted), warning: color(warning), link: color(link))
+    }
 }
 
 /// How well text can be read on a background, by the WCAG formula.
@@ -211,6 +367,177 @@ extension EnvironmentValues {
     }
 }
 
+extension View {
+    /// Draws everything inside with this theme.
+    func uiTheme(_ theme: UiThemeStyle) -> some View {
+        environment(\.uiTheme, theme).lineSpacing(theme.otherLineSpacing)
+    }
+
+    func heading(_ size: HeadingSize) -> some View { modifier(Heading(size: size)) }
+}
+
+private struct Heading: ViewModifier {
+    @Environment(\.uiTheme) private var theme
+    let size: HeadingSize
+
+    func body(content: Content) -> some View {
+        content
+            .font(theme.displayFont(size))
+            .tracking(theme.tracking(size))
+            .lineSpacing(theme.lineSpacing(size))
+            .foregroundStyle(theme.textPrimary)
+    }
+}
+
+// MARK: - Buttons that react to the pointer
+
+/// What the pointer does to the button around a label.
+enum ControlPhase { case idle, hovered, pressed }
+
+private struct ControlPhaseKey: EnvironmentKey {
+    static let defaultValue = ControlPhase.idle
+}
+
+extension EnvironmentValues {
+    var controlPhase: ControlPhase {
+        get { self[ControlPhaseKey.self] }
+        set { self[ControlPhaseKey.self] = newValue }
+    }
+}
+
+/// How a button shows that it is pressed.
+enum PressLook {
+    /// Its background changes, and it may shrink a little.
+    case filled
+    /// Its background changes. A wide row doesn't shrink.
+    case row
+    /// It has no background of its own to change, or keeps its accent. It fades.
+    case bare
+}
+
+private struct Pressable: ViewModifier {
+    @Environment(\.uiTheme) private var theme
+    let look: PressLook
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if theme.changesButtons {
+            content.buttonStyle(ReactingStyle(look: look))
+        } else {
+            content.buttonStyle(.plain)
+        }
+    }
+}
+
+private struct ReactingStyle: ButtonStyle {
+    let look: PressLook
+
+    func makeBody(configuration: Configuration) -> some View {
+        Reaction(look: look, pressed: configuration.isPressed, label: configuration.label)
+    }
+
+    private struct Reaction<Label: View>: View {
+        @Environment(\.uiTheme) private var theme
+        @Environment(\.isEnabled) private var enabled
+        let look: PressLook
+        let pressed: Bool
+        let label: Label
+        @State private var hovering = false
+
+        /// What macOS uses for a disabled button.
+        private static var usualOpacity: Double { 0.5 }
+        private static var fadedOpacity: Double { 0.8 }
+
+        var body: some View {
+            let phase: ControlPhase = !enabled ? .idle : pressed ? .pressed : hovering ? .hovered : .idle
+            label
+                .environment(\.controlPhase, look == .bare ? .idle : phase)
+                .opacity(!enabled ? theme.disabledOpacity ?? Self.usualOpacity : pressed && look == .bare ? Self.fadedOpacity : 1)
+                .scaleEffect(pressed && look != .row ? theme.pressScale ?? 1 : 1)
+                .animation(theme.fastMotion, value: phase)
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+private struct ControlFill: ViewModifier {
+    @Environment(\.uiTheme) private var theme
+    @Environment(\.controlPhase) private var phase
+    let usual: Color
+    let chosen: Bool
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        content.background(RoundedRectangle(cornerRadius: radius).fill(color))
+    }
+
+    private var color: Color {
+        if chosen { return theme.chosenFill(or: usual) }
+        return switch phase {
+        case .idle: usual
+        case .hovered: theme.hoverFill(or: usual)
+        case .pressed: theme.pressedFill(or: usual)
+        }
+    }
+}
+
+extension View {
+    /// A button without the system's frame.
+    func pressable(_ look: PressLook = .bare) -> some View { modifier(Pressable(look: look)) }
+    /// The background of a button's label. It follows the pointer, unless the button is the chosen one.
+    func controlFill(_ usual: Color, chosen: Bool = false, radius: CGFloat = 0) -> some View {
+        modifier(ControlFill(usual: usual, chosen: chosen, radius: radius))
+    }
+}
+
+/// A tab, in any of the app's tab bars. The pointer and the choice may need other text colours.
+struct TabLabel: View {
+    @Environment(\.uiTheme) private var base
+    @Environment(\.controlPhase) private var phase
+    let title: String
+    let active: Bool
+    var size: LabelSize = .tab
+    var padding: CGFloat = 10
+    var height: CGFloat = 24
+    /// Segments show the choice by weight, tabs by a line.
+    var underlined = true
+
+    var body: some View {
+        let theme = base.over(active ? .chosen : phase == .idle ? nil : .hover)
+        let corner = theme.insideRadius
+        Text(title)
+            .font(theme.labelFont(size, weight: active && !underlined ? .semibold : .medium))
+            .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
+            .padding(.horizontal, padding)
+            .frame(height: height)
+            .controlFill(active ? theme.elevated : .clear, chosen: active, radius: corner)
+            .overlay(alignment: .bottom) {
+                if active && underlined { Rectangle().fill(theme.chosenMark).frame(height: 2) }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: corner))
+            .animation(theme.fastMotion, value: active)
+            .contentShape(Rectangle())
+    }
+}
+
+/// The frame around a row of tabs.
+private struct TabFrame: ViewModifier {
+    @Environment(\.uiTheme) private var theme
+    let fill: Color
+    let inset: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .padding(max(inset, theme.borderWidth))
+            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
+            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+    }
+}
+
+extension View {
+    func tabFrame(_ fill: Color, inset: CGFloat = 2) -> some View { modifier(TabFrame(fill: fill, inset: inset)) }
+}
+
 // MARK: - Atomic Design UI Primitives (Zero Native OS Control Clash)
 
 struct FerroPrimaryButton: View {
@@ -223,16 +550,16 @@ struct FerroPrimaryButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(theme.bodyFont(12, weight: .semibold))
+                .font(theme.labelFont(.control, weight: .semibold))
                 .foregroundStyle(theme.accentFg)
                 .lineLimit(1)
                 .padding(.horizontal, 13)
                 .frame(minHeight: height, maxHeight: height)
-                .background(disabled ? theme.accent.opacity(0.45) : theme.accent)
+                .background(disabled && theme.disabledOpacity == nil ? theme.accent.opacity(0.45) : theme.accent)
                 .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .pressable()
         .disabled(disabled)
     }
 }
@@ -254,46 +581,49 @@ struct FerroSecondaryButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(theme.bodyFont(12, weight: .medium))
+                .font(theme.labelFont(.control, weight: .medium))
                 .foregroundStyle(theme.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 11)
                 .frame(minHeight: height, maxHeight: height)
-                .background(highlighted ? theme.accentSoft : theme.elevated)
+                .controlFill(highlighted ? theme.accentSoft : theme.elevated)
                 .overlay(
                     RoundedRectangle(cornerRadius: theme.buttonRadius)
-                        .strokeBorder(highlighted ? theme.accent : theme.borderStrong, lineWidth: 1)
+                        .strokeBorder(highlighted ? theme.accent : theme.borderStrong, lineWidth: theme.borderWidth)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .pressable(highlighted ? .bare : .filled)
     }
 }
 
 struct FerroQuietButton: View {
-    @Environment(\.uiTheme) private var theme
     let title: String
-    var highlighted: Bool = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button(action: action) { Face(title: title) }.pressable(.filled)
+    }
+
+    private struct Face: View {
+        @Environment(\.uiTheme) private var base
+        @Environment(\.controlPhase) private var phase
+        let title: String
+
+        var body: some View {
+            let theme = base.over(phase == .idle ? nil : .hover)
             Text(title)
-                .font(theme.bodyFont(11.5, weight: .medium))
-                .foregroundStyle(highlighted ? theme.textPrimary : theme.textSecondary)
+                .font(theme.labelFont(.tab, weight: .medium))
+                .foregroundStyle(theme.textSecondary)
                 .lineLimit(1)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
-                .background(highlighted ? theme.elevated : Color.clear)
-                .overlay(
-                    RoundedRectangle(cornerRadius: theme.buttonRadius)
-                        .strokeBorder(highlighted ? theme.accent : theme.borderSubtle, lineWidth: 1)
-                )
+                .controlFill(.clear)
+                .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.borderSubtle, lineWidth: theme.borderWidth))
                 .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -306,34 +636,11 @@ struct FerroStatusDot: View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 7, height: 7)
             Text(label)
-                .font(theme.bodyFont(11.5, weight: .medium))
+                .font(theme.labelFont(.tab, weight: .medium))
                 .foregroundStyle(theme.textSecondary)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
         }
-    }
-}
-
-struct FerroCategoryTag: View {
-    @Environment(\.uiTheme) private var theme
-    let label: String
-    let tint: Color?
-
-    init(_ label: String, tint: Color? = nil) {
-        self.label = label
-        self.tint = tint
-    }
-
-    var body: some View {
-        Text(label)
-            .font(theme.monoFont(10.5))
-            .foregroundStyle(tint ?? theme.textSecondary)
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background((tint ?? theme.borderStrong).opacity(0.14))
-            .clipShape(RoundedRectangle(cornerRadius: theme.badgeRadius))
     }
 }
 
@@ -347,7 +654,7 @@ struct FerroToggleSwitch: View {
             ZStack(alignment: isOn ? .trailing : .leading) {
                 Capsule()
                     .fill(isOn ? theme.accent : theme.elevated)
-                    .overlay(Capsule().strokeBorder(isOn ? theme.accent : theme.borderStrong, lineWidth: 1))
+                    .overlay(Capsule().strokeBorder(isOn ? theme.accent : theme.borderStrong, lineWidth: theme.controlLine))
                     .frame(width: 32, height: 18)
                 Circle()
                     .fill(isOn ? theme.accentFg : theme.textSecondary)
@@ -356,7 +663,7 @@ struct FerroToggleSwitch: View {
             }
             .animation(theme.fastMotion, value: isOn)
         }
-        .buttonStyle(.plain)
+        .pressable()
     }
 }
 
@@ -373,22 +680,22 @@ struct FerroCheckbox: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: box)
                         .fill(checked ? theme.accent : theme.canvas)
-                        .overlay(RoundedRectangle(cornerRadius: box).strokeBorder(checked ? theme.accent : theme.borderStrong, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: box).strokeBorder(checked ? theme.accent : theme.borderStrong, lineWidth: theme.controlLine))
                         .frame(width: 15, height: 15)
                     if checked {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(theme.iconFont(.tick))
                             .foregroundStyle(theme.accentFg)
                     }
                 }
                 Text(label)
-                    .font(theme.bodyFont(12, weight: .medium))
+                    .font(theme.labelFont(.control, weight: .medium))
                     .foregroundStyle(theme.textPrimary)
                     .lineLimit(1)
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .pressable()
     }
 }
 
@@ -409,61 +716,86 @@ struct FerroDropdown<Option: Hashable>: View {
         } label: {
             HStack(spacing: 7) {
                 Text(displayText)
-                    .font(theme.bodyFont(12, weight: .medium))
+                    .font(theme.labelFont(.control, weight: .medium))
                     .foregroundStyle(theme.textPrimary)
                     .lineLimit(1)
                 if fullWidth { Spacer(minLength: 4) }
                 if !fullWidth { Spacer(minLength: 0) }
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(theme.iconFont(.chevron))
                     .foregroundStyle(theme.textPrimary)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 10)
             .frame(minWidth: minWidth, maxWidth: fullWidth ? .infinity : nil, minHeight: height, maxHeight: height, alignment: .leading)
             .fixedSize(horizontal: !fullWidth, vertical: false)
-            .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(theme.canvas))
-            .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).strokeBorder(theme.borderStrong, lineWidth: 1))
+            .controlFill(theme.canvas, radius: theme.inputRadius)
+            .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).strokeBorder(theme.borderStrong, lineWidth: theme.controlLine))
             .contentShape(Rectangle())
             .clipShape(RoundedRectangle(cornerRadius: theme.inputRadius))
         }
-        .buttonStyle(.plain)
+        .pressable(.filled)
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(options, id: \.self) { option in
-                    let selected = option == selection
-                    Button {
-                        selection = option
-                        isOpen = false
-                    } label: {
-                        HStack(spacing: theme.spaceSm) {
-                            Text(label(option))
-                                .font(theme.bodyFont(12, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? theme.textPrimary : theme.textSecondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 10)
-                            if selected {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(theme.accent)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .frame(minWidth: max(150, minWidth ?? 150), minHeight: 26, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(selected ? theme.elevated : .clear))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(6)
-            .background(theme.surface)
+            FerroOptionList(selection: $selection, options: options, label: label, minWidth: minWidth) { isOpen = false }
+                .uiTheme(theme)
         }
     }
 
     private var displayText: String {
         if let prefix, !prefix.isEmpty { return "\(prefix): \(label(selection))" }
         return label(selection)
+    }
+}
+
+/// The list that a dropdown opens. macOS draws the frame around it.
+struct FerroOptionList<Option: Hashable>: View {
+    @Environment(\.uiTheme) private var theme
+    @Binding var selection: Option
+    let options: [Option]
+    let label: (Option) -> String
+    var minWidth: CGFloat? = nil
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                Button {
+                    selection = option
+                    close()
+                } label: {
+                    Row(title: label(option), selected: option == selection, minWidth: max(150, minWidth ?? 150))
+                }
+                .pressable(.row)
+            }
+        }
+        .padding(6)
+        .background(theme.overlayBg)
+    }
+
+    private struct Row: View {
+        @Environment(\.uiTheme) private var base
+        @Environment(\.controlPhase) private var phase
+        let title: String
+        let selected: Bool
+        let minWidth: CGFloat
+
+        var body: some View {
+            let theme = base.over(selected ? .chosen : phase == .idle ? .overlay : .hover)
+            HStack(spacing: theme.spaceSm) {
+                Text(title)
+                    .font(theme.bodyFont(.caption, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? theme.textPrimary : theme.textSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 10)
+                if selected {
+                    Image(systemName: "checkmark").font(theme.iconFont(.chosen)).foregroundStyle(theme.chosenTick)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(minWidth: minWidth, minHeight: 26, alignment: .leading)
+            .controlFill(selected ? theme.elevated : .clear, chosen: selected, radius: theme.radiusSm)
+            .contentShape(Rectangle())
+        }
     }
 }
 
@@ -475,69 +807,12 @@ struct FerroSegmentedControl<Option: Hashable>: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(options, id: \.self) { opt in
-                let active = opt == selection
-                Button {
-                    selection = opt
-                } label: {
-                    Text(label(opt))
-                        .font(theme.bodyFont(11.5, weight: active ? .semibold : .medium))
-                        .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 24)
-                        .background(RoundedRectangle(cornerRadius: theme.insideRadius).fill(active ? theme.elevated : .clear))
-                        .animation(theme.fastMotion, value: active)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            ForEach(options, id: \.self) { option in
+                Button { selection = option } label: { TabLabel(title: label(option), active: option == selection, underlined: false) }
+                    .pressable(.row)
             }
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-    }
-}
-
-struct FerroSlider: View {
-    @Environment(\.uiTheme) private var theme
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    var onCommit: (() -> Void)? = nil
-
-    var body: some View {
-        GeometryReader { geo in
-            let width = max(1, geo.size.width)
-            let span = max(0.0001, range.upperBound - range.lowerBound)
-            let frac = min(1, max(0, (value - range.lowerBound) / span))
-            let thumbX = width * frac
-
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 2))
-                    .fill(theme.elevated)
-                    .overlay(RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 2)).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                    .frame(height: 4)
-                RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 2))
-                    .fill(theme.accent)
-                    .frame(width: max(0, thumbX), height: 4)
-                Circle()
-                    .fill(theme.textPrimary)
-                    .overlay(Circle().strokeBorder(theme.accent, lineWidth: 2))
-                    .frame(width: 12, height: 12)
-                    .offset(x: min(width - 6, max(6, thumbX)) - 6)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { g in
-                        let nf = min(1, max(0, g.location.x / width))
-                        value = (range.lowerBound + nf * span).rounded()
-                    }
-                    .onEnded { _ in onCommit?() }
-            )
-        }
-        .frame(height: 16)
+        .tabFrame(theme.canvas)
     }
 }
 
@@ -559,10 +834,10 @@ struct FerroCard<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.surface)
         .overlay(
-            RoundedRectangle(cornerRadius: theme.radiusSm)
-                .strokeBorder(highlighted ? theme.accent : theme.borderSubtle, lineWidth: 1)
+            RoundedRectangle(cornerRadius: theme.panelRadius)
+                .strokeBorder(highlighted ? theme.accent : theme.borderSubtle, lineWidth: theme.borderWidth)
         )
-        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+        .clipShape(RoundedRectangle(cornerRadius: theme.panelRadius))
     }
 }
 
@@ -593,85 +868,10 @@ struct FerroSubbarTabs<T: Hashable & Identifiable>: View {
     var body: some View {
         HStack(spacing: 2) {
             ForEach(options) { tab in
-                let active = selection == tab
-                let corner = theme.insideRadius
-                Button { selection = tab } label: {
-                    Text(label(tab))
-                        .font(theme.bodyFont(11.5, weight: .medium))
-                        .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 24)
-                        .background(RoundedRectangle(cornerRadius: corner).fill(active ? theme.elevated : .clear))
-                        .overlay(alignment: .bottom) {
-                            if active {
-                                Rectangle().fill(theme.accent).frame(height: 2)
-                            }
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: corner))
-                        .animation(theme.fastMotion, value: active)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                Button { selection = tab } label: { TabLabel(title: label(tab), active: selection == tab) }.pressable(.row)
             }
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface))
-        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-    }
-}
-
-struct FerroScoreBar: View {
-    @Environment(\.uiTheme) private var theme
-    let label: String
-    let value: Double
-    let valueText: String
-    let color: Color
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(label)
-                .font(theme.monoFont(11.5))
-                .foregroundStyle(theme.textSecondary)
-                .frame(width: 96, alignment: .leading)
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 3)).fill(theme.canvas)
-                    RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 3))
-                        .fill(color)
-                        .frame(width: max(2, geo.size.width * min(1, max(0, value))))
-                }
-            }
-            .frame(height: 6)
-            Text(valueText)
-                .font(theme.monoFont(11.5))
-                .foregroundStyle(theme.textSecondary)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: 58, alignment: .trailing)
-        }
-    }
-}
-
-struct FerroDotGridCanvas: View {
-    @Environment(\.uiTheme) private var theme
-    var spacing: CGFloat = 22
-
-    var body: some View {
-        Canvas { context, size in
-            let dotColor = theme.isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.07)
-            let dotSize: CGFloat = 1.5
-            var y: CGFloat = spacing * 0.5
-            while y < size.height {
-                var x: CGFloat = spacing * 0.5
-                while x < size.width {
-                    context.fill(Path(ellipseIn: CGRect(x: x - 0.75, y: y - 0.75, width: dotSize, height: dotSize)), with: .color(dotColor))
-                    x += spacing
-                }
-                y += spacing
-            }
-        }
-        .allowsHitTesting(false)
+        .tabFrame(theme.surface)
     }
 }
 
@@ -679,33 +879,61 @@ struct FerroDotGridCanvas: View {
 
 private struct ChosenRow: ViewModifier {
     @Environment(\.uiTheme) private var theme
+    @Environment(\.controlPhase) private var phase
     let chosen: Bool
     let hovering: Bool
 
     func body(content: Content) -> some View {
         content
             .background(
-                (chosen ? theme.elevated : hovering ? theme.surface : .clear)
+                fill
                     .animation(theme.fastMotion, value: chosen)
                     .animation(theme.fastMotion, value: hovering)
             )
-            .overlay(alignment: .leading) { if chosen { Rectangle().fill(theme.accent).frame(width: 3) } }
+            .overlay(alignment: .leading) { if chosen { Rectangle().fill(theme.chosenMark).frame(width: 3) } }
     }
+
+    private var fill: Color {
+        if chosen { return theme.chosenFill(or: theme.elevated) }
+        let resting: Color = hovering ? theme.hoverFill(or: theme.surface) : .clear
+        return phase == .pressed ? theme.pressedFill(or: resting) : resting
+    }
+}
+
+/// What a text field is for.
+enum FieldKind {
+    case form
+    /// A question to the app. Every Ferro app keeps a thin gray outline here, whatever the theme says.
+    case prompt
 }
 
 private struct InputFrame: ViewModifier {
     @Environment(\.uiTheme) private var theme
     @FocusState private var focused: Bool
+    let kind: FieldKind
 
     func body(content: Content) -> some View {
+        let reach = kind == .form ? theme.focusReach : nil
+        let ringInside = focused && kind == .form && reach == nil
         content
             .focused($focused)
             .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(theme.canvas))
             .overlay(
                 RoundedRectangle(cornerRadius: theme.inputRadius)
-                    .strokeBorder(focused ? theme.focusRing : theme.borderStrong, lineWidth: focused ? 2 : 1)
+                    .strokeBorder(
+                        ringInside ? theme.focusRing : focused && kind == .prompt ? theme.textMuted : theme.borderStrong,
+                        lineWidth: kind == .prompt ? 1 : ringInside ? theme.focusWidth : theme.controlLine
+                    )
             )
             .clipShape(RoundedRectangle(cornerRadius: theme.inputRadius))
+            .overlay {
+                if focused, let reach {
+                    RoundedRectangle(cornerRadius: theme.inputRadius == 0 ? 0 : theme.inputRadius + reach)
+                        .strokeBorder(theme.focusRing, lineWidth: theme.focusWidth)
+                        .padding(-reach)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }
 
@@ -714,11 +942,11 @@ private struct OutputBlock: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .font(theme.monoFont(11.5)).foregroundStyle(theme.terminalFg)
+            .font(theme.monoFont(.field)).foregroundStyle(theme.terminalFg)
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(theme.terminalBg)
-            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+            .clipShape(RoundedRectangle(cornerRadius: theme.cardRadius))
     }
 }
 
@@ -726,7 +954,7 @@ extension View {
     /// A row in a list. The chosen one has a bar as well as a colour.
     func chosenRow(_ chosen: Bool, hovering: Bool = false) -> some View { modifier(ChosenRow(chosen: chosen, hovering: hovering)) }
     /// The frame around a text field. It shows where you type.
-    func inputFrame() -> some View { modifier(InputFrame()) }
+    func inputFrame(_ kind: FieldKind = .form) -> some View { modifier(InputFrame(kind: kind)) }
     /// Text that a program wrote or will read.
     func outputBlock() -> some View { modifier(OutputBlock()) }
 }

@@ -12,8 +12,8 @@ struct AgentsScreen: View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: theme.spaceLg) {
                 VStack(alignment: .leading, spacing: theme.spaceXs) {
-                    Text(shown.headline).font(theme.displayFont(20)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
-                    Text("Connected agents read and save the same memories.").font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    Text(shown.headline).heading(.screen).accessibilityAddTraits(.isHeader)
+                    Text("Connected agents read and save the same memories.").font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
                 }
                 Spacer(minLength: theme.spaceSm)
                 FerroSecondaryButton("Look again") { model.refreshAgents() }
@@ -56,12 +56,12 @@ private struct AgentList: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if agents.isEmpty {
                     Text("Install a coding agent such as Claude Code or Codex, start it once, then look again.")
-                        .font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textSecondary)
+                        .font(theme.bodyFont(.lead, weight: .regular)).foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true).padding(20)
                 }
                 ForEach(agents) { agent in
                     Button { select(agent.id) } label: { row(agent) }
-                        .buttonStyle(.plain)
+                        .pressable(.row)
                         .accessibilityAddTraits(agent.id == selectedID ? .isSelected : [])
                 }
             }
@@ -70,15 +70,16 @@ private struct AgentList: View {
     }
 
     private func row(_ agent: AgentsPresentation.Agent) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: theme.spaceLg) {
+        let theme = self.theme.over(agent.id == selectedID ? .chosen : nil)
+        return HStack(alignment: .firstTextBaseline, spacing: theme.spaceLg) {
             VStack(alignment: .leading, spacing: theme.spaceXs) {
-                Text(agent.name).font(theme.bodyFont(14, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                Text(agent.detail).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                Text(agent.name).font(theme.bodyFont(.lead, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                Text(agent.detail).font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: theme.spaceSm)
             Text(agent.state.label)
-                .font(theme.bodyFont(12.5, weight: agent.state == .incomplete ? .semibold : .regular))
+                .font(theme.bodyFont(.detail, weight: agent.state == .incomplete ? .semibold : .regular))
                 .foregroundStyle(agent.state == .incomplete ? theme.warning : agent.state == .connected ? theme.textPrimary : theme.textSecondary)
         }
         .padding(.horizontal, 20).padding(.vertical, 14)
@@ -97,30 +98,30 @@ private struct AgentDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(agent.name).font(theme.displayFont(18)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
+            Text(agent.name).heading(.title).accessibilityAddTraits(.isHeader)
             Text(agent.state == .notConnected ? "Connecting changes these files:" : "FerroMemories uses these files:")
-                .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                .font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
             VStack(alignment: .leading, spacing: theme.spaceMd) {
                 ForEach(agent.files, id: \.path) { file in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(file.purpose).font(theme.bodyFont(13, weight: .medium)).foregroundStyle(theme.textPrimary)
-                        Text(file.path).font(theme.monoFont(12)).foregroundStyle(theme.textSecondary)
+                        Text(file.purpose).font(theme.bodyFont(.body, weight: .medium)).foregroundStyle(theme.textPrimary)
+                        Text(file.path).font(theme.monoFont(.path)).foregroundStyle(theme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     }
                     .accessibilityElement(children: .combine)
                 }
             }
             Text("Your other settings stay. Before a settings file changes, a copy is saved beside it.")
-                .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                .font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
             if let hint = agent.hint {
-                Text(hint).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                Text(hint).font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: theme.spaceSm) {
                 if let action = agent.action { FerroPrimaryButton(title: action, height: 32, action: connect) }
                 if agent.state != .notConnected { FerroSecondaryButton("Disconnect", height: 32, action: disconnect) }
             }
             if !message.isEmpty {
-                Text(message).font(theme.bodyFont(13, weight: .medium)).foregroundStyle(theme.textPrimary).fixedSize(horizontal: false, vertical: true)
+                Text(message).font(theme.bodyFont(.body, weight: .medium)).foregroundStyle(theme.textPrimary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -132,8 +133,8 @@ private struct SearchNote: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spaceXs) {
-            Text("How search works here").font(theme.bodyFont(14, weight: .semibold)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
-            Text(text).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+            Text("How search works here").font(theme.bodyFont(.lead, weight: .semibold)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
+            Text(text).font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -146,12 +147,12 @@ private struct UnusedKeys: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spaceSm) {
-            Text("Saved API keys").font(theme.bodyFont(14, weight: .semibold)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
+            Text("Saved API keys").font(theme.bodyFont(.lead, weight: .semibold)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
             Text("FerroMemories doesn't use them. They stay in your Keychain until you remove them.")
-                .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+                .font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
             ForEach(keys) { key in
                 HStack {
-                    Text(key.displayName).font(theme.bodyFont(13, weight: .medium)).foregroundStyle(theme.textPrimary)
+                    Text(key.displayName).font(theme.bodyFont(.body, weight: .medium)).foregroundStyle(theme.textPrimary)
                     Spacer(minLength: theme.spaceSm)
                     FerroSecondaryButton("Remove key") { remove(key) }.accessibilityLabel("Remove the \(key.displayName) key")
                 }
