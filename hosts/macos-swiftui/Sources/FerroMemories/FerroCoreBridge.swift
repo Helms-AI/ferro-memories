@@ -1376,7 +1376,7 @@ final class FerroMemoriesAppModel {
     }
 
     func triggerRemSleep() {
-        let report = store.runRemSleep(elapsedDays: 30)
+        let report = store.runRemSleep(options: SleepOptions(removesUnused: autoPruneEnabled, offersToShare: stageAirlockEnabled))
         lastSleepReport = report
         powerState = SystemPowerMonitor.currentState()
         if selectedAirlockHash == nil { selectedAirlockHash = airlockQueue.first?.atomHash }

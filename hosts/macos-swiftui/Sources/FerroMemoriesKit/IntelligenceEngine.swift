@@ -985,8 +985,8 @@ public enum MemoryHygieneEngine {
                 continue
             }
 
-            // Duplicate clustering (same kind & repo)
-            let bucketKey = "\(atom.kind.rawValue)|\(atom.repoSlug)"
+            // Duplicate clustering (same kind, repo & vault)
+            let bucketKey = "\(atom.kind.rawValue)|\(atom.repoSlug)|\(atom.vaultId)"
             let tokSet = MemoryAdmissionClassifier.normalizedTokenSet("\(atom.title) \(atom.summary)")
             var matchedClusterLeader: String?
             if tokSet.count >= 3, let existing = seenByKindAndRepo[bucketKey] {
@@ -1338,7 +1338,8 @@ public enum IntelligenceBenchmarkSuite {
         let thread = MemoryAtom(id: "lc_thread", kind: .openThread, title: "Check temp benchmark flag", summary: "Temporary debug thread to revisit soon", citedPaths: [], synapticWeight: 0.9)
         _ = try? store.remember(arch, notify: false)
         _ = try? store.remember(thread, notify: false)
-        _ = store.runRemSleep(elapsedDays: 90)
+        let start = Date()
+        for days in [0.0, 90.0] { store.runRemSleep(now: start.addingTimeInterval(days * 86_400)) }
         let archAfter = store.atoms.first(where: { $0.id == "lc_arch" })?.synapticWeight ?? 0
         let threadAfter = store.atoms.first(where: { $0.id == "lc_thread" })?.synapticWeight ?? 0
         let kindDecayOrderingOk = archAfter > threadAfter

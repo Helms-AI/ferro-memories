@@ -1406,7 +1406,9 @@ public final class SQLiteBrainStore: @unchecked Sendable {
             bindText(sel, index: 1, value: atomId)
             guard sqlite3_step(sel) == SQLITE_ROW else { return }
             let json = columnText(sel, index: 0)
-            guard let atom = try? decoder.decode(MemoryAtom.self, from: Data(json.utf8)) else { return }
+            guard var atom = try? decoder.decode(MemoryAtom.self, from: Data(json.utf8)) else { return }
+            // It counts as used today, so the next sleep leaves it alone.
+            atom.lastRecalledAt = Date()
             restored = atom
 
             try upsertAtomUnwrapped(atom)

@@ -9,7 +9,7 @@ public final class McpServer: @unchecked Sendable {
         "2025-06-18",
         "2025-11-25",
     ]
-    private static let integerArgs: Set<String> = ["budget_tokens", "ring", "elapsed_days", "revision"]
+    private static let integerArgs: Set<String> = ["budget_tokens", "ring", "revision"]
     private static let booleanArgs: Set<String> = ["pinned", "write", "install_launch_agent", "uninstall_launch_agent", "status", "dry_run", "quarantine"]
     private static let requiredArgsByTool: [String: [String]] = [
         "memories_search": ["query"],

@@ -4,6 +4,15 @@ All notable changes to **FerroMemories** (`Helms-AI/ferro-memories`) are documen
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Data loss:** sleep never deletes a memory for good. Each sleep aged every memory by 30 days, and sleep can run every 30 minutes. Now a memory goes only when its files are gone and nobody used it for 180 days, and it goes to the quarantine, where it can be restored.
+- **Data loss:** sleep reads the saved memories again before it starts. Before, `ferro-memories watch` could undo a pin or an edit, or bring back a forgotten memory.
+- **Data loss:** sleep folds two memories only when they are exact copies, and merges near-duplicates only inside one vault.
+- The switches for removing and sharing memories now work, and `watch` follows a changed setting without a restart.
+- All processes share the time of the last sleep, and "Deterministic Only (Off)" no longer sleeps every minute.
+
 ## [0.1.0] - 2026-12-29
 
 ### Added

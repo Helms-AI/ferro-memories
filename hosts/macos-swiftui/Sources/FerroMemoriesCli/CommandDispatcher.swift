@@ -405,8 +405,8 @@ public final class CommandDispatcher: @unchecked Sendable {
             result = .encoded(trace)
 
         case "sleep":
-            let days = Int(args["elapsed_days"] ?? "30") ?? 30
-            result = .encoded(store.runRemSleep(elapsedDays: days))
+            let settings = PreferencesStore().current
+            result = .encoded(store.runRemSleep(options: SleepOptions(removesUnused: settings.autoPruneEnabled, offersToShare: settings.stageAirlockEnabled)))
 
         case "tune":
             result = handleTune(args: args)

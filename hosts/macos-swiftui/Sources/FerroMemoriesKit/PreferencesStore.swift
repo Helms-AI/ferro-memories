@@ -168,6 +168,12 @@ public final class PreferencesStore: @unchecked Sendable {
         return prefs
     }
 
+    /// The settings as they are on disk now, for a process that runs beside the app.
+    public var latest: AppPreferences {
+        reload()
+        return current
+    }
+
     public func update(_ transform: (inout AppPreferences) -> Void) {
         lock.lock()
         transform(&prefs)

@@ -1069,73 +1069,84 @@ public final class BrainStore: @unchecked Sendable {
         }
     }
 
-    /// REM Sleep Consolidation: dedupes, applies decay to unpinned/uncorroborated items, stages Ring 2 candidates into Airlock.
-    public func runRemSleep(elapsedDays: Int = 30) -> SleepReport {
+    /// Folds exact copies, sets aside memories that nobody used, fades the rest and offers team memories for review.
+    /// Everything it takes away goes to the quarantine, so a person can bring it back.
+    @discardableResult
+    public func runRemSleep(options: SleepOptions = SleepOptions(), now: Date = Date()) -> SleepReport {
         let t0 = DispatchTime.now().uptimeNanoseconds
-        let (duplicatesFolded, pruned, staged, removedIds, updatedAtoms, newEnvelopes): (Int, Int, Int, [String], [MemoryAtom], [SynapseEnvelope]) = lock.withLock { cache in
-            var dupCount = 0
-            var pruneCount = 0
-            var stageCount = 0
-            var seenHashes = Set<String>()
-            var kept: [MemoryAtom] = []
-            var keptEntries: [AtomIndexEntry] = []
-            var removed: [String] = []
-            var stagedList: [SynapseEnvelope] = []
-            var newPos: [String: Int] = [:]
-            kept.reserveCapacity(cache.atoms.count)
-            keptEntries.reserveCapacity(cache.atoms.count)
+        // The app or an agent may have changed the memories since this process read them.
+        reloadFromStore()
+        var clock = sleepClock
+        let days = clock.daysToFade(until: now)
 
+        let (changed, folded, unused, offered) = lock.withLock { cache -> ([MemoryAtom], [(id: String, into: String)], [String], [SynapseEnvelope]) in
+            var folded: [(id: String, into: String)] = []
+            var unused: [String] = []
+            var offered: [SynapseEnvelope] = []
+            var changed = Set<String>()
+            var copies: [String: [Int]] = [:]
             for i in cache.atoms.indices {
-                var atom = cache.atoms[i]
-                if !seenHashes.insert(atom.contentHash).inserted {
-                    dupCount += 1
-                    removed.append(atom.id)
+                let atom = cache.atoms[i]
+                if let first = copies[atom.contentHash]?.first(where: { cache.atoms[$0].isCopy(of: atom) }) {
+                    if atom.pinned && !cache.atoms[first].pinned {
+                        cache.atoms[first].pinned = true
+                        changed.insert(cache.atoms[first].id)
+                    }
+                    folded.append((atom.id, cache.atoms[first].id))
                     continue
                 }
-                if !atom.pinned && atom.corroborationCount < 2 {
-                    let halfLife = max(7.0, cache.tuningPolicy.halfLifeDays(for: atom.kind))
-                    let factor = pow(0.5, Double(max(0, elapsedDays)) / halfLife)
-                    atom.synapticWeight *= factor
-                    if atom.synapticWeight < 0.15 && atom.freshness == .orphaned {
-                        pruneCount += 1
-                        removed.append(atom.id)
-                        continue
-                    }
+                if options.removesUnused && atom.isUnused(now: now) {
+                    unused.append(atom.id)
+                    continue
                 }
-                newPos[atom.id] = kept.count
-                kept.append(atom)
-                keptEntries.append(cache.entries[i])
-                if atom.ring == .ring2Team && atom.freshness == .fresh && !cache.airlock.contains(where: { $0.atomHash == atom.contentHash }) {
-                    if let env = try? SynapseAirlock.prepareEnvelope(atom: atom, channel: atom.repoSlug) {
-                        cache.airlock.insert(env, at: 0)
-                        stagedList.append(env)
-                        stageCount += 1
-                    }
+                copies[atom.contentHash, default: []].append(i)
+                if days > 0 && !atom.pinned && atom.corroborationCount < 2 {
+                    cache.atoms[i].synapticWeight *= pow(0.5, days / max(7.0, cache.tuningPolicy.halfLifeDays(for: atom.kind)))
+                    changed.insert(atom.id)
+                }
+                // Copies in the queue are found by their text, so the same words from another project wait for the next sleep.
+                if options.offersToShare && atom.ring == .ring2Team && atom.freshness == .fresh && !cache.airlock.contains(where: { $0.atomId == atom.id }),
+                   let envelope = try? SynapseAirlock.prepareEnvelope(atom: atom, channel: atom.repoSlug),
+                   !cache.airlock.contains(where: { $0.atomHash == envelope.atomHash }) {
+                    cache.airlock.insert(envelope, at: 0)
+                    offered.append(envelope)
                 }
             }
-            cache.atoms = kept
-            cache.entries = keptEntries
-            cache.atomPos = newPos
-            cache.postingsDirty = true
-            return (dupCount, pruneCount, stageCount, removed, kept, stagedList)
+            return (cache.atoms.filter { changed.contains($0.id) }, folded, unused, offered)
         }
 
-        for id in removedIds { _ = try? sqlite.deleteAtom(id: id, notify: false) }
-        try? sqlite.upsertAtoms(updatedAtoms, notify: false)
-        for env in newEnvelopes { try? sqlite.upsertAirlock(env, notify: false) }
+        try? sqlite.upsertAtoms(changed, notify: false)
+        for copy in folded { quarantineAtom(id: copy.id, reason: "Exact copy of \(copy.into)", noiseScore: 0.5, patternSignature: "exact_copy") }
+        for id in unused {
+            quarantineAtom(id: id, reason: "Its files are gone and nobody used it for \(MemoryAtom.daysUnused) days", noiseScore: 0, patternSignature: "unused")
+        }
+        for envelope in offered { try? sqlite.upsertAirlock(envelope, notify: false) }
+        clock.lastRun = now
+        saveSleepClock(clock)
         sqlite.postChangedNotification()
 
-        let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
         return SleepReport(
             episodesIngested: 0,
             noiseLinesStripped: 0,
-            duplicatesFolded: duplicatesFolded,
+            duplicatesFolded: folded.count,
             atomsPromoted: 0,
-            atomsPruned: pruned,
-            airlockStaged: staged,
-            durationMs: dtMs
+            atomsPruned: unused.count,
+            airlockStaged: offered.count,
+            durationMs: Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
         )
     }
+
+    public var sleepClock: SleepClock {
+        guard let text = sqlite.getMeta(key: Self.sleepClockKey) else { return SleepClock() }
+        return (try? JSONDecoder().decode(SleepClock.self, from: Data(text.utf8))) ?? SleepClock()
+    }
+
+    private func saveSleepClock(_ clock: SleepClock) {
+        guard let data = try? JSONEncoder().encode(clock) else { return }
+        try? sqlite.setMeta(key: Self.sleepClockKey, value: String(decoding: data, as: UTF8.self), notify: false)
+    }
+
+    private static let sleepClockKey = "sleep_clock"
 
     // MARK: - Trap 3 & 4: Hybrid Search + Bounded Whole-Card Packer + <= 150-Token Priming
 

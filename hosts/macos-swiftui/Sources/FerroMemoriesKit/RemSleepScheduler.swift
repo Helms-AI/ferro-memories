@@ -309,7 +309,8 @@ public actor RemSleepScheduler {
         case .manualOnly:
             return false
         case .deterministicOnly:
-            return powerState.idleSeconds >= idleThresholdSeconds
+            guard powerState.idleSeconds >= idleThresholdSeconds else { return false }
+            return lastRunDate.map { now.timeIntervalSince($0) >= 1800 } ?? true
         case .idleOnAC:
             guard powerState.isOnACPower && powerState.idleSeconds >= idleThresholdSeconds else {
                 return false
@@ -384,16 +385,18 @@ public actor RemSleepScheduler {
             }
         }
 
+        // The app or an agent may have changed the memories since this process read them.
+        store.reloadFromStore()
         let dupMerged = MemoryHygieneEngine.mergeNearDuplicates(store: store)
-        let remReport = store.runRemSleep(elapsedDays: autoPruneEnabled ? 30 : 0)
+        let remReport = store.runRemSleep(options: SleepOptions(removesUnused: autoPruneEnabled, offersToShare: stageAirlockEnabled))
         _ = AdaptiveEngineController.evaluateAndApply(store: store, trigger: "rem_sleep", dryRun: false)
         let combined = SleepReport(
             episodesIngested: episodes.count,
             noiseLinesStripped: remReport.noiseLinesStripped,
             duplicatesFolded: remReport.duplicatesFolded + dupMerged,
             atomsPromoted: promoted,
-            atomsPruned: autoPruneEnabled ? remReport.atomsPruned : 0,
-            airlockStaged: stageAirlockEnabled ? remReport.airlockStaged : 0,
+            atomsPruned: remReport.atomsPruned,
+            airlockStaged: remReport.airlockStaged,
             durationMs: result.durationMs + remReport.durationMs
         )
         let rec = SleepRunRecord(
@@ -426,7 +429,8 @@ public actor RemSleepScheduler {
                 guard let self else { break }
                 let mode = modeProvider()
                 let state = SystemPowerMonitor.currentState()
-                let last = await self.lastRunDate
+                // The app, the command line and every agent share one store, so they share the last sleep too.
+                let last = store.sleepClock.lastRun
                 if Self.shouldRunNow(
                     mode: mode,
                     powerState: state,
