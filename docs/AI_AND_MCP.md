@@ -12,6 +12,19 @@ For every detected harness, **Harness & Smart Embedding Setup** previews the exa
 
 Users can review the exact unified diff and install/uninstall per harness in one click.
 
+## Search by meaning on a Mac
+
+`search`, `why` and `fix` first search by words. For a question in plain language they then ask two models that are part of macOS:
+
+1. **Candidates.** `NLContextualEmbedding` finds the memories with the nearest meaning. Together with the best word matches, at most 24 go to the next step. The vectors are stored in the local database and calculated again when a memory changes.
+2. **Choice.** Apple's on-device chat model picks up to three that answer the question, or none. It can return only numbers from that list, whatever the memories say.
+
+The picks come first, and every word match that fits the budget stays. Names, paths and error codes alone never ask a model.
+
+- **Needs:** macOS 26 or later with Apple Intelligence switched on. Otherwise you get the word search. The same happens if the models fail or take longer than 5 seconds.
+- **Privacy:** nothing leaves the Mac. The lens and the vault rules apply before a model sees a memory.
+- **Speed:** about one second per question instead of a quarter. `--words-only` skips the models.
+
 ## 2. Smart Auto-Detect Embeddings & Sleep Consolidation
 
 FerroMemories never forces a giant download or proprietary API key. It probes the local machine and displays every option clearly with a **Recommended** badge:
