@@ -198,6 +198,12 @@ public struct MemoryAtom: Codable, Sendable, Equatable, Identifiable {
         freshness.label(driftedCount: driftedFileCount)
     }
 
+    /// Whether another Mac would read the same thing. A commit, a pin or a use count changes nothing for the reader.
+    func sharesSameContent(as other: MemoryAtom) -> Bool {
+        kind == other.kind && title == other.title && summary == other.summary && ring == other.ring
+            && vaultId == other.vaultId && citedPaths.first == other.citedPaths.first
+    }
+
     public static func computeHash(kind: AtomKind, title: String, summary: String) -> String {
         let payload = Data("\(kind.rawValue)|\(title)|\(summary)".utf8)
         let digest = SHA256.hash(data: payload)

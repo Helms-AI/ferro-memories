@@ -21,7 +21,7 @@ public enum AppPillar: String, CaseIterable, Identifiable, Sendable {
         case .graph: return "Graph"
         case .search: return "Search"
         case .activitySleep: return "Activity & Sleep"
-        case .synapse: return "Synapse"
+        case .synapse: return "Sharing"
         case .vaults: return "Vaults"
         case .harnesses: return "Harnesses"
         case .settings: return "Settings"
@@ -216,14 +216,17 @@ final class FerroMemoriesAppModel {
     var graphBlastRadiusMode: Bool = false
     var graphContextPackNotice: String = ""
 
-    // Working Context & Search Debugger
+    // Working Context & Search
     var workingContext: WorkingContext
     var activeLens: ContextLens = .auto
     var searchQuery: String = ""
     var budgetTokensDouble: Double = 600
     var searchResponse: SearchResponse
     var selectedHitId: String?
-    var searchInspectorTab: String = "Breakdown"
+    /// Every memory that matches the question, without a token budget.
+    private(set) var searchMatches: [SearchHit] = []
+    /// How many more memories match outside the chosen lens.
+    private(set) var searchElsewhere = 0
 
     // Activity & REM Sleep (Live from SQLite `ingest_events`)
     var sleepSchedule: String = "Idle on AC (Recommended)" {
@@ -249,12 +252,12 @@ final class FerroMemoriesAppModel {
     var showAcceptInviteSheet: Bool = false
     var acceptInviteInput: String = ""
     var pairingStatusMessage: String = ""
-    var ring0TestFeedback: String = ""
     var enabledTransports: Set<SynapseTransportKind> = [.gitRef] {
         didSet { persistPreferencesIfReady() }
     }
     var transportHealth: [SynapseTransportKind: TransportHealthStatus] = [:]
-    var synapseSyncFeedback: String = ""
+    var sharingOutcomes: [SharingOutcome] = []
+    var showConnections = false
     var storedPeers: [StoredPeerRecord] = []
 
     // Vaults & Rule Simulator + Layer 3 Rule CRUD + Layer 2 Disk Readout
@@ -370,7 +373,6 @@ final class FerroMemoriesAppModel {
         let initialSearch = brainStore.search(query: "", context: liveCtx, lens: brainStore.activeLens, budgetTokens: 600)
         self.searchResponse = initialSearch
         self.selectedHitId = initialSearch.hits.first?.id
-        self.selectedAirlockHash = brainStore.airlockQueue.first?.atomHash
         self.liveIngestEvents = brainStore.ingestEvents(limit: 200)
         self.liveAuditEvents = Array(self.auditLogStore.tail(limit: 100).reversed())
         self.storedPeers = brainStore.peers()
@@ -405,6 +407,11 @@ final class FerroMemoriesAppModel {
     var airlockQueue: [SynapseEnvelope] {
         _ = dataRevision
         return store.airlockQueue
+    }
+
+    var sentCopies: Set<String> {
+        _ = dataRevision
+        return store.sentCopies
     }
 
     var primingCue: PrimingCue {
@@ -555,7 +562,6 @@ final class FerroMemoriesAppModel {
         liveAuditEvents = Array(auditLogStore.tail(limit: 100).reversed())
         storedPeers = store.peers()
         powerState = SystemPowerMonitor.currentState()
-        if selectedAirlockHash == nil { selectedAirlockHash = store.airlockQueue.first?.atomHash }
         runSearch()
         syncCoreState()
         onTrayChanged?()
@@ -656,11 +662,24 @@ final class FerroMemoriesAppModel {
             activeVault: vault,
             budgetTokens: Int(budgetTokensDouble)
         )
-        if let cur = selectedHitId, !searchResponse.hits.contains(where: { $0.id == cur }) {
-            selectedHitId = searchResponse.hits.first?.id
-        } else if selectedHitId == nil {
-            selectedHitId = searchResponse.hits.first?.id
+        func matches(_ lens: ContextLens) -> [SearchHit] {
+            store.search(query: searchQuery, context: workingContext, lens: lens, activeVault: vault, budgetTokens: .max).hits
         }
+        searchMatches = matches(activeLens)
+        // An isolated vault stays apart, so nothing outside it is counted or offered.
+        searchElsewhere = searchMatches.isEmpty && activeLens != .isolated ? matches(.auto).count : 0
+    }
+
+    func openInOverview(_ atom: MemoryAtom) {
+        overviewKindFilter = "All"
+        selectedOverviewAtomId = atom.id
+        selectPillar(.overview)
+    }
+
+    func copyText(_ text: String, done: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        statusBanner = done
     }
 
     func applySearchPreset(query: String, lens: ContextLens? = nil) {
@@ -926,7 +945,6 @@ final class FerroMemoriesAppModel {
     func triggerRemSleep() {
         lastSleepReport = store.runRemSleep(elapsedDays: 30)
         powerState = SystemPowerMonitor.currentState()
-        if selectedAirlockHash == nil { selectedAirlockHash = airlockQueue.first?.atomHash }
         statusBanner = "REM Sleep finished in \(String(format: "%.1f", lastSleepReport?.durationMs ?? 0)) ms"
         recordAudit(command: "memories_sleep", detail: "Deduped \(lastSleepReport?.duplicatesFolded ?? 0) · staged \(lastSleepReport?.airlockStaged ?? 0)", ok: true)
         sendCoreCommand(["op": "action", "id": "run_sleep"])
@@ -935,47 +953,38 @@ final class FerroMemoriesAppModel {
 
     // MARK: - Synapse Airlock, Pairing QR, Peer Roster & 5 Transports
 
-    func testRing0EgressBlock() {
-        let ep = MemoryAtom(id: "r0_live_test", kind: .openThread, title: "Raw Ring 0 local episode", summary: "Unreviewed terminal turn", vaultId: "personal", ring: .ring0Subconscious)
-        sendCoreCommand([
-            "op": "synapse_validate",
-            "ring": "0",
-            "vault": ep.vaultId,
-            "title": ep.title,
-        ])
-        do {
-            _ = try SynapseAirlock.prepareEnvelope(atom: ep, channel: workingContext.repoSlug)
-            ring0TestFeedback = "Unexpected allow"
-        } catch let err as GuardedPipelineError {
-            ring0TestFeedback = "BLOCKED (\(err.code)): \(err.localizedDescription)"
-            recordAudit(command: "memories_synapse", detail: "Ring 0 episode egress denied", ok: false, errorCode: err.code)
-        } catch {
-            ring0TestFeedback = error.localizedDescription
-        }
+    /// Approves one copy that the person has read, and opens the next one that waits.
+    func approve(_ copy: SharingReview.Copy) {
+        guard copy.canApprove, store.approveAirlock(atomHash: copy.id) else { return }
+        finishReview(of: copy, "Approved “\(copy.title)”")
     }
 
-    func approveAirlockItem(_ hash: String) {
-        if store.approveAirlock(atomHash: hash) {
-            statusBanner = "Approved Synapse atom \(hash.prefix(12))"
-            recordAudit(command: "memories_synapse", detail: "Approved \(hash.prefix(12))", ok: true)
-            refreshFromStore()
-        }
-    }
-
-    func approveAllAirlock() {
-        var count = 0
-        for item in airlockQueue where !item.approved {
-            if store.approveAirlock(atomHash: item.atomHash) { count += 1 }
-        }
-        statusBanner = count > 0 ? "Approved \(count) staged Ring 2 Synapse atom\(count == 1 ? "" : "s")" : "No pending envelopes"
-        sendCoreCommand(["op": "action", "id": "approve_airlock"])
+    func withdrawApproval(_ copy: SharingReview.Copy) {
+        guard store.withdrawApproval(atomHash: copy.id) else { return }
+        statusBanner = "“\(copy.title)” waits for review again"
+        recordAudit(command: "memories_synapse", detail: "Withdrew \(copy.id.prefix(12))", ok: true)
         refreshFromStore()
     }
 
-    func rejectAirlockItem(_ hash: String) {
-        store.rejectAirlock(atomHash: hash)
-        if selectedAirlockHash == hash { selectedAirlockHash = airlockQueue.first?.atomHash }
-        statusBanner = "Dropped atom from Outbound Airlock"
+    /// Keeps the memory and changes who may read it, so the next sleep doesn't offer it again.
+    func keepHere(_ copy: SharingReview.Copy) {
+        if var atom = store.atom(id: copy.atomID), copy.canApprove {
+            atom.ring = .ring0Subconscious
+            guard (try? store.updateAtom(atom)) != nil else {
+                statusBanner = "Couldn't change “\(copy.title)”. It still waits for review"
+                return
+            }
+        } else {
+            store.rejectAirlock(atomHash: copy.id)
+        }
+        finishReview(of: copy, "“\(copy.title)” stays on this Mac")
+    }
+
+    private func finishReview(of copy: SharingReview.Copy, _ message: String) {
+        selectedAirlockHash = nil
+        sharingOutcomes = []
+        statusBanner = message
+        recordAudit(command: "memories_synapse", detail: message, ok: true)
         refreshFromStore()
     }
 
@@ -1080,56 +1089,74 @@ final class FerroMemoriesAppModel {
         }
     }
 
-    func syncSynapseNow() {
-        guard !isSyncingSynapse else { return }
+    /// The routes that Send uses, in the order the screen lists them.
+    var sharingRoutes: [SynapseTransportKind] { SynapseTransportKind.sendRoutes.filter(enabledTransports.contains) }
+
+    /// Sends the approved copies and says for each route what really happened.
+    func sendApproved() {
+        let alreadySent = store.sentCopies
+        let copies = store.approvedToShare.filter { !alreadySent.contains($0.envelopeHash) }
+        let routes = sharingRoutes
+        guard !isSyncingSynapse, !copies.isEmpty, !routes.isEmpty else { return }
         isSyncingSynapse = true
-        let approved = airlockQueue.filter(\.approved)
+        sharingOutcomes = []
         let repo = repoRootURL
         let channel = workingContext.repoSlug.isEmpty ? "personal" : workingContext.repoSlug
-        let activeTransports = enabledTransports
-        let kc = keychainStore
+        let secrets = keychainStore
 
         Task.detached { [weak self] in
-            var notes: [String] = []
-            if activeTransports.contains(.gitRef), let repo {
-                let t = GitRefSynapseTransport(repoURL: repo)
-                var pushed = 0
-                for env in approved {
-                    if (try? await t.publish(env)) != nil { pushed += 1 }
+            var outcomes: [SharingOutcome] = []
+            var incomplete: Set<String> = []
+            func record(_ result: (SharingOutcome, Set<String>)) {
+                outcomes.append(result.0)
+                incomplete.formUnion(result.1)
+            }
+            for route in routes {
+                switch route {
+                case .gitRef:
+                    record(await Self.send(copies, route: route, through: repo.map { GitRefSynapseTransport(repoURL: $0) }))
+                case .byoCloud:
+                    let transport = (try? NodeIdentity.loadOrCreate(secretStore: secrets)).map { identity in
+                        ByoCloudSyncTransport(
+                            backend: .localFolder(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ferro-memories/cloud-sync", isDirectory: true)),
+                            channel: channel,
+                            channelKey: SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
+                        )
+                    }
+                    record(await Self.send(copies, route: route, through: transport))
+                case .natsAgentBus, .directP2P, .federatedAsk:
+                    continue
                 }
-                if let pull = try? await t.pull(since: nil) {
-                    notes.append("Git: +\(pushed) pushed / \(pull.envelopes.count) pulled")
-                } else {
-                    notes.append("Git: +\(pushed) pushed")
-                }
             }
-            if activeTransports.contains(.natsAgentBus) {
-                notes.append("Agent Bus needs a destination-specific reference approval")
-            }
-            if activeTransports.contains(.byoCloud), let identity = try? NodeIdentity.loadOrCreate(secretStore: kc) {
-                let key = SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
-                let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ferro-memories/cloud-sync", isDirectory: true)
-                let t = ByoCloudSyncTransport(backend: .localFolder(dir), channel: channel, channelKey: key)
-                var pushed = 0
-                for env in approved {
-                    if (try? await t.publish(env)) != nil { pushed += 1 }
-                }
-                let pulled = (try? await t.pull(since: nil).envelopes.count) ?? 0
-                notes.append("Cloud: +\(pushed) / \(pulled)")
-            }
-            if notes.isEmpty {
-                notes.append("Enable a transport (Git/NATS/Cloud) to sync")
-            }
-            let summary = notes.joined(separator: " · ")
+            let done = outcomes
+            let arrived = copies.filter { !incomplete.contains($0.envelopeHash) }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isSyncingSynapse = false
-                self.synapseSyncFeedback = summary
-                self.statusBanner = summary
-                self.recordAudit(command: "memories_synapse", detail: summary, ok: true)
-                self.refreshTransportHealth()
+                self.sharingOutcomes = done
+                let succeeded = done.allSatisfy(\.succeeded)
+                try? self.store.markSent(arrived)
+                self.refreshFromStore()
+                self.statusBanner = succeeded ? "Sent" : "Some memories were not sent"
+                self.recordAudit(
+                    command: "memories_synapse", detail: done.map(\.text).joined(separator: "; "),
+                    ok: succeeded, errorCode: succeeded ? "" : "E_SHARE_INCOMPLETE"
+                )
             }
         }
+    }
+
+    private nonisolated static func send(_ copies: [SynapseEnvelope], route: SynapseTransportKind, through transport: (any SynapseTransportProtocol)?) async -> (SharingOutcome, incomplete: Set<String>) {
+        var outcome = SharingOutcome(route: route.routeName, verb: route == .byoCloud ? "saved" : "sent")
+        var incomplete: Set<String> = []
+        for copy in copies {
+            switch try? await transport?.publish(copy) {
+            case let result?: if result.remoteSynced { outcome.sent += 1; continue } else { outcome.savedHereOnly += 1 }
+            case nil: outcome.failed += 1
+            }
+            incomplete.insert(copy.envelopeHash)
+        }
+        return (outcome, incomplete)
     }
 
     // MARK: - Vaults, Layer 2 TOML & Layer 3 RouteRule CRUD

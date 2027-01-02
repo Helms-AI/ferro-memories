@@ -142,7 +142,7 @@ struct FerroMemoriesRootShell: View {
 
                     let statusLabel: String = model.isSyncing
                         ? "Syncing…"
-                        : (model.status.airlockPendingCount > 0 ? "Airlock (\(model.status.airlockPendingCount))" : "Brain Ready")
+                        : (model.status.airlockPendingCount > 0 ? "\(model.status.airlockPendingCount) to review" : "Ready")
                     let statusColor: Color = model.isSyncing
                         ? theme.info
                         : (model.status.airlockPendingCount > 0 ? theme.warning : theme.success)
@@ -172,9 +172,9 @@ struct FerroMemoriesRootShell: View {
                 switch model.activePillar {
                 case .overview: HomeScreen(model: model)
                 case .graph: KnowledgeGraphView(model: model)
-                case .search: SearchDebuggerView(model: model)
+                case .search: SearchScreen(model: model)
                 case .activitySleep: BrainActivitySleepView(model: model)
-                case .synapse: SynapseMeshView(model: model)
+                case .synapse: SharingScreen(model: model)
                 case .vaults: VaultsRoutingView(model: model)
                 case .harnesses: HarnessEmbedderView(model: model)
                 case .settings: SettingsCliMcpView(model: model)

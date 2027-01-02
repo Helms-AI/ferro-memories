@@ -185,6 +185,22 @@ public struct SynapseEnvelope: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// The words that the people who receive a copy can read.
+public struct SharedContent: Sendable, Equatable {
+    public let kind: String
+    public let title: String
+    public let summary: String
+    public let citedPath: String
+}
+
+public extension SynapseEnvelope {
+    /// Read from the signed record itself, so a review shows exactly what is sent. Nil when the record can't be read.
+    var content: SharedContent? {
+        guard let record = try? JSONDecoder().decode(WirePayloadRecord.self, from: Data(payloadJson.utf8)) else { return nil }
+        return SharedContent(kind: record.kind, title: record.title, summary: record.summary, citedPath: record.citedPath)
+    }
+}
+
 private struct WirePayloadRecord: Codable {
     let id: String
     let kind: String

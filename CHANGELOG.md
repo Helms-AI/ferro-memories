@@ -17,10 +17,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Portable checks, independent review, source invalidation and replacement history for project knowledge. Existing records are preserved as observations.
 
 ### Changed
+- The Search screen now answers one question: what does an agent get if it asks this? It searches as you type, underlines the words it found, says why each memory was found, and shows which ones don't fit in the token budget.
+- The Synapse screen is now **Sharing**. It shows the exact words that leave this Mac, puts copies with an email address, a server name, a long number or a changed file first, and underlines what to check. You approve each copy after you read it, so **Approve All** is gone.
+- **Keep on this Mac** changes who may read the memory, so the next sleep doesn't offer it again. **Take back approval** returns an approved copy to the review.
+- The app remembers what it sent. A send that fails or stays in the local repository says so, and the activity log no longer records it as a success.
 - The Overview screen of the macOS app starts with the memories that the next agent will get. Memories whose file changed or was deleted come first, each with its reason. One panel holds the chosen memory and its actions.
 - The app checks the open project against Git when it starts.
 
 ### Fixed
+- **Security:** a copy of a memory that you forgot, edited, replaced or kept on this Mac is never sent. Before, its approved copy stayed in the queue.
+- **Security:** home folders are removed from shared text wherever they stand, for example in backticks, quotes or brackets. Before, only a path after a space was shortened.
+- Search no longer returns memories that only share words such as "the" or "is" with the question, or that only look similar letter by letter. An agent that asks about something you never saved now gets nothing, instead of unrelated memories.
+- Search finds singular and plural forms: "refund" finds "refunds".
+- Sleep no longer queues the same memory twice or clears its approval.
 - Looking at a memory in the app no longer counts as use by an agent, so it no longer raises the strength of that memory.
 - Themes show their own fonts and bold text again. The app read the theme's list of fonts as the name of one font.
 - Editing a memory also updates the longer text when it was the same as the summary.
