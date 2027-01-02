@@ -171,7 +171,7 @@ struct FerroMemoriesRootShell: View {
                 switch model.activePillar {
                 case .overview: HomeScreen(model: model)
                 case .graph: KnowledgeGraphView(model: model)
-                case .search: SearchDebuggerView(model: model)
+                case .search: SearchScreen(model: model)
                 case .activitySleep: BrainActivitySleepView(model: model)
                 case .synapse: SharingScreen(model: model)
                 case .vaults: VaultsRoutingView(model: model)

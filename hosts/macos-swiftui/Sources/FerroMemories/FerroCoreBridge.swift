@@ -216,14 +216,17 @@ final class FerroMemoriesAppModel {
     var graphBlastRadiusMode: Bool = false
     var graphContextPackNotice: String = ""
 
-    // Working Context & Search Debugger
+    // Working Context & Search
     var workingContext: WorkingContext
     var activeLens: ContextLens = .auto
     var searchQuery: String = ""
     var budgetTokensDouble: Double = 600
     var searchResponse: SearchResponse
     var selectedHitId: String?
-    var searchInspectorTab: String = "Breakdown"
+    /// Every memory that matches the question, without a token budget.
+    private(set) var searchMatches: [SearchHit] = []
+    /// How many more memories match outside the chosen lens.
+    private(set) var searchElsewhere = 0
 
     // Activity & REM Sleep (Live from SQLite `ingest_events`)
     var sleepSchedule: String = "Idle on AC (Recommended)" {
@@ -659,11 +662,24 @@ final class FerroMemoriesAppModel {
             activeVault: vault,
             budgetTokens: Int(budgetTokensDouble)
         )
-        if let cur = selectedHitId, !searchResponse.hits.contains(where: { $0.id == cur }) {
-            selectedHitId = searchResponse.hits.first?.id
-        } else if selectedHitId == nil {
-            selectedHitId = searchResponse.hits.first?.id
+        func matches(_ lens: ContextLens) -> [SearchHit] {
+            store.search(query: searchQuery, context: workingContext, lens: lens, activeVault: vault, budgetTokens: .max).hits
         }
+        searchMatches = matches(activeLens)
+        // An isolated vault stays apart, so nothing outside it is counted or offered.
+        searchElsewhere = searchMatches.isEmpty && activeLens != .isolated ? matches(.auto).count : 0
+    }
+
+    func openInOverview(_ atom: MemoryAtom) {
+        overviewKindFilter = "All"
+        selectedOverviewAtomId = atom.id
+        selectPillar(.overview)
+    }
+
+    func copyText(_ text: String, done: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        statusBanner = done
     }
 
     func applySearchPreset(query: String, lens: ContextLens? = nil) {

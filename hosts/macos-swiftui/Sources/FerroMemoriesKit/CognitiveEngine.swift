@@ -66,6 +66,42 @@ public enum CodeTokenizer {
         return tokens
     }
 
+    /// Words that carry a sentence and say nothing about its subject.
+    private static let fillers: Set<String> = Set("""
+    a about all also am an and any are as at be been but by can could did do does for from get had has have how i if in into is it its
+    just like may me might my need not of off on or our out please shall should so some than that the their them then there these they
+    this those to too up us very was we were what when where which while who why will with would you your
+    """.split(whereSeparator: \.isWhitespace).map(String.init))
+
+    /// The words of a question that say what it is about, each once, without punctuation around them.
+    public static func subjectWords(_ question: String) -> [String] {
+        let plain = question.split(whereSeparator: \.isWhitespace)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "?!.,;:\"'()[]{}<>`")) }
+            .joined(separator: " ")
+        var seen = Set<String>()
+        return tokenize(plain).filter { !fillers.contains($0) && seen.insert($0).inserted }
+    }
+
+    /// One form for singular and plural, so "refund" finds "refunds".
+    static func singular(_ word: String) -> String {
+        guard word.count > 3, word.hasSuffix("s"), !["ss", "us", "is"].contains(where: word.hasSuffix) else { return word }
+        return word.count > 4 && word.hasSuffix("ies") ? word.dropLast(3) + "y" : String(word.dropLast())
+    }
+
+    /// Terms to index: each word as written, and in its singular form.
+    static func terms(_ text: String) -> Set<String> {
+        let words = tokenize(text)
+        return Set(words).union(words.map(singular))
+    }
+
+    /// The words of `question` that `text` contains, as the person typed them.
+    public static func sharedWords(_ question: String, in text: String) -> [String] {
+        let found = terms(text)
+        return subjectWords(question).filter { word in
+            found.contains(singular(word)) || expandAlias(word).map(found.contains) == true
+        }
+    }
+
     public static func expandAlias(_ token: String) -> String? {
         switch token {
         case "stop", "prevent": return "prevents"
@@ -113,10 +149,10 @@ public final class BrainStore: @unchecked Sendable {
         let ngramSig: (UInt64, UInt64)
 
         init(atom: MemoryAtom) {
-            self.titleTerms = Set(CodeTokenizer.tokenize(atom.title))
-            self.summaryTerms = Set(CodeTokenizer.tokenize(atom.summary))
-            self.errTerms = Set(CodeTokenizer.tokenize(atom.errorSig))
-            self.pathTerms = Set(CodeTokenizer.tokenize(atom.citedPaths.joined(separator: " ")))
+            self.titleTerms = CodeTokenizer.terms(atom.title)
+            self.summaryTerms = CodeTokenizer.terms(atom.summary)
+            self.errTerms = CodeTokenizer.terms(atom.errorSig)
+            self.pathTerms = CodeTokenizer.terms(atom.citedPaths.joined(separator: " "))
             let tSig = CodeTokenizer.ngramSignature(atom.title, maxChars: 96)
             let sSig = CodeTokenizer.ngramSignature(atom.summary, maxChars: 96)
             self.ngramSig = (tSig.0 | sSig.0, tSig.1 | sSig.1)
@@ -889,8 +925,10 @@ public final class BrainStore: @unchecked Sendable {
     ) -> SearchResponse {
         let t0 = DispatchTime.now().uptimeNanoseconds
         let effectiveLens = lens ?? activeLens
-        let qTokens = CodeTokenizer.tokenize(query)
-        let qAliases = qTokens.compactMap { CodeTokenizer.expandAlias($0) }
+        let subject = CodeTokenizer.subjectWords(query)
+        let qTokens = subject.map(CodeTokenizer.singular)
+        let qAliases = subject.compactMap { CodeTokenizer.expandAlias($0) }
+        let isListing = query.allSatisfy(\.isWhitespace)
         let qSig = CodeTokenizer.ngramSignature(query, maxChars: 128)
         let lowActiveFile = context.activeFile.lowercased()
         let lowActiveErr = context.activeErrorSig.lowercased()
@@ -905,7 +943,8 @@ public final class BrainStore: @unchecked Sendable {
 
             let idxEntry = snapshotIndex[atom.id] ?? AtomIndexEntry(atom: atom)
             let sb = scoreAtom(atom, entry: idxEntry, repoSlug: context.repoSlug, lowActiveFile: lowActiveFile, lowActiveErr: lowActiveErr, qTokens: qTokens, qAliases: qAliases, qSig: qSig)
-            let matches = qTokens.isEmpty ? (sb.graph >= 0.35) : (sb.bm25 > 0.0 || sb.vector >= 0.35)
+            // Similar letters only help to order memories that share a word. Long texts all look alike.
+            let matches = isListing ? sb.graph >= 0.35 : sb.bm25 > 0
             if matches {
                 scored.append((atom, sb))
             }
