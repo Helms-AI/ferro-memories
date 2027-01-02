@@ -1058,6 +1058,7 @@ public enum MemoryHygieneEngine {
             let candidates = cluster.compactMap { id in store.atoms.first(where: { $0.id == id }) }
             guard candidates.count >= 2 else { continue }
             let sorted = candidates.sorted { a, b in
+                if a.trustTier != b.trustTier { return a.trustTier.weight > b.trustTier.weight }
                 if a.pinned != b.pinned { return a.pinned }
                 if a.recallCount != b.recallCount { return a.recallCount > b.recallCount }
                 return a.synapticWeight > b.synapticWeight
@@ -1077,6 +1078,7 @@ public enum MemoryHygieneEngine {
                 mergedCount += 1
             }
             winner.citedPaths = Array(mergedPaths).sorted()
+            winner.pinned = candidates.contains(where: \.pinned)
             _ = try? store.remember(winner, notify: false)
         }
         return mergedCount
