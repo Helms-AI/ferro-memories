@@ -21,5 +21,5 @@ permissions:
 
 jobs:
   ferro:
-    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-pipeline.yml@v2.1.0
+    uses: Helms-AI/ferro-workflows/.github/workflows/ferro-pipeline.yml@6851ddc58ba50d0f9c59ec96d35108a6d78b4730
     secrets: inherit
