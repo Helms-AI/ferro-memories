@@ -137,7 +137,7 @@ struct FerroMemoriesRootShell: View {
                         selection: lensBinding,
                         options: [ContextLens.auto, .repoOnly, .allWork, .isolated],
                         label: { $0.displayName },
-                        prefix: "Lens",
+                        prefix: "Look in",
                         minWidth: 168,
                         height: 28
                     )

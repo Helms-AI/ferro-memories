@@ -26,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - Releases are built with Xcode 26.3, so they include the search by meaning. A test stops a build that leaves Apple's models out.
+- The menu-bar menu and the list of places to search use plain words: "Sleep now", "Review sharing", "Look in: This project".
 - **The Assistant answers with your memories in their own words.** It also finds them by meaning, and warns when the files of a memory have changed. It no longer passes them to a local Ollama model, which could add things that no memory says.
 - **Settings is one page in plain words.** The log says who did what, joins equal entries, and asks before it deletes everything. The start screen can only be a tab that is visible.
 - **The Agents screen replaces Harnesses.** It shows which agents use your memory, every file that connecting one changes, and whether an older connection needs an update.
@@ -51,6 +52,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Restoring a whole settings file, because it also undid later changes by other programs. The copies stay beside the files.
 
 ### Fixed
+- A memory whose file is gone no longer comes before the others when Apple's models choose the results.
 - `--help` after a command shows help. Before, it ran the command, so `sleep --help` started a sleep.
 - Sleep could report that Apple's model or an agent had sorted the memories, although only its fixed rules had run. Both choices are gone.
 - An empty map says how it fills, instead of "Agents know something about 0 files".

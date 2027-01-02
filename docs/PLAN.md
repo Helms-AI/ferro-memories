@@ -13,7 +13,7 @@ Zero proprietary SaaS lock-in. Zero cloud subscriptions. Zero Electron. Zero sil
 | Decision | Locked Choice |
 | :--- | :--- |
 | **Product Name** | `FerroMemories` |
-| **Repository** | `/Users/ryan/GitHub/helms-ai/ferro-memories` (local GitFlow `main` + `develop`; public remote creation gated on explicit user approval) |
+| **Repository** | `ferro-memories` (local GitFlow `main` + `develop`; public remote creation gated on explicit user approval) |
 | **Three Distinct Binaries** | **`ferro`** (external read-only compiler toolchain, never modified); **`ferro-memories-core`** (compiled pure-Ferro MVU + cognitive engine, `< 250 KB`, 3-target: `macos-arm64`, `linux-aarch64`, `windows-x86_64`); **`ferro-memories`** / **`FerroMemories.app`** (native desktop shell + persistent menu-bar/tray Brain HUD + 1:1 CLI & stdio MCP launcher) |
 | **4 Cognitive Strata** | **1. Working Memory** (ephemeral 10–20 min cross-harness repo/branch/files/errors), **2. Hippocampus** (`< 50 ms` byte-offset JSONL ingestion buffer), **3. Neocortex** (typed associative graph: `Decision`, `Gotcha`, `FixPlaybook`, `Architecture`, `Preference`, `OpenThread`), **4. REM Sleep Consolidation** (always-on zero-LLM deterministic extractor + configurable idle/AC local LLM consolidation) |
 | **Synaptic Plasticity & Priming** | Hebbian strengthening on helpful recall, exponential decay/pruning of unrecalled low-value episodes (`pinned` and corroborated atoms resist decay), 1-hop spreading-activation priming cue (`<= 150` tokens), calibrated confidence & git-anchored freshness (`fresh`, `aged`, `drifted(N)`, `orphaned`) |
