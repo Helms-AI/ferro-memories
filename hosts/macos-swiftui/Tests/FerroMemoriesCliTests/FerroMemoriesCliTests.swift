@@ -23,6 +23,16 @@ final class FerroMemoriesCliTests: XCTestCase {
         XCTAssertTrue(llms.contains("feedback"))
     }
 
+    /// Without this, `sleep --help` runs a sleep.
+    func testAskingAnyCommandForHelpNeverRunsIt() {
+        for arguments in [["sleep", "--help"], ["forget", "--id", "a", "--help"], ["remember", "-h"], ["help"], ["--help"], ["-h"]] {
+            XCTAssertTrue(AiNativeHelp.isAskedFor(by: arguments), arguments.joined(separator: " "))
+        }
+        for arguments in [["sleep"], ["search", "--query", "help"], ["remember", "--title", "-h"], []] {
+            XCTAssertFalse(AiNativeHelp.isAskedFor(by: arguments), arguments.joined(separator: " "))
+        }
+    }
+
     func testTuneHygieneAndFeedbackCliAndMcpParity() throws {
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("fm-cli-adapt-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)

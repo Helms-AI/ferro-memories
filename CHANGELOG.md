@@ -50,6 +50,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Restoring a whole settings file, because it also undid later changes by other programs. The copies stay beside the files.
 
 ### Fixed
+- `--help` after a command shows help. Before, it ran the command, so `sleep --help` started a sleep.
+- Sleep could report that Apple's model or an agent had sorted the memories, although only its fixed rules had run. Both choices are gone.
+- An empty map says how it fills, instead of "Agents know something about 0 files".
 - The Assistant took every question with a word like "remove", "clean" or "status" for a question about the memories themselves. "How do I remove a user" now searches.
 - Disconnecting an agent also clears its second settings file, leaves files without our entry untouched, and reports settings that it can't read.
 - **Claude Code and Codex can now read the briefing at the start of a session.** The hook printed a result whose fields neither agent reads, and Codex was given settings it ignores. Connect the agent again to get the new hook. Codex asks you to trust it once.

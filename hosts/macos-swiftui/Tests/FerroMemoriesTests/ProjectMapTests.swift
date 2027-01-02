@@ -67,6 +67,12 @@ final class ProjectMapTests: XCTestCase {
         XCTAssertEqual(shown.folders[0].coverage, "1 file")
     }
 
+    func testAnEmptyMapSaysHowItFills() {
+        let shown = map([memory("Everywhere", [])], files: [])
+        XCTAssertEqual(shown.headline, "Nothing on the map yet")
+        XCTAssertEqual(shown.outdated, "A memory appears here when it names a file.")
+    }
+
     func testAnOpenFileClosesWhenItLeavesTheMap() {
         let atoms = [memory("Cents", ["src/cart.ferro"])]
         XCTAssertNil(map(atoms).selected, "nothing is open until the person chooses")

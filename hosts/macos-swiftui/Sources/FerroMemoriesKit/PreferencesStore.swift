@@ -93,7 +93,7 @@ public struct AppPreferences: Codable, Sendable, Equatable {
         pinnedPillars: [String] = AppPreferences.defaultPinnedPillars,
         trayOnlyMode: Bool = false,
         sleepSchedule: String = "Idle on AC (Recommended)",
-        selectedSleepLlmId: String = "apple-foundation-models",
+        selectedSleepLlmId: String = "deterministic-only",
         autoPruneEnabled: Bool = true,
         stageAirlockEnabled: Bool = true,
         enabledTransports: [String] = ["git-ref"],

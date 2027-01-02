@@ -73,6 +73,12 @@ public enum AiNativeHelp {
         return String(data: data, encoding: .utf8) ?? "{}"
     }
 
+    /// Whether the person wants to read about a command rather than run it.
+    static func isAskedFor(by arguments: [String]) -> Bool {
+        guard let first = arguments.first else { return false }
+        return ["help", "-h"].contains(first) || arguments.contains("--help") || arguments.dropFirst().first == "-h"
+    }
+
     public static func helpLlmsString() -> String {
         """
         # ferro-memories v\(FerroMemoriesConstants.version) (1:1 GUI == CLI == stdio MCP)

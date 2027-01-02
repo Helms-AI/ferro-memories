@@ -27,20 +27,11 @@ The picks come first, and every word match that fits the budget stays. Names, pa
 
 ## 2. Smart Auto-Detect Embeddings & Sleep Consolidation
 
-FerroMemories never forces a giant download or proprietary API key. It probes the local machine and displays every option clearly with a **Recommended** badge:
+FerroMemories downloads no model and needs no API key.
 
-- **Embedding Tiers (`@ferro/embedder@1`):**
-  - `tier0-bm25-ngram` — Built-in Pure-Ferro code-aware BM25F + char/token n-gram sparse vectors (`0 MB`, always ready).
-  - `tier1a-apple-nl` — macOS `NaturalLanguage` (`NLContextualEmbedding` / `NLEmbedding`, `0 MB`, recommended default on macOS).
-  - `tier1a-coreml-mlx` — Apple Silicon `CoreML`/`MLX` (`bge-small`, `nomic-embed-text`, `snowflake-arctic-embed2`).
-  - `tier1b-local-runtime` — Auto-detected `Ollama`, `Magnitude`, or `LM Studio` local embedding models.
-  - `tier2-byo-api` — Opt-in `OpenAI`, `Voyage`, `Gemini`, or `Cohere` (API key strictly in OS Keychain / Credential Locker / `libsecret`).
-- **REM Sleep Consolidation LLM:**
-  - `deterministic-only` — Always on, zero LLM required (extracts verified `error -> fix` pairs, native harness artifacts, and user corrections).
-  - `apple-foundation-models` — macOS 26+ Apple Silicon on-device consolidation.
-  - `local-ollama-magnitude` — Auto-detected local small instruct model (`qwen3.8`, `qwen2.5:7b`) running on idle/AC power.
-  - `acp-harness` — Delegates idle consolidation to an existing detected ACP harness (`opencode`, `claude`, `codex`).
-  - Configurable schedule: `Idle on AC (Recommended)`, `Nightly 02:00`, `Manual Only`, or `Deterministic Only (Off)`.
+- **Search:** words decide first. On a Mac with macOS 26 or later and Apple Intelligence, Apple's on-device models also find memories by what they mean. `--words-only` turns that off.
+- **Sleep:** fixed rules find pairs of an error and its fix, and your corrections. No model is needed.
+- **When sleep runs:** when the Mac is idle and charging (the default), nightly at 02:00, or only when you start it.
 
 ## 3. Universal Harness Plugin (`ferro-memories@ferro`)
 
