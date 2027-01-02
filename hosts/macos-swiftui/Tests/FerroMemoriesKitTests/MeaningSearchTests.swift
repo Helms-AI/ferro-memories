@@ -3,6 +3,13 @@ import XCTest
 
 /// Finding memories by what they mean. Words stay the base: a model only adds and orders.
 final class MeaningSearchTests: XCTestCase {
+    /// An older Xcode leaves Apple's models out without an error, and the search then works by words only.
+    func testTheBuildIncludesApplesModels() {
+        #if !canImport(FoundationModels)
+        XCTFail("This Xcode has no FoundationModels. Build with Xcode 26 or later.")
+        #endif
+    }
+
     private struct Vectors: WordVectorizing {
         func vector(for word: String) -> [Float]? {
             ["money": [1, 0], "cents": [0.9, 0.1], "amount": [0.8, 0.2], "bank": [0.5, 0.5], "printer": [0, 1]][word]

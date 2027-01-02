@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Portable checks, independent review, source invalidation and replacement history for project knowledge. Existing records are preserved as observations.
 
 ### Changed
+- Releases are built with Xcode 26.3, so they include the search by meaning. A test stops a build that leaves Apple's models out.
 - **The Assistant answers with your memories in their own words.** It also finds them by meaning, and warns when the files of a memory have changed. It no longer passes them to a local Ollama model, which could add things that no memory says.
 - **Settings is one page in plain words.** The log says who did what, joins equal entries, and asks before it deletes everything. The start screen can only be a tab that is visible.
 - **The Agents screen replaces Harnesses.** It shows which agents use your memory, every file that connecting one changes, and whether an older connection needs an update.
