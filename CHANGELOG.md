@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Portable checks, independent review, source invalidation and replacement history for project knowledge. Existing records are preserved as observations.
 
 ### Changed
+- **The Agents screen replaces Harnesses.** It shows which agents use your memory, every file that connecting one changes, and whether an older connection needs an update.
 - **The Vaults screen says in plain words how far each memory may travel.** It lists the rules in order, with the number of memories each one decides. If older memories go further than the rules allow, one button moves them closer. "Try a file" answers while you type.
 - Choosing a vault shows only what is in it. Before, the isolated lens always showed the vault `isolated-client`.
 - Editing a rule keeps the conditions that the form doesn't show.
@@ -39,7 +40,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The Overview screen of the macOS app starts with the memories that the next agent will get. Memories whose file changed or was deleted come first, each with its reason. One panel holds the chosen memory and its actions.
 - The app checks the open project against Git when it starts.
 
+### Removed
+
+- **Controls that had no effect:** the choice of search model, the model download and new API keys. Keys you saved earlier stay in your Keychain, and the Agents screen can remove them.
+- Restoring a whole settings file, because it also undid later changes by other programs. The copies stay beside the files.
+
 ### Fixed
+- Disconnecting an agent also clears its second settings file, leaves files without our entry untouched, and reports settings that it can't read.
 - **Claude Code and Codex can now read the briefing at the start of a session.** The hook printed a result whose fields neither agent reads, and Codex was given settings it ignores. Connect the agent again to get the new hook. Codex asks you to trust it once.
 - Cursor, OpenCode, Gemini CLI and other agents no longer get a start script that nothing runs. They still have the memory tools and the guide.
 - Connecting Codex no longer replaces settings that can't be read as text.
