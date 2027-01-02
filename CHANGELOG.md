@@ -25,10 +25,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Portable checks, independent review, source invalidation and replacement history for project knowledge. Existing records are preserved as observations.
 
 ### Changed
+- **The Assistant answers with your memories in their own words.** It also finds them by meaning, and warns when the files of a memory have changed. It no longer passes them to a local Ollama model, which could add things that no memory says.
 - **Settings is one page in plain words.** The log says who did what, joins equal entries, and asks before it deletes everything. The start screen can only be a tab that is visible.
 - **The Agents screen replaces Harnesses.** It shows which agents use your memory, every file that connecting one changes, and whether an older connection needs an update.
 - **The Vaults screen says in plain words how far each memory may travel.** It lists the rules in order, with the number of memories each one decides. If older memories go further than the rules allow, one button moves them closer. "Try a file" answers while you type.
 - Choosing a vault shows only what is in it. Before, the isolated lens always showed the vault `isolated-client`.
+- **An installed theme now changes more than the main colours.** The macOS app also takes corners, spacing, fonts, animation times, side panels, row lines, warning backgrounds and the focus frame from it. A square theme is square everywhere. Spacing stops at twice the default so that the smallest window still works. A background that would hide its text is not used.
 - Editing a rule keeps the conditions that the form doesn't show.
 - The Graph screen is now **Map**. It shows the folders and files of a project, how many memories each file has, and which ones are outdated. Choose a file to read its memories. Beside the map are the folders that no memory mentions yet. The 3D view, its path tracer and its export are gone.
 - The Activity & Sleep screen now says what the last sleep did, and lists the memories that are set aside, each with its reason and **Bring back**. Below them is what your agents taught it. The settings say in plain words when sleep runs and what it may do.
@@ -48,6 +50,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Restoring a whole settings file, because it also undid later changes by other programs. The copies stay beside the files.
 
 ### Fixed
+- The Assistant took every question with a word like "remove", "clean" or "status" for a question about the memories themselves. "How do I remove a user" now searches.
 - Disconnecting an agent also clears its second settings file, leaves files without our entry untouched, and reports settings that it can't read.
 - **Claude Code and Codex can now read the briefing at the start of a session.** The hook printed a result whose fields neither agent reads, and Codex was given settings it ignores. Connect the agent again to get the new hook. Codex asks you to trust it once.
 - Cursor, OpenCode, Gemini CLI and other agents no longer get a start script that nothing runs. They still have the memory tools and the guide.

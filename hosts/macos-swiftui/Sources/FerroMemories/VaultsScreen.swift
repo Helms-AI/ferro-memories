@@ -10,12 +10,12 @@ struct VaultsScreen: View {
     var body: some View {
         let shown = model.vaultsPresentation
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: theme.spaceLg) {
+                VStack(alignment: .leading, spacing: theme.spaceXs) {
                     Text(shown.headline).font(theme.displayFont(20)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
                     Text("The first rule that fits decides how far a memory may travel.").font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: theme.spaceSm)
                 FerroSecondaryButton("Add a rule") { model.ruleDraft = RuleDraft() }
                 if shown.outsideRules > 0 {
                     FerroPrimaryButton(title: shown.outsideRules == 1 ? "Move it closer" : "Move them closer") { model.applyVaultRules() }
@@ -23,7 +23,7 @@ struct VaultsScreen: View {
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 16)
+            .padding(.vertical, theme.spaceLg)
             .background(theme.surface)
             .overlay(alignment: .bottom) { HairLine() }
             HStack(spacing: 0) {
@@ -74,24 +74,24 @@ private struct RuleList: View {
     }
 
     private func fixed(_ title: String, _ detail: String, _ state: String?) -> some View {
-        HStack(alignment: .top, spacing: 16) {
+        HStack(alignment: .top, spacing: theme.spaceLg) {
             Color.clear.frame(width: 22, height: 1)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: theme.spaceXs) {
                 Text(title).font(theme.bodyFont(14, weight: .semibold)).foregroundStyle(theme.textPrimary)
                 Text(detail).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: theme.spaceSm)
             if let state { Text(state).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary) }
         }
         .padding(.horizontal, 20).padding(.vertical, 14)
         .accessibilityElement(children: .combine)
-        .overlay(alignment: .bottom) { HairLine() }
+        .overlay(alignment: .bottom) { HairLine(betweenRows: true) }
     }
 
     private func row(_ rule: VaultsPresentation.Rule) -> some View {
-        HStack(alignment: .top, spacing: 16) {
+        HStack(alignment: .top, spacing: theme.spaceLg) {
             Text("\(rule.number)").font(theme.bodyFont(14, weight: .semibold)).foregroundStyle(theme.textSecondary).frame(width: 22, alignment: .trailing)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: theme.spaceXs) {
                 Text(rule.condition).font(theme.bodyFont(14, weight: .semibold)).foregroundStyle(theme.textPrimary).fixedSize(horizontal: false, vertical: true)
                 Text(rule.result).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textPrimary)
                 if rule.isNeverUsed {
@@ -101,7 +101,7 @@ private struct RuleList: View {
                         .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
                 }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: theme.spaceSm)
             Menu {
                 Button("Edit") { model.editRule(id: rule.id) }
                 Button("Move up") { model.moveRouteRuleUp(index: rule.number - 1) }.disabled(rule.number == 1)
@@ -113,7 +113,7 @@ private struct RuleList: View {
                 .accessibilityLabel("Change rule \(rule.number)")
         }
         .padding(.horizontal, 20).padding(.vertical, 14)
-        .overlay(alignment: .bottom) { HairLine() }
+        .overlay(alignment: .bottom) { HairLine(betweenRows: true) }
     }
 }
 
@@ -133,7 +133,7 @@ private struct VaultsPanel: View {
                     Text("Choose a vault to see only what is in it. An isolated vault stays hidden everywhere else, also from your agents.")
                         .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 3).padding(.bottom, 8)
+                        .padding(.top, 3).padding(.bottom, theme.spaceSm)
                     ForEach(shown.vaults) { vault in
                         Button { model.showVault(vault.name) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -153,7 +153,7 @@ private struct VaultsPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxHeight: .infinity)
-        .background(theme.surface)
+        .background(theme.rail)
     }
 
 }
@@ -176,7 +176,7 @@ struct TryAFile: View {
 
     var body: some View {
         let file = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: theme.spaceSm) {
             PanelHeading("Try a file")
             Text("File path").font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
             FormField("File path", text: $path, prompt: "clients/acme/invoice.md", mono: true)
@@ -185,7 +185,7 @@ struct TryAFile: View {
                 Text(answer.text)
                     .font(theme.bodyFont(13.5, weight: .regular)).foregroundStyle(answer.isSaved ? theme.textPrimary : theme.warning)
                     .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
+                    .padding(.top, theme.spaceXs)
             }
         }
     }
@@ -202,13 +202,13 @@ private struct RuleForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(draft.isNew ? "Add a rule" : "Edit the rule").font(theme.displayFont(18)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: theme.spaceMd) {
                 Text("Which memories? All the fields you fill in must fit.").font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
                 field("Path contains", $draft.folder, "clients/")
                 field("Path pattern", $draft.pattern, "**/*.sql")
                 field("Organisation", $draft.organisation, "Helms-AI")
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: theme.spaceSm) {
                 Text("How far may they travel?").font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
                 Picker("How far may they travel?", selection: $draft.reach) {
                     ForEach(RuleDraft.Reach.allCases) { Text($0.rawValue).tag($0) }
@@ -218,18 +218,18 @@ private struct RuleForm: View {
             field("Vault", $draft.vault, "personal")
             HStack(spacing: 10) {
                 Text(draft.problem ?? "").font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.warning)
-                Spacer(minLength: 8)
+                Spacer(minLength: theme.spaceSm)
                 FerroSecondaryButton("Cancel", action: cancel).keyboardShortcut(.cancelAction)
                 FerroPrimaryButton(title: "Save rule", disabled: draft.problem != nil) { save(draft) }.keyboardShortcut(.defaultAction)
             }
         }
-        .padding(24)
+        .padding(theme.spaceXl)
         .frame(width: 520)
         .background(theme.surface)
     }
 
     private func field(_ label: String, _ text: Binding<String>, _ prompt: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: theme.spaceMd) {
             Text(label).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary).frame(width: 110, alignment: .leading)
             FormField(label, text: text, prompt: prompt, mono: true)
         }
@@ -262,8 +262,7 @@ private struct FormField: View {
             }
             .font(mono ? theme.monoFont(12.5) : theme.bodyFont(13, weight: .regular))
             .padding(.horizontal, 9).frame(minHeight: 30)
-            .background(theme.canvas)
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+            .inputFrame()
             .accessibilityLabel(label)
     }
 }

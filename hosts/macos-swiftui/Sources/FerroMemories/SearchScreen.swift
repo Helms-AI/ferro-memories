@@ -44,7 +44,7 @@ private struct QuestionBand: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
+            HStack(spacing: theme.spaceMd) {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(theme.textSecondary).accessibilityHidden(true)
                     TextField("", text: $model.searchQuery)
@@ -66,21 +66,19 @@ private struct QuestionBand: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 46)
-                .background(theme.canvas)
-                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(focused ? theme.accent : theme.borderStrong, lineWidth: focused ? 2 : 1))
-                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                .inputFrame()
                 FerroDropdown(selection: budget, options: Self.budgets, label: { "\($0) tokens" }, prefix: "Room", height: 46)
                     .fixedSize()
             }
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: theme.spaceLg) {
+                VStack(alignment: .leading, spacing: theme.spaceXs) {
                     Text(shown.headline)
                         .font(theme.displayFont(20)).foregroundStyle(theme.textPrimary)
                         .accessibilityAddTraits(.isHeader)
                     Text(shown.note).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
+                Spacer(minLength: theme.spaceSm)
                 if shown.isAsking {
                     FerroSecondaryButton("Copy as command") {
                         model.copyText(
@@ -140,7 +138,7 @@ private struct ResultList: View {
                 if !shown.missing.isEmpty {
                     Text("Found nowhere: \(shown.missing.map { "“\($0)”" }.joined(separator: ", "))")
                         .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
-                        .padding(.top, 16)
+                        .padding(.top, theme.spaceLg)
                 }
             }
             .padding(.horizontal, 20)
@@ -161,21 +159,20 @@ private struct ResultRow: View {
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
+                HStack(spacing: theme.spaceSm) {
                     Text(theme.marked(question, in: result.atom.title)).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
-                    Spacer(minLength: 8)
+                    Spacer(minLength: theme.spaceSm)
                     Text(result.atom.kind.displayName).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
                 }
                 Text(theme.marked(question, in: result.atom.summary))
                     .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
                     .multilineTextAlignment(.leading).lineLimit(2)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, theme.spaceMd)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? theme.elevated : hovering ? theme.surface : .clear)
-            .overlay(alignment: .leading) { if selected { Rectangle().fill(theme.accent).frame(width: 3) } }
-            .overlay(alignment: .top) { HairLine() }
+            .chosenRow(selected, hovering: hovering)
+            .overlay(alignment: .top) { HairLine(betweenRows: true) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -224,7 +221,7 @@ private struct ResultDetail: View {
                 .padding(22)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 FerroSecondaryButton("Open memory", height: 32) { model.openInOverview(atom) }
                 if let path = atom.citedPaths.first {
                     FerroSecondaryButton("Open file", height: 32) { model.openCitedFile(path) }
@@ -240,10 +237,10 @@ private struct ResultDetail: View {
     }
 
     private var card: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: theme.spaceSm) {
             HStack {
                 Text("The agent reads this")
-                Spacer(minLength: 8)
+                Spacer(minLength: theme.spaceSm)
                 Text("\(result.tokens) tokens").fontWeight(.regular)
             }
             .font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textSecondary)
@@ -257,7 +254,7 @@ private struct ResultDetail: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
-            .padding(16)
+            .padding(theme.spaceLg)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(theme.canvas)
             .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
@@ -266,7 +263,7 @@ private struct ResultDetail: View {
     }
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: theme.spaceXs) {
             Text(title).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textSecondary).accessibilityAddTraits(.isHeader)
             content().font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textPrimary)
         }
@@ -289,7 +286,7 @@ private struct NothingFound: View {
                     .font(theme.displayFont(20)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
                 Text("Save the answer as a memory, and the next agent that asks gets it.")
                     .font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textSecondary).lineSpacing(3)
-                HStack(spacing: 8) {
+                HStack(spacing: theme.spaceSm) {
                     FerroPrimaryButton(title: "Add a memory", height: 32) {
                         model.homeForm = .remember
                         model.selectPillar(.overview)

@@ -25,7 +25,7 @@ struct SleepScreen: View {
                 }
                 .frame(width: 440)
                 .frame(maxHeight: .infinity, alignment: .top)
-                .background(theme.surface)
+                .background(theme.rail)
             }
         }
         .onAppear { model.refreshFromStore() }
@@ -38,9 +38,9 @@ private struct SleepBand: View {
     let shown: SleepPresentation
 
     var body: some View {
-        HStack(spacing: 24) {
+        HStack(spacing: theme.spaceXl) {
             CharacterPicture(pose: .asleep).frame(width: 280).frame(minHeight: 168, maxHeight: .infinity).clipped()
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: theme.spaceSm) {
                 Text(shown.headline)
                     .font(theme.displayFont(20)).foregroundStyle(theme.textPrimary)
                     .accessibilityAddTraits(.isHeader)
@@ -54,7 +54,7 @@ private struct SleepBand: View {
                     .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
             }
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.vertical, 16)
+            .padding(.vertical, theme.spaceLg)
             .frame(maxWidth: .infinity, alignment: .leading)
             FerroPrimaryButton(title: "Sleep now", height: 32) { model.triggerRemSleep() }.fixedSize()
         }
@@ -77,7 +77,7 @@ private struct ActivityList: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .lastTextBaseline) {
                     heading("Set aside")
-                    Spacer(minLength: 8)
+                    Spacer(minLength: theme.spaceSm)
                     TidyMenu(model: model).padding(.bottom, 6)
                 }
                 if shown.removed.isEmpty {
@@ -91,7 +91,7 @@ private struct ActivityList: View {
                 }
                 HStack(alignment: .lastTextBaseline) {
                     heading("Learned from your agents")
-                    Spacer(minLength: 8)
+                    Spacer(minLength: theme.spaceSm)
                     FerroSecondaryButton(model.isSyncing ? "Reading…" : "Read sessions now") { model.syncHarnessesNow() }
                         .disabled(model.isSyncing)
                         .padding(.bottom, 6)
@@ -138,12 +138,11 @@ private struct RemovedRow: View {
                 Text(removed.title).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
                 Text(removed.reason).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).lineLimit(1)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, theme.spaceMd)
             .padding(.vertical, 9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? theme.elevated : hovering ? theme.surface : .clear)
-            .overlay(alignment: .leading) { if selected { Rectangle().fill(theme.accent).frame(width: 3) } }
-            .overlay(alignment: .top) { HairLine() }
+            .chosenRow(selected, hovering: hovering)
+            .overlay(alignment: .top) { HairLine(betweenRows: true) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -157,17 +156,17 @@ private struct LearnedRow: View {
     let learned: SleepPresentation.Learned
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: theme.spaceSm) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(learned.text).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary)
                 Text(learned.detail).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: theme.spaceSm)
             Text(learned.at.formatted(.relative(presentation: .named)))
                 .font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
         }
         .padding(.vertical, 9)
-        .overlay(alignment: .top) { HairLine() }
+        .overlay(alignment: .top) { HairLine(betweenRows: true) }
         .accessibilityElement(children: .combine)
     }
 }
@@ -200,7 +199,7 @@ private struct RemovedDetail: View {
                 .padding(22)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 FerroSecondaryButton("Bring back", highlighted: true, height: 32) { model.bringBack(removed) }
                 FerroSecondaryButton("Close", height: 32) { model.selectedRemovedId = nil }
                 Spacer(minLength: 0)
@@ -227,7 +226,7 @@ private struct SleepSettings: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: theme.spaceSm) {
                     title("When to sleep")
                     FerroDropdown(selection: mode, options: SleepScheduleMode.allCases, label: { $0.title }, height: 32, fullWidth: true)
                     note(mode.wrappedValue.note)
@@ -240,7 +239,7 @@ private struct SleepSettings: View {
                 VStack(alignment: .leading, spacing: 14) {
                     title("How search ranks")
                     setting("Adapt to how you work", "Memories that help you rank higher over time, in small steps.", isOn: adapts)
-                    HStack(spacing: 8) {
+                    HStack(spacing: theme.spaceSm) {
                         FerroSecondaryButton("Adapt now") { model.runAdaptiveTuneNow() }.disabled(!adapts.wrappedValue)
                         FerroSecondaryButton("Undo last change") { model.rollbackPolicyRevision() }.disabled(model.policyHistory.count < 2)
                     }
@@ -272,7 +271,7 @@ private struct SleepSettings: View {
     }
 
     private func setting(_ name: String, _ explanation: String, isOn: Binding<Bool>) -> some View {
-        HStack(alignment: .top, spacing: 16) {
+        HStack(alignment: .top, spacing: theme.spaceLg) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary)
                 note(explanation)

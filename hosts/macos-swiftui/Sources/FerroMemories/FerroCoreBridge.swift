@@ -1014,11 +1014,11 @@ final class FerroMemoriesAppModel {
         lastTuningEvaluation = eval
         statusBanner = eval.applied
             ? "Ranking adapted"
-            : eval.rationale
+            : "The ranking stays as it is"
         if !eval.applied {
             appendAssistantAction(
-                headline: "Evaluated engine policy",
-                body: eval.rationale,
+                headline: "The ranking stays as it is",
+                body: "I found nothing to improve right now.",
                 tag: "thought"
             )
         }
@@ -1127,82 +1127,28 @@ final class FerroMemoriesAppModel {
         ))
         consoleAutoScrollTick += 1
 
-        let vault = lensVault
-        let response = MemoryDialogueEngine.answer(
-            question: raw,
-            store: store,
-            context: workingContext,
-            lens: activeLens,
-            activeVault: vault
-        )
-
-        let msgId = "msg_\(UUID().uuidString.prefix(10).lowercased())"
-        consoleMessages.append(IntelligenceConsoleMessage(
-            id: msgId,
-            role: .engine,
-            headline: response.headline,
-            body: "",
-            citations: response.citations,
-            intentTag: response.intentTag,
-            isStreaming: true,
-            suggestedAction: response.suggestedAction
-        ))
+        let question = raw, vault = lensVault, lens = activeLens, context = workingContext, store = store
+        let meaning = MemoryDialogueEngine.isAboutAProject(raw) && MeaningSearch.isQuestion(raw) ? meaningSearch : nil
+        let waiting = IntelligenceConsoleMessage(role: .engine, headline: "", body: "", intentTag: "waiting", isStreaming: true)
+        consoleMessages.append(waiting)
         isConsoleStreaming = true
         consoleAutoScrollTick += 1
 
-        let activeStore = store
-        let citations = response.citations
-        let fallbackText = response.body
-        let shouldTryOllama = !citations.isEmpty
-            && response.intentTag == QueryIntent.conceptualDesign.rawValue
-
-        consoleStreamTask = Task { @MainActor [weak self] in
-            var streamedAny = false
-            if shouldTryOllama {
-                let modelBox = self
-                streamedAny = await MemoryDialogueEngine.streamOllamaRefinement(
-                    question: raw,
-                    citations: citations,
-                    store: activeStore,
-                    onChunk: { @Sendable chunk in
-                        Task { @MainActor in
-                            guard let idx = modelBox?.consoleMessages.firstIndex(where: { $0.id == msgId }) else { return }
-                            modelBox?.consoleMessages[idx].body += chunk
-                            modelBox?.consoleAutoScrollTick += 1
-                        }
-                    }
-                )
-            }
-            if Task.isCancelled {
-                self?.isConsoleStreaming = false
+        consoleStreamTask = Task { [weak self] in
+            let found = await meaning?.search(store, query: question, context: context, lens: lens, activeVault: vault, budgetTokens: 900)
+            guard let self else { return }
+            guard !Task.isCancelled else {
+                self.consoleMessages.removeAll { $0.id == waiting.id }
                 return
             }
-            if !streamedAny {
-                let words = fallbackText.split(separator: " ", omittingEmptySubsequences: false)
-                var buffer = ""
-                let stride = max(3, words.count / 12)
-                var i = 0
-                while i < words.count {
-                    if Task.isCancelled { break }
-                    let end = min(words.count, i + stride)
-                    let slice = words[i..<end].joined(separator: " ")
-                    buffer += (buffer.isEmpty ? "" : " ") + slice
-                    if let idx = self?.consoleMessages.firstIndex(where: { $0.id == msgId }) {
-                        self?.consoleMessages[idx].body = buffer
-                        self?.consoleAutoScrollTick += 1
-                    }
-                    i = end
-                    try? await Task.sleep(nanoseconds: 14_000_000)
-                }
-                if let idx = self?.consoleMessages.firstIndex(where: { $0.id == msgId }) {
-                    self?.consoleMessages[idx].body = fallbackText
-                }
-            }
-            if let self, let idx = self.consoleMessages.firstIndex(where: { $0.id == msgId }) {
-                self.consoleMessages[idx].isStreaming = false
-                self.isConsoleStreaming = false
-                self.consoleAutoScrollTick += 1
-            }
+            let reply = MemoryDialogueEngine.answer(question: question, store: store, context: context, lens: lens, activeVault: vault, found: found)
+            self.isConsoleStreaming = false
+            guard let index = self.consoleMessages.firstIndex(where: { $0.id == waiting.id }) else { return }
+            self.consoleMessages[index] = IntelligenceConsoleMessage(
+                id: waiting.id, role: .engine, headline: reply.headline, body: reply.body,
+                citations: reply.citations, intentTag: reply.intentTag, suggestedAction: reply.suggestedAction
+            )
+            self.consoleAutoScrollTick += 1
         }
     }
 
@@ -1220,6 +1166,8 @@ final class FerroMemoriesAppModel {
         switch action {
         case "quarantine_noise":
             runHygieneQuarantineNoise()
+        case "merge_duplicates":
+            runHygieneMergeDuplicates()
         case "run_tune":
             runAdaptiveTuneNow()
         case "optimize_db":

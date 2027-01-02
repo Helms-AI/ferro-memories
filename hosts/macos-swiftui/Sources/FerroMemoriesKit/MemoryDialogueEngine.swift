@@ -157,57 +157,48 @@ public enum MemoryDialogueEngine {
         )
     }
 
-    /// Initial first-person briefing built strictly from real store state.
+    /// The first message: how much there is to ask about, and whether something needs tidying.
     public static func buildInitialBriefing(store: BrainStore) -> [IntelligenceConsoleMessage] {
-        let st = store.statusSnapshot()
-        let hyg = store.auditHygiene()
-        let tel = AdaptiveEngineController.analyzeTelemetry(store: store)
-        let policy = store.activeTuningPolicy()
-        let rev = store.activePolicyRevision()?.revision ?? 0
-
-        if st.atomsCount == 0 {
-            return [
-                IntelligenceConsoleMessage(
-                    role: .engine,
-                    headline: "Watching & ready to learn",
-                    body: "I don't have any high-signal memories stored yet. As you work in Claude Code, Codex, Antigravity, OpenCode, or Cursor, I'll strip out noisy logs, narrate what I learn right here, and answer questions grounded in your verified memories.",
-                    intentTag: "onboarding"
-                ),
-            ]
-        }
-
-        let flaggedNoise = hyg.noiseCandidates.count
-        let flaggedDups = hyg.duplicateClusters.reduce(0) { $0 + max(0, $1.count - 1) }
-        let usableAtoms = store.atoms
-            .filter { $0.supersededBy == nil && isUsableAtom($0, policy: policy, patterns: store.listLearnedNoisePatterns(activeOnly: true)) }
-            .sorted { $0.createdAt > $1.createdAt }
-        let topCitations = usableAtoms.prefix(3).map { makeCitation(from: $0, score: $0.synapticWeight, store: store) }
-
-        var summaryLines: [String] = [
-            "I'm tracking \(hyg.healthyCount) usable memories (from \(st.episodesCount) watched turns) with \(st.redactionsApplied) secret(s) redacted fail-closed.",
-            "Policy Rev #\(rev) is \(policy.frozen ? "frozen" : "auto-tuning") · \(tel.signalsAnalyzed) usage signal(s) · CTR \(Int((tel.overallCtr * 100).rounded()))%.",
-        ]
-        var suggested: String? = nil
-        if flaggedNoise > 0 || flaggedDups > 0 {
-            summaryLines.append("I spotted \(flaggedNoise) noisy item(s) and \(flaggedDups) near-duplicate(s) that shouldn't clutter retrieval. I can move them safely to Quarantine anytime.")
-            suggested = "quarantine_noise"
-        } else {
-            summaryLines.append("Your memory store looks clean — zero unquarantined noise or duplicate clusters right now.")
-        }
-        if !topCitations.isEmpty {
-            summaryLines.append("Ask me anything about your repos, fixes, decisions, or what I just learned.")
-        }
-
-        return [
-            IntelligenceConsoleMessage(
+        guard store.statusSnapshot().atomsCount > 0 else {
+            return [IntelligenceConsoleMessage(
                 role: .engine,
-                headline: "Assistant status & memory overview",
-                body: summaryLines.joined(separator: "\n"),
-                citations: topCitations,
-                intentTag: "briefing",
-                suggestedAction: suggested
-            ),
-        ]
+                headline: "Nothing saved yet",
+                body: "Work with a connected agent. What I learn from its sessions appears here, and you can ask about it.",
+                intentTag: "onboarding"
+            )]
+        }
+        let tidying = tidying(store.auditHygiene())
+        return [IntelligenceConsoleMessage(
+            role: .engine,
+            headline: "Ask about \(counted(store.auditHygiene().healthyCount, "memory", "memories"))",
+            body: ["I answer with what you and your agents saved about your projects, fixes and decisions.", tidying?.text].compactMap { $0 }.joined(separator: "\n\n"),
+            citations: newest(in: store, limit: 3),
+            intentTag: "briefing",
+            suggestedAction: tidying?.action
+        )]
+    }
+
+    private static func counted(_ number: Int, _ one: String, _ many: String) -> String { "\(number) \(number == 1 ? one : many)" }
+
+    /// What could be tidied up, and the action for it. Nil if nothing could.
+    private static func tidying(_ report: HygieneAuditReport) -> (text: String, action: String)? {
+        let noise = report.noiseCandidates.count
+        let copies = report.duplicateClusters.reduce(0) { $0 + max(0, $1.count - 1) }
+        var parts: [String] = []
+        if noise > 0 { parts.append("\(counted(noise, "memory looks", "memories look")) like noise.") }
+        if copies > 0 { parts.append("\(counted(copies, "memory nearly repeats", "memories nearly repeat")) another one.") }
+        guard !parts.isEmpty else { return nil }
+        return (parts.joined(separator: " ") + " You can bring everything back later.", noise > 0 ? "quarantine_noise" : "merge_duplicates")
+    }
+
+    private static func newest(in store: BrainStore, limit: Int) -> [CitedMemoryRef] {
+        let policy = store.activeTuningPolicy()
+        let patterns = store.listLearnedNoisePatterns(activeOnly: true)
+        return store.atoms
+            .filter { $0.supersededBy == nil && isUsableAtom($0, policy: policy, patterns: patterns) }
+            .sorted { $0.createdAt > $1.createdAt }
+            .prefix(limit)
+            .map { makeCitation(from: $0, score: $0.synapticWeight, store: store) }
     }
 
     /// Creates a concise Assistant thought or action message for the dialogue console.
@@ -243,15 +234,10 @@ public enum MemoryDialogueEngine {
         let newAtoms = currentAtoms.filter { !previousAtomIds.contains($0.id) && $0.supersededBy == nil }
         if !newAtoms.isEmpty {
             let cites = newAtoms.prefix(3).map { makeCitation(from: $0, score: $0.synapticWeight, store: store) }
-            let kinds = Set(newAtoms.map(\.kind.rawValue)).sorted().joined(separator: ", ")
             events.append(IntelligenceConsoleMessage(
                 role: .learning,
-                headline: newAtoms.count == 1
-                    ? "Learned 1 new \(newAtoms[0].kind.rawValue)"
-                    : "Learned \(newAtoms.count) new memories (\(kinds))",
-                body: newAtoms.count == 1
-                    ? "I promoted \"\(newAtoms[0].title)\" because it passed noise filtering and signal checks."
-                    : "I promoted \(newAtoms.count) high-signal item(s) from recent harness activity after stripping noise.",
+                headline: newAtoms.count == 1 ? "A new memory" : "\(newAtoms.count) new memories",
+                body: newAtoms.count == 1 ? newAtoms[0].title : "The newest ones are below.",
                 citations: cites,
                 intentTag: "learned"
             ))
@@ -262,19 +248,19 @@ public enum MemoryDialogueEngine {
             let delta = currentQuarantine - previousQuarantineCount
             events.append(IntelligenceConsoleMessage(
                 role: .learning,
-                headline: "Quarantined \(delta) low-signal item(s)",
-                body: "Moved \(delta) noisy or duplicate atom(s) into Quarantine. You can restore or prune them anytime in Activity & Sleep.",
+                headline: "\(counted(delta, "memory", "memories")) set aside",
+                body: "You can bring them back under Activity & Sleep.",
                 intentTag: "hygiene"
             ))
         }
 
         let activeRev = store.activePolicyRevision()
         let currentRev = activeRev?.revision ?? 0
-        if currentRev > previousPolicyRevision, let rev = activeRev {
+        if currentRev > previousPolicyRevision {
             events.append(IntelligenceConsoleMessage(
                 role: .learning,
-                headline: "Adjusted my engine (Policy Rev #\(rev.revision))",
-                body: rev.rationale.isEmpty ? "Applied bounded self-tuning after passing all safety benchmarks." : rev.rationale,
+                headline: "The ranking adapted",
+                body: "Results come in a slightly different order now, based on what you and your agents opened.",
                 intentTag: "tuned"
             ))
         }
@@ -337,8 +323,8 @@ public enum MemoryDialogueEngine {
                     id: "hip_ev_\(ev.id)",
                     timestamp: ev.timestamp,
                     harnessId: ev.harnessId,
-                    headline: "\(ev.harnessId) · \(ev.linesRead) lines -> \(ev.fixesPromoted) promoted",
-                    detail: "\(ev.sourcePath) @ +\(ev.byteOffset) B",
+                    headline: "\(ev.harnessId): \(counted(ev.linesRead, "line", "lines")) read, \(counted(ev.fixesPromoted, "memory", "memories")) saved",
+                    detail: ev.sourcePath,
                     tag: ev.noiseStripped > 0 ? "Noise -\(ev.noiseStripped)" : "Clean",
                     statusLabel: "\(Int(ev.latencyMs.rounded())) ms",
                     isNoise: ev.fixesPromoted == 0 && ev.noiseStripped > 0,
@@ -368,7 +354,7 @@ public enum MemoryDialogueEngine {
                     id: "hip_nf_\(ev.id)",
                     timestamp: ev.timestamp,
                     harnessId: ev.harnessId,
-                    headline: "Folded \(ev.noiseStripped) noise line(s) from \(ev.harnessId)",
+                    headline: "\(ev.harnessId): \(counted(ev.noiseStripped, "line", "lines")) ignored",
                     detail: ev.sourcePath,
                     tag: "Noise -\(ev.noiseStripped)",
                     statusLabel: "\(Int(ev.latencyMs.rounded())) ms",
@@ -380,213 +366,88 @@ public enum MemoryDialogueEngine {
         }
     }
 
-    /// Grounded Q&A over memories, learning history, hygiene state, and self-tuning policy.
+    /// Questions about the memories themselves. Everything else is about a project.
+    enum Topic: Equatable { case newest, noise, ranking }
+
+    /// A question has a topic only if every word of its subject belongs to it,
+    /// so "how do I remove a user" stays a question about the project.
+    static func topic(of question: String) -> Topic? {
+        let subject = Set(CodeTokenizer.subjectWords(question)).subtracting(["memory", "memories", "any", "there", "store"])
+        guard !subject.isEmpty else { return nil }
+        return topicWords.first { subject.isSubset(of: $0.words) }?.topic
+    }
+
+    public static func isAboutAProject(_ question: String) -> Bool { topic(of: question) == nil }
+
+    private static let topicWords: [(topic: Topic, words: Set<String>)] = [
+        (.newest, ["learn", "learned", "learning", "new", "newest", "latest", "recent", "recently"]),
+        (.noise, ["noise", "noisy", "clean", "cleanup", "tidy", "duplicate", "duplicates", "copies", "quarantine", "hygiene", "remove"]),
+        (.ranking, ["tuning", "tune", "ranking", "rank", "adapt", "adapting", "weights", "policy"]),
+    ]
+
+    static func caution(_ freshness: FreshnessState) -> String? {
+        switch freshness {
+        case .fresh, .aged: return nil
+        case .drifted: return "Its files have changed since. Check it before you rely on it."
+        case .orphaned: return "Its files are gone. Check it before you rely on it."
+        }
+    }
+
+    /// Answers with the memories themselves.
+    /// - Parameter found: results of a better search. Without them, the words of the question decide.
     public static func answer(
         question rawQuestion: String,
         store: BrainStore,
         context: WorkingContext = WorkingContext(),
         lens: ContextLens = .auto,
-        activeVault: String = "helms-ai"
+        activeVault: String = "helms-ai",
+        found: SearchResponse? = nil
     ) -> MemoryDialogueResponse {
-        let t0 = DispatchTime.now().uptimeNanoseconds
-        let q = rawQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
-        let low = q.lowercased()
+        let start = DispatchTime.now().uptimeNanoseconds
+        let question = rawQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        func reply(_ headline: String, _ body: String, _ citations: [CitedMemoryRef] = [], tag: String, action: String? = nil) -> MemoryDialogueResponse {
+            let duration = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000.0
+            store.recordUsageSignal(UsageSignalRecord(
+                surface: "ui_chat", eventType: "search", query: question, queryClass: tag, hitIds: citations.map(\.atomId), latencyMs: duration
+            ))
+            return MemoryDialogueResponse(
+                headline: headline, body: body, citations: citations, intentTag: tag, usedLocalLlm: false, latencyMs: duration, suggestedAction: action
+            )
+        }
 
-        // 1. Hygiene / noise / cleanup questions
-        if low.contains("noise") || low.contains("clean") || low.contains("hygiene") || low.contains("quarantine") || low.contains("duplicate") || low.contains("shouldn't be") || low.contains("remove") {
-            let hyg = store.auditHygiene()
-            let dupCount = hyg.duplicateClusters.reduce(0) { $0 + max(0, $1.count - 1) }
-            let pct = Int((hyg.estimatedNoiseRate * 100.0).rounded())
-            let body: String
-            let suggested: String?
-            if hyg.noiseCandidates.isEmpty && dupCount == 0 {
-                body = "Your store looks clean right now: \(hyg.healthyCount) of \(hyg.totalAtoms) active memories are healthy, \(hyg.quarantinedCount) are in Quarantine, and the estimated noise rate is \(pct)%."
-                suggested = nil
-            } else {
-                let topReasons = Array(Set(hyg.noiseCandidates.prefix(4).map(\.reason))).joined(separator: "; ")
-                body = "I found \(hyg.noiseCandidates.count) noisy item(s) and \(dupCount) near-duplicate(s) across \(hyg.totalAtoms) active memories (\(pct)% noise rate). \(hyg.quarantinedCount) item(s) are already in Quarantine.\(topReasons.isEmpty ? "" : "\nTop reasons: \(topReasons).")"
-                suggested = "quarantine_noise"
+        switch topic(of: question) {
+        case .noise:
+            let report = store.auditHygiene()
+            let aside = report.quarantinedCount == 0 ? nil : "\(counted(report.quarantinedCount, "memory is", "memories are")) already set aside under Activity & Sleep."
+            guard let tidying = tidying(report) else {
+                return reply("Your memories look clean", ["None looks like noise or repeats another one.", aside].compactMap { $0 }.joined(separator: " "), tag: "hygiene")
             }
-            let dt = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
-            store.recordUsageSignal(UsageSignalRecord(surface: "ui_chat", eventType: "search", query: q, queryClass: "hygiene", latencyMs: dt))
-            return MemoryDialogueResponse(
-                headline: "Memory hygiene check",
-                body: body,
-                citations: [],
-                intentTag: "hygiene",
-                usedLocalLlm: false,
-                latencyMs: dt,
-                suggestedAction: suggested
+            let noisy = Set(report.noiseCandidates.prefix(4).map(\.atomId))
+            let cites = store.atoms.filter { noisy.contains($0.id) }.map { makeCitation(from: $0, store: store) }
+            return reply("Some memories could go", [tidying.text, aside].compactMap { $0 }.joined(separator: " "), cites, tag: "hygiene", action: tidying.action)
+        case .ranking:
+            let isPaused = store.activeTuningPolicy().frozen
+            let uses = AdaptiveEngineController.analyzeTelemetry(store: store).signalsAnalyzed
+            return reply(
+                isPaused ? "The ranking stays as it is" : "The ranking adapts to you",
+                "What you and your agents open moves up. \(isPaused ? "You paused this under Activity & Sleep." : "I have seen \(counted(uses, "search or use", "searches and uses")) so far.")",
+                tag: "tuning", action: isPaused ? nil : "run_tune"
             )
-        }
-
-        // 2. Self-tuning / policy / health questions
-        if low.contains("tuning") || low.contains("tune") || low.contains("policy") || low.contains("weights") || low.contains("how are you") || low.contains("status") || low.contains("stats") || low.contains("optimize") {
-            let tel = AdaptiveEngineController.analyzeTelemetry(store: store)
-            let policy = store.activeTuningPolicy()
-            let rev = store.activePolicyRevision()?.revision ?? 0
-            let patterns = store.listLearnedNoisePatterns(activeOnly: true).count
-            let body = "I'm running Policy Rev #\(rev) (\(policy.frozen ? "frozen" : "auto-tuning enabled")). Across \(tel.signalsAnalyzed) local signals: CTR is \(Int((tel.overallCtr * 100).rounded()))%, \(tel.reformulationMissCount) query reformulation miss(es), \(tel.helpfulCount) helpful / \(tel.noiseCount) noise rating(s), and \(patterns) learned noise pattern(s). SQLite WAL is \(tel.walBytes / 1024) KB."
-            let dt = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
-            store.recordUsageSignal(UsageSignalRecord(surface: "ui_chat", eventType: "search", query: q, queryClass: "tuning", latencyMs: dt))
-            return MemoryDialogueResponse(
-                headline: "Engine & adaptive policy status",
-                body: body,
-                citations: [],
-                intentTag: "tuning",
-                usedLocalLlm: false,
-                latencyMs: dt,
-                suggestedAction: policy.frozen ? nil : "run_tune"
-            )
-        }
-
-        // 3. What did you learn / recent activity questions
-        if low.contains("what did you learn") || low.contains("what's new") || low.contains("whats new") || low.contains("recent") || low.contains("learning") {
-            let policy = store.activeTuningPolicy()
-            let patterns = store.listLearnedNoisePatterns(activeOnly: true)
-            let newest = store.atoms
-                .filter { $0.supersededBy == nil && isUsableAtom($0, policy: policy, patterns: patterns) }
-                .sorted { $0.createdAt > $1.createdAt }
-            let cites = newest.prefix(4).map { makeCitation(from: $0, score: $0.synapticWeight, store: store) }
-            let recentEvents = store.ingestEvents(limit: 20)
-            let noiseFolded = recentEvents.reduce(0) { $0 + $1.noiseStripped }
-            let body: String
-            if cites.isEmpty {
-                body = "I haven't promoted any usable new memories yet. Recent activity folded \(noiseFolded) noisy line(s)."
-            } else {
-                let bullets = cites.map { "• [\($0.kind.rawValue)] \($0.title) (\($0.saliencePct)% salience, \($0.freshness))" }.joined(separator: "\n")
-                body = "Here are the latest high-signal memories I kept while folding \(noiseFolded) noisy line(s) from recent sessions:\n\(bullets)"
+        case .newest:
+            let cites = newest(in: store, limit: 4)
+            return cites.isEmpty
+                ? reply("Nothing new yet", "No session has given me something worth keeping.", tag: "learning")
+                : reply("The newest memories", "I kept these last.", cites, tag: "learning")
+        case nil:
+            let result = found ?? store.search(query: question, context: context, lens: lens, activeVault: activeVault, budgetTokens: 900)
+            let tag = QueryIntentClassifier.classify(question).rawValue
+            guard let best = result.hits.first?.atom else {
+                return reply("I don't know that yet", "No memory answers this. Save the answer as a memory, and I can find it next time.", tag: tag)
             }
-            let dt = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
-            store.recordUsageSignal(UsageSignalRecord(surface: "ui_chat", eventType: "search", query: q, queryClass: "learning", hitIds: cites.map(\.atomId), latencyMs: dt))
-            return MemoryDialogueResponse(
-                headline: cites.isEmpty ? "No new memories yet" : "What I've learned recently",
-                body: body,
-                citations: cites,
-                intentTag: "learning",
-                usedLocalLlm: false,
-                latencyMs: dt
+            return reply(
+                best.title, [best.summary, caution(best.freshness)].compactMap { $0 }.joined(separator: "\n\n"),
+                result.hits.prefix(4).map { makeCitation(from: $0.atom, score: $0.scores.rrfScore, store: store) }, tag: tag
             )
-        }
-
-        // 4. Grounded hybrid memory Q&A
-        let kindFilter: Set<AtomKind>?
-        if low.contains("why ") || low.contains("decision") || low.contains("architecture") {
-            kindFilter = [.decision, .architecture]
-        } else if low.contains("fix") || low.contains("error") || low.contains("bug") || low.contains("fail") || low.contains("crash") || low.contains("broken") {
-            kindFilter = [.fixPlaybook, .gotcha]
-        } else {
-            kindFilter = nil
-        }
-
-        let primaryRes = store.search(query: q, context: context, lens: lens, activeVault: activeVault, budgetTokens: 900, kindFilter: kindFilter)
-        let res = (primaryRes.hits.isEmpty && kindFilter != nil)
-            ? store.search(query: q, context: context, lens: lens, activeVault: activeVault, budgetTokens: 900)
-            : primaryRes
-
-        let intent = QueryIntentClassifier.classify(q)
-        let dt = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
-        store.recordUsageSignal(UsageSignalRecord(
-            surface: "ui_chat",
-            eventType: "search",
-            query: q,
-            queryClass: intent.rawValue,
-            hitIds: res.hits.map(\.id),
-            latencyMs: res.latencyMs,
-            usedTokens: res.usedTokens,
-            budgetTokens: res.budgetTokens
-        ))
-
-        if res.hits.isEmpty {
-            return MemoryDialogueResponse(
-                headline: "No matching memories found",
-                body: "I searched your active memories (\(lens.displayName)) for \"\(q)\" and found no grounded matches. Try rephrasing, switching the Context Lens, or clicking + Remember Atom to teach me this.",
-                citations: [],
-                intentTag: intent.rawValue,
-                usedLocalLlm: false,
-                latencyMs: dt
-            )
-        }
-
-        let topHits = Array(res.hits.prefix(4))
-        let cites = topHits.map { makeCitation(from: $0.atom, score: $0.scores.rrfScore, store: store) }
-        let lead = topHits[0].atom
-        var lines: [String] = [
-            "I found \(res.hits.count) relevant memor\(res.hits.count == 1 ? "y" : "ies") (in \(String(format: "%.2f", res.latencyMs)) ms). The strongest match is \(lead.title):",
-            lead.summary,
-        ]
-        if topHits.count > 1 {
-            let related = topHits.dropFirst().map { "• \($0.atom.title) (\($0.atom.kind.rawValue))" }.joined(separator: "\n")
-            lines.append("Related context:\n\(related)")
-        }
-        return MemoryDialogueResponse(
-            headline: "Grounded in \(topHits.count) memor\(topHits.count == 1 ? "y" : "ies")",
-            body: lines.joined(separator: "\n"),
-            citations: cites,
-            intentTag: intent.rawValue,
-            usedLocalLlm: false,
-            latencyMs: dt
-        )
-    }
-
-    /// Streams a strictly memory-grounded synthesis via local Ollama when running; returns false to fall back.
-    public static func streamOllamaRefinement(
-        question: String,
-        citations: [CitedMemoryRef],
-        store: BrainStore,
-        onChunk: @escaping @Sendable (String) -> Void
-    ) async -> Bool {
-        guard !citations.isEmpty,
-              let model = LocalRuntimeProbeCache.get().ollamaModels.first,
-              !model.isEmpty,
-              let url = URL(string: "http://127.0.0.1:11434/api/chat") else {
-            return false
-        }
-
-        let atomsById = Dictionary(uniqueKeysWithValues: store.atoms.map { ($0.id, $0) })
-        let grounding = citations.compactMap { c -> String? in
-            guard let atom = atomsById[c.atomId] else { return nil }
-            let cleanSummary = RedactorChain.shared.redact(String(atom.summary.prefix(220))).text
-            return "- [\(atom.kind.rawValue)] \(atom.title): \(cleanSummary)"
-        }.joined(separator: "\n")
-        guard !grounding.isEmpty else { return false }
-
-        let systemPrompt = "You are FerroMemories, a local coding memory engine. Answer concisely in first person using ONLY the provided memories. Never invent facts not listed."
-        let payload: [String: Any] = [
-            "model": model,
-            "stream": true,
-            "messages": [
-                ["role": "system", "content": systemPrompt],
-                ["role": "user", "content": "Memories:\n\(grounding)\n\nQuestion: \(question)"],
-            ],
-        ]
-        guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else { return false }
-
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = bodyData
-        req.timeoutInterval = 2.5
-
-        do {
-            let (bytes, response) = try await URLSession.shared.bytes(for: req)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return false }
-            var emitted = false
-            for try await line in bytes.lines {
-                if Task.isCancelled { return emitted }
-                guard let data = line.data(using: .utf8),
-                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let msg = obj["message"] as? [String: Any],
-                      let chunk = msg["content"] as? String,
-                      !chunk.isEmpty else {
-                    continue
-                }
-                emitted = true
-                onChunk(chunk)
-            }
-            return emitted
-        } catch {
-            return false
         }
     }
 
