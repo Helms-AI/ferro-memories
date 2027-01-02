@@ -202,13 +202,3 @@ struct ForgetConfirmBanner: View {
         .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
     }
 }
-
-// MARK: - 2. Interactive 3D Knowledge Graph Explorer
-
-struct KnowledgeGraphView: View {
-    let model: FerroMemoriesAppModel
-
-    var body: some View {
-        KnowledgeGraph3DView(model: model)
-    }
-}

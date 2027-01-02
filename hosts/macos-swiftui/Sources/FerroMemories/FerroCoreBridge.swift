@@ -40,7 +40,7 @@ public enum AppPillar: String, CaseIterable, Identifiable, Sendable {
     public var label: String {
         switch self {
         case .overview: return "Overview"
-        case .graph: return "Graph"
+        case .graph: return "Map"
         case .search: return "Search"
         case .activitySleep: return "Activity & Sleep"
         case .synapse: return "Sharing"
@@ -56,7 +56,7 @@ public enum AppPillar: String, CaseIterable, Identifiable, Sendable {
         if let exact = AppPillar(rawValue: raw) { return exact }
         switch raw.lowercased() {
         case "overview": return .overview
-        case "graph": return .graph
+        case "graph", "map": return .graph
         case "search": return .search
         case "activity", "sleep", "inbox", "activity_sleep": return .activitySleep
         case "synapse", "mesh": return .synapse
@@ -66,58 +66,6 @@ public enum AppPillar: String, CaseIterable, Identifiable, Sendable {
         default: return .overview
         }
     }
-}
-
-enum GraphNodeCategory: String, Sendable, CaseIterable {
-    case atom = "Atom"
-    case file = "File"
-    case errorSig = "ErrorSig"
-    case commit = "Commit"
-    case harness = "Harness"
-    case peer = "Peer"
-    case rule = "Rule"
-}
-
-enum GraphTopologyMode: String, CaseIterable, Identifiable, Sendable {
-    case neuralSphere = "Neural Sphere"
-    case fourStrata = "4-Strata Stack"
-    case gitTimeline = "Git Timeline"
-    case vaultIslands = "Vault Islands"
-
-    var id: String { rawValue }
-}
-
-struct Vec3D: Sendable, Equatable {
-    var x: Double
-    var y: Double
-    var z: Double
-}
-
-struct KnowledgeGraphNode: Identifiable, Sendable {
-    let id: String
-    let shortLabel: String
-    let title: String
-    let subtitle: String
-    let body: String
-    let category: GraphNodeCategory
-    let atomKind: AtomKind?
-    let atomId: String?
-    let filePath: String?
-    let vaultId: String
-    let ring: Int
-    let stratumLayer: Int // 0 = Hippocampus/Entity, 1 = Code/Git, 2 = Neocortex, 3 = Working/Primed
-    let commitOrder: Double // -1.0 (oldest) .. +1.0 (newest)
-    let freshness: String
-    let weight: Double
-    let tokenCost: Int
-    let spherePos: Vec3D
-}
-
-struct KnowledgeGraphEdge: Identifiable, Sendable {
-    var id: String { "\(fromId)->\(toId):\(relation)" }
-    let fromId: String
-    let toId: String
-    let relation: String
 }
 
 enum HelpCatalog {
@@ -230,19 +178,11 @@ final class FerroMemoriesAppModel {
     var graduateResultSummary: String = ""
     var graduatePreviewAtomId: String?
 
-    // Interactive 3D Knowledge Graph Explorer
-    var selectedGraphNodeId: String = ""
-    var graphSearchQuery: String = ""
-    var graphTopology: GraphTopologyMode = .neuralSphere
-    var graphHopDepth: Int = 1
-    var graphFilter: String = "All"
-    var graphPathTargetId: String = ""
-    var graphYaw: Double = -0.38
-    var graphPitch: Double = 0.28
-    var graphZoom: Double = 1.04
-    var graphAutoOrbit: Bool = false
-    var graphBlastRadiusMode: Bool = false
-    var graphContextPackNotice: String = ""
+    // The project map
+    var mapProject: String = ""
+    var mapFilter: ProjectMap.Filter = .all
+    var mapSelectedPath: String?
+    private(set) var trackedFiles: [String] = []
 
     // Working Context & Search
     var workingContext: WorkingContext
@@ -863,7 +803,6 @@ final class FerroMemoriesAppModel {
         do {
             let stored = try store.remember(atom, repoRoot: repoRootURL)
             selectedOverviewAtomId = stored.id
-            selectedGraphNodeId = stored.id
             rememberTitle = ""
             rememberSummary = ""
             rememberPath = ""
@@ -951,7 +890,6 @@ final class FerroMemoriesAppModel {
             try? store.upsertGraphEdge(GraphEdge(fromId: stored.id, toId: oldId, relation: "supersedes"))
             homeForm = nil
             selectedOverviewAtomId = stored.id
-            selectedGraphNodeId = stored.id
             statusBanner = "Replaced with “\(stored.title)”"
             recordAudit(command: "memories_supersede", atomId: stored.id, detail: "Superseded \(oldId)", ok: true)
             refreshFromStore()
@@ -968,7 +906,6 @@ final class FerroMemoriesAppModel {
         if removed {
             store.recordUsageSignal(UsageSignalRecord(surface: "ui", eventType: "forget", atomId: aid))
             if selectedOverviewAtomId == aid { selectedOverviewAtomId = nil }
-            if selectedGraphNodeId == aid { selectedGraphNodeId = "" }
             statusBanner = "Forgotten"
             recordAudit(command: "memories_forget", atomId: aid, detail: "Deleted local atom", ok: true)
             refreshFromStore()
@@ -986,6 +923,15 @@ final class FerroMemoriesAppModel {
         statusBanner = "Marked “\(atom.title)” as still correct"
         recordAudit(command: "memories_confirm", atomId: atom.id, detail: atom.title, ok: true)
         refreshFromStore()
+    }
+
+    /// Reads the file names of the open project, away from the main thread.
+    func loadTrackedFiles() {
+        guard let root = repoRootURL else { return }
+        Task { [weak self] in
+            let files = await Task.detached(priority: .userInitiated) { GitFreshnessEngine.trackedFiles(repoRoot: root) }.value
+            self?.trackedFiles = files
+        }
     }
 
     func togglePin(_ atomId: String) {
@@ -1863,408 +1809,6 @@ final class FerroMemoriesAppModel {
         auditLogStore.clear()
         liveAuditEvents = []
         statusBanner = "Cleared audit log"
-    }
-
-    // MARK: - Dynamic Live 3D Knowledge Graph (0..1,000+ Nodes, Deterministic Fibonacci Sphere)
-
-    func resetCameraForTopology(_ topology: GraphTopologyMode) {
-        graphAutoOrbit = false
-        switch topology {
-        case .neuralSphere:
-            graphYaw = -0.38; graphPitch = 0.28; graphZoom = 1.04
-        case .fourStrata:
-            graphYaw = -0.46; graphPitch = 0.34; graphZoom = 1.02
-        case .gitTimeline:
-            graphYaw = -0.22; graphPitch = 0.20; graphZoom = 1.04
-        case .vaultIslands:
-            graphYaw = -0.22; graphPitch = 0.22; graphZoom = 1.02
-        }
-    }
-
-    func positionForNode(_ node: KnowledgeGraphNode, topology: GraphTopologyMode) -> Vec3D {
-        switch topology {
-        case .neuralSphere:
-            return node.spherePos
-        case .fourStrata:
-            let yPlane: Double
-            switch node.stratumLayer {
-            case 3: yPlane = -0.58
-            case 2: yPlane = -0.18
-            case 1: yPlane = 0.22
-            default: yPlane = 0.58
-            }
-            return Vec3D(x: node.spherePos.x * 1.05, y: yPlane, z: node.spherePos.z * 1.05)
-        case .gitTimeline:
-            let x = node.commitOrder * 0.90
-            switch node.category {
-            case .commit:
-                return Vec3D(x: x, y: 0.0, z: 0.0)
-            case .atom:
-                return Vec3D(x: x, y: -0.38 + node.spherePos.y * 0.24, z: node.spherePos.z * 0.48)
-            case .file:
-                return Vec3D(x: x, y: 0.30 + node.spherePos.y * 0.16, z: 0.18 + node.spherePos.z * 0.34)
-            case .errorSig:
-                return Vec3D(x: x, y: 0.62 + node.spherePos.x * 0.10, z: -0.22 + node.spherePos.z * 0.32)
-            case .harness, .peer, .rule:
-                return Vec3D(x: x, y: -0.66 + node.spherePos.x * 0.08, z: node.spherePos.z * 0.42)
-            }
-        case .vaultIslands:
-            if MemoryRouter.isIsolatedVault(node.vaultId) {
-                let yOffset = node.category == .atom ? -0.18 : 0.24
-                return Vec3D(x: 0.80 + node.spherePos.x * 0.10, y: yOffset, z: node.spherePos.z * 0.28)
-            }
-            if node.vaultId == "personal" {
-                return Vec3D(x: 0.06 + node.spherePos.x * 0.26, y: -0.48 + node.spherePos.y * 0.20, z: node.spherePos.z * 0.34)
-            }
-            return Vec3D(x: -0.52 + node.spherePos.x * 0.46, y: 0.14 + node.spherePos.y * 0.48, z: node.spherePos.z * 0.48)
-        }
-    }
-
-    func buildKnowledgeGraph() -> (nodes: [KnowledgeGraphNode], edges: [KnowledgeGraphEdge]) {
-        _ = dataRevision
-        let allAtoms = store.atoms
-        guard !allAtoms.isEmpty else {
-            return ([], [])
-        }
-
-        // Respect Context Lens for isolated vaults unless in Vault Islands topology
-        let visibleAtoms: [MemoryAtom] = (activeLens == .isolated || graphTopology == .vaultIslands)
-            ? allAtoms
-            : allAtoms.filter { !MemoryRouter.isIsolatedVault($0.vaultId) }
-
-        var rawNodes: [KnowledgeGraphNode] = []
-        var rawEdges: [KnowledgeGraphEdge] = []
-        var seenNodeIds: Set<String> = []
-        var seenEdgeKeys: Set<String> = []
-
-        func addEdge(_ from: String, _ to: String, _ rel: String) {
-            let key = "\(from)->\(to):\(rel)"
-            guard from != to, seenEdgeKeys.insert(key).inserted else { return }
-            rawEdges.append(KnowledgeGraphEdge(fromId: from, toId: to, relation: rel))
-        }
-
-        // Compute normalized commit order from oldest to newest atom timestamps
-        let sortedDates = visibleAtoms.map(\.createdAt).sorted()
-        let minTime = sortedDates.first?.timeIntervalSince1970 ?? 0
-        let maxTime = sortedDates.last?.timeIntervalSince1970 ?? (minTime + 1)
-        let spanTime = max(1.0, maxTime - minTime)
-
-        for atom in visibleAtoms {
-            let order = ((atom.createdAt.timeIntervalSince1970 - minTime) / spanTime) * 1.8 - 0.9
-            let shortTitle = atom.title.count > 22 ? String(atom.title.prefix(21)) + "…" : atom.title
-            let stratum = atom.pinned ? 3 : (atom.ring == .ring0Subconscious ? 0 : 2)
-            let subtitle = "\(atom.contentHash) · Ring \(atom.ring.rawValue)\(atom.pinned ? " · pinned" : "") · \(atom.recallCount) recalls"
-            let node = KnowledgeGraphNode(
-                id: atom.id,
-                shortLabel: "\(atom.kind.rawValue): \(shortTitle)",
-                title: atom.title,
-                subtitle: subtitle,
-                body: atom.body,
-                category: .atom,
-                atomKind: atom.kind,
-                atomId: atom.id,
-                filePath: atom.citedPaths.first,
-                vaultId: atom.vaultId,
-                ring: atom.ring.rawValue,
-                stratumLayer: stratum,
-                commitOrder: order,
-                freshness: atom.freshnessText,
-                weight: atom.synapticWeight,
-                tokenCost: max(20, atom.summary.count / 4 + 28),
-                spherePos: Vec3D(x: 0, y: 0, z: 0)
-            )
-            if seenNodeIds.insert(node.id).inserted { rawNodes.append(node) }
-
-            for path in atom.citedPaths where !path.isEmpty {
-                let fid = "file:\(path)"
-                if seenNodeIds.insert(fid).inserted {
-                    let leaf = URL(fileURLWithPath: path).lastPathComponent
-                    rawNodes.append(KnowledgeGraphNode(
-                        id: fid,
-                        shortLabel: "File: \(leaf)",
-                        title: path,
-                        subtitle: "Cited File Entity · vault:\(atom.vaultId)",
-                        body: "Referenced by memory atoms in \(atom.repoSlug). Use Open File to inspect in default editor.",
-                        category: .file,
-                        atomKind: nil,
-                        atomId: nil,
-                        filePath: path,
-                        vaultId: atom.vaultId,
-                        ring: atom.ring.rawValue,
-                        stratumLayer: 1,
-                        commitOrder: order,
-                        freshness: "fresh",
-                        weight: 0.72,
-                        tokenCost: 24,
-                        spherePos: Vec3D(x: 0, y: 0, z: 0)
-                    ))
-                }
-                addEdge(atom.id, fid, "applies_to")
-            }
-
-            if !atom.validAsOfCommit.isEmpty {
-                let shortSha = String(atom.validAsOfCommit.prefix(7))
-                let cid = "commit:\(shortSha)"
-                if seenNodeIds.insert(cid).inserted {
-                    rawNodes.append(KnowledgeGraphNode(
-                        id: cid,
-                        shortLabel: "Commit: \(shortSha)",
-                        title: "Git Anchor \(shortSha)",
-                        subtitle: "Commit Entity · \(atom.repoSlug)",
-                        body: "Git commit anchor used for drift detection via GitFreshnessEngine.",
-                        category: .commit,
-                        atomKind: nil,
-                        atomId: nil,
-                        filePath: nil,
-                        vaultId: atom.vaultId,
-                        ring: atom.ring.rawValue,
-                        stratumLayer: 1,
-                        commitOrder: order,
-                        freshness: "fresh",
-                        weight: 0.65,
-                        tokenCost: 18,
-                        spherePos: Vec3D(x: 0, y: 0, z: 0)
-                    ))
-                }
-                addEdge(atom.id, cid, "anchored_at")
-            }
-
-            if !atom.errorSig.isEmpty {
-                let eid = "err:\(atom.errorSig)"
-                if seenNodeIds.insert(eid).inserted {
-                    rawNodes.append(KnowledgeGraphNode(
-                        id: eid,
-                        shortLabel: "Error: \(atom.errorSig)",
-                        title: "Error Signature \(atom.errorSig)",
-                        subtitle: "Diagnostic Entity · vault:\(atom.vaultId)",
-                        body: "Error or diagnostic signature linked to verified fix atoms.",
-                        category: .errorSig,
-                        atomKind: nil,
-                        atomId: nil,
-                        filePath: nil,
-                        vaultId: atom.vaultId,
-                        ring: atom.ring.rawValue,
-                        stratumLayer: 1,
-                        commitOrder: order,
-                        freshness: "fresh",
-                        weight: 0.78,
-                        tokenCost: 20,
-                        spherePos: Vec3D(x: 0, y: 0, z: 0)
-                    ))
-                }
-                addEdge(atom.id, eid, "resolves")
-            }
-
-            if let sup = atom.supersededBy, !sup.isEmpty {
-                addEdge(sup, atom.id, "supersedes")
-            }
-        }
-
-        // Real persisted SQLite graph edges
-        for edge in store.allGraphEdges() {
-            addEdge(edge.fromId, edge.toId, edge.relation)
-        }
-
-        // Real paired Synapse peers
-        for peer in store.peers() {
-            let pid = "peer:\(peer.id)"
-            if seenNodeIds.insert(pid).inserted {
-                rawNodes.append(KnowledgeGraphNode(
-                    id: pid,
-                    shortLabel: "Peer: \(peer.displayName)",
-                    title: peer.displayName,
-                    subtitle: "Trusted Synapse Peer · \(peer.fingerprint.prefix(12))",
-                    body: "Paired via Ed25519/X25519 handshake over \(peer.transport).",
-                    category: .peer,
-                    atomKind: nil,
-                    atomId: nil,
-                    filePath: nil,
-                    vaultId: "helms-ai",
-                    ring: peer.trustedRings.max() ?? 2,
-                    stratumLayer: 0,
-                    commitOrder: 0.85,
-                    freshness: peer.verified ? "fresh" : "aged",
-                    weight: 0.85,
-                    tokenCost: 22,
-                    spherePos: Vec3D(x: 0, y: 0, z: 0)
-                ))
-            }
-        }
-
-        // Real detected harnesses wired or referenced by atoms
-        let activeHarnessIds = Set(visibleAtoms.map(\.harnessId))
-        for h in detectedHarnesses where h.installed || activeHarnessIds.contains(h.id) {
-            let hid = "harness:\(h.id)"
-            if seenNodeIds.insert(hid).inserted {
-                rawNodes.append(KnowledgeGraphNode(
-                    id: hid,
-                    shortLabel: "Harness: \(h.displayName)",
-                    title: h.displayName,
-                    subtitle: h.configDir,
-                    body: h.installed ? "Wired with FerroMemories MCP / Skill / Priming Hook." : "Source of stored memory atoms.",
-                    category: .harness,
-                    atomKind: nil,
-                    atomId: nil,
-                    filePath: nil,
-                    vaultId: "personal",
-                    ring: 1,
-                    stratumLayer: 0,
-                    commitOrder: 0.70,
-                    freshness: "fresh",
-                    weight: 0.75,
-                    tokenCost: 20,
-                    spherePos: Vec3D(x: 0, y: 0, z: 0)
-                ))
-            }
-            for atom in visibleAtoms where atom.harnessId == h.id {
-                addEdge(hid, atom.id, "captured")
-            }
-        }
-
-        // Apply category filter
-        var filtered = rawNodes
-        if graphFilter == "Atoms" {
-            filtered = rawNodes.filter { $0.category == .atom }
-        } else if graphFilter == "Code & Git" {
-            filtered = rawNodes.filter { $0.category == .file || $0.category == .errorSig || $0.category == .commit || $0.id == selectedGraphNodeId }
-        } else if graphFilter == "Drifted" {
-            filtered = rawNodes.filter { $0.freshness.contains("drifted") || $0.freshness == "orphaned" || $0.freshness == "aged" || $0.id == selectedGraphNodeId }
-        }
-
-        // Deterministic Fibonacci sphere positioning seeded by sorted node IDs (stable across refreshes!)
-        let sorted = filtered.sorted { $0.id < $1.id }
-        let n = max(1, sorted.count)
-        let goldenAngle = Double.pi * (3.0 - sqrt(5.0))
-        var positioned: [KnowledgeGraphNode] = []
-        positioned.reserveCapacity(sorted.count)
-
-        for (i, node) in sorted.enumerated() {
-            let y = n == 1 ? 0.0 : (1.0 - (Double(i) / Double(n - 1)) * 2.0) * 0.88
-            let radius = sqrt(max(0.0, 1.0 - y * y))
-            let hashShift = Double(Self.stableHash(node.id) % 100) * 0.0005
-            let theta = goldenAngle * Double(i) + hashShift
-            let layerScale: Double = node.category == .atom ? 0.82 : 0.94
-            let pos = Vec3D(x: cos(theta) * radius * layerScale, y: y * layerScale, z: sin(theta) * radius * layerScale)
-            positioned.append(KnowledgeGraphNode(
-                id: node.id,
-                shortLabel: node.shortLabel,
-                title: node.title,
-                subtitle: node.subtitle,
-                body: node.body,
-                category: node.category,
-                atomKind: node.atomKind,
-                atomId: node.atomId,
-                filePath: node.filePath,
-                vaultId: node.vaultId,
-                ring: node.ring,
-                stratumLayer: node.stratumLayer,
-                commitOrder: node.commitOrder,
-                freshness: node.freshness,
-                weight: node.weight,
-                tokenCost: node.tokenCost,
-                spherePos: pos
-            ))
-        }
-
-        let validIds = Set(positioned.map(\.id))
-        let validEdges = rawEdges.filter { validIds.contains($0.fromId) && validIds.contains($0.toId) }
-        return (positioned, validEdges)
-    }
-
-    func matchingGraphNodes(nodes: [KnowledgeGraphNode]) -> [KnowledgeGraphNode] {
-        let q = graphSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return [] }
-        let tokens = CodeTokenizer.tokenize(q)
-        let aliases = tokens.compactMap { CodeTokenizer.expandAlias($0) }
-        let allTerms = tokens + aliases
-        return nodes.compactMap { node -> (KnowledgeGraphNode, Int)? in
-            let hay = "\(node.shortLabel) \(node.title) \(node.subtitle) \(node.body) \(node.category.rawValue) \(node.vaultId) \(node.freshness)".lowercased()
-            var score = 0
-            for t in allTerms {
-                if node.shortLabel.lowercased().contains(t) { score += 5 }
-                if node.title.lowercased().contains(t) { score += 3 }
-                if hay.contains(t) { score += 1 }
-            }
-            return score > 0 ? (node, score) : nil
-        }
-        .sorted { $0.1 > $1.1 }
-        .map(\.0)
-    }
-
-    func shortestGraphPath(from startId: String, to goalId: String, edges: [KnowledgeGraphEdge]) -> [String] {
-        guard !startId.isEmpty, !goalId.isEmpty, startId != goalId else { return [] }
-        var adj: [String: [String]] = [:]
-        for e in edges {
-            adj[e.fromId, default: []].append(e.toId)
-            adj[e.toId, default: []].append(e.fromId)
-        }
-        var queue: [[String]] = [[startId]]
-        var visited: Set<String> = [startId]
-        while !queue.isEmpty {
-            let path = queue.removeFirst()
-            guard let cur = path.last else { continue }
-            for next in adj[cur] ?? [] {
-                if next == goalId { return path + [next] }
-                if visited.insert(next).inserted {
-                    queue.append(path + [next])
-                }
-            }
-        }
-        return []
-    }
-
-    func focusCameraOnNode(_ node: KnowledgeGraphNode) {
-        graphAutoOrbit = false
-        selectedGraphNodeId = node.id
-        let p = positionForNode(node, topology: graphTopology)
-        if abs(p.x) > 0.01 || abs(p.z) > 0.01 {
-            graphYaw = -atan2(p.x, max(0.25, p.z + 0.55)) * 0.65
-        }
-        graphPitch = max(-0.75, min(0.75, p.y * 0.45))
-    }
-
-    func applyGraphSearch(_ query: String, autoFocus: Bool = true) {
-        graphSearchQuery = query
-        let graph = buildKnowledgeGraph()
-        if autoFocus, let top = matchingGraphNodes(nodes: graph.nodes).first {
-            focusCameraOnNode(top)
-        }
-    }
-
-    func exportIlluminatedContextPack(nodes: [KnowledgeGraphNode], activeIds: Set<String>, budget: Int = 600) {
-        let chosen = nodes.filter { activeIds.contains($0.id) }.sorted { $0.weight > $1.weight }
-        var packed: [KnowledgeGraphNode] = []
-        var used = 16
-        for n in chosen {
-            if used + n.tokenCost <= budget {
-                used += n.tokenCost
-                packed.append(n)
-            }
-        }
-        let lines = packed.map { "- [\($0.category.rawValue) · \($0.freshness)] \($0.title): \($0.body)" }.joined(separator: "\n")
-        let payload = "# FerroMemories 3D Subgraph Context Pack (\(packed.count) nodes · \(used)/\(budget) tok · 0 truncated)\n\(lines)"
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(payload, forType: .string)
-        graphContextPackNotice = "Copied \(packed.count)-node Context Pack (\(used)/\(budget) tok · 0 truncated)"
-        statusBanner = graphContextPackNotice
-        recordAudit(command: "memories_briefing", detail: "Exported \(packed.count) connected nodes (\(used) tok)", ok: true)
-    }
-
-    func activatedNodeIds(center: String, edges: [KnowledgeGraphEdge], depth: Int) -> Set<String> {
-        guard !center.isEmpty else { return [] }
-        guard depth > 0 else { return [center] }
-        var visited: Set<String> = [center]
-        var frontier: Set<String> = [center]
-        for _ in 0..<depth {
-            var next: Set<String> = []
-            for e in edges {
-                if frontier.contains(e.fromId) && !visited.contains(e.toId) { next.insert(e.toId) }
-                if frontier.contains(e.toId) && !visited.contains(e.fromId) { next.insert(e.fromId) }
-            }
-            visited.formUnion(next)
-            frontier = next
-        }
-        return visited
     }
 
     // MARK: - Helpers

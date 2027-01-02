@@ -9,7 +9,7 @@ FerroMemories uses the zero-GC, zero-vtable, zero-Electron architecture shared b
 │                           Native OS Host Shell                               │
 │  macOS: SwiftUI 6 (M2)   |   Windows: WinUI 3 (M3)   |   Linux: GTK4 (M3)    │
 │  - Persistent Menu-Bar / System-Tray Brain HUD + customizable landing view   │
-│  - Interactive 2D/3D Knowledge Graph, Search, Vault Rule Simulator           │
+│  - Project Map, Search, Vault Rule Simulator                                 │
 │  - OS AI Embedder bridges (NaturalLanguage / CoreML / Ollama / Keychain)     │
 │  - 1:1 AI-native CLI (`ferro-memories`) & stdio JSON-RPC 2.0 MCP server      │
 └────────────────────────────────────┬─────────────────────────────────────────┘

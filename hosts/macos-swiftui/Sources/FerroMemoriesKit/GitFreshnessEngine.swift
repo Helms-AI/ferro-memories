@@ -88,6 +88,12 @@ public enum GitFreshnessEngine {
     }
 
     /// Fast non-spawning loose `.git/HEAD` read (never calls `Process.waitUntilExit()`).
+    /// The files that Git tracks, as paths from the top of the project.
+    public static func trackedFiles(repoRoot: URL) -> [String] {
+        guard let result = runGit(["ls-files", "-z"], in: repoRoot), result.status == 0 else { return [] }
+        return result.stdout.split(separator: "\0").map(String.init)
+    }
+
     public static func currentHeadCommitFast(repoRoot: URL? = nil) -> String? {
         let dir = (repoRoot ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).standardizedFileURL
         return readLooseHeadCommit(startingAt: dir)
