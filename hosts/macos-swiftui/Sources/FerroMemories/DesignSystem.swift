@@ -19,6 +19,21 @@ enum ThemeFonts {
     }
 }
 
+/// Themes name their fonts as a web font list, such as `"Syne", -apple-system, sans-serif`.
+enum FontList {
+    private static let systemNames: Set<String> = ["-apple-system", "blinkmacsystemfont", "system-ui", "sans-serif", "ui-sans-serif"]
+
+    /// The first font in the list that this Mac has. Nil means the system font.
+    static func family(in list: String, isInstalled: (String) -> Bool = { NSFont(name: $0, size: 12) != nil || !(NSFontManager.shared.availableMembers(ofFontFamily: $0) ?? []).isEmpty }) -> String? {
+        for entry in list.split(separator: ",") {
+            let name = entry.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"'")))
+            if systemNames.contains(name.lowercased()) { return nil }
+            if !name.isEmpty, isInstalled(name) { return name }
+        }
+        return nil
+    }
+}
+
 func ferroMemoriesIconImage() -> NSImage? {
     if let url = Bundle.module.url(forResource: "ferro-memories-icon-512", withExtension: "png") {
         return NSImage(contentsOf: url)
@@ -52,8 +67,8 @@ struct UiThemeStyle: Sendable, Equatable, Identifiable {
     let badgeRadius: CGFloat
     let inputRadius: CGFloat
     let spaceSm: CGFloat
-    private let fontDisplay: String
-    private let fontMono: String
+    private let fontDisplay: String?
+    private let fontMono: String?
     private let fontSans: String?
     private let durMedMs: Int
     let reducedMotion: Bool
@@ -64,6 +79,7 @@ struct UiThemeStyle: Sendable, Equatable, Identifiable {
 
     // Native colors keep the window usable even if the engine cannot initialize.
     init(from snapshot: FerroThemeSnapshot? = nil) {
+        ThemeFonts.registerBundledFonts()
         let tokens = snapshot?.tokens
         func color(_ key: KeyPath<FerroResolvedTokens, String>, _ fallback: Color) -> Color {
             tokens.map { Color(ferroHex: $0[keyPath: key]) } ?? fallback
@@ -91,9 +107,9 @@ struct UiThemeStyle: Sendable, Equatable, Identifiable {
         badgeRadius = CGFloat(tokens?.atomBadgeRadiusPx ?? 4)
         inputRadius = CGFloat(tokens?.atomInputRadiusPx ?? 4)
         spaceSm = CGFloat(tokens?.spaceSm ?? 8)
-        fontDisplay = tokens?.fontDisplay ?? "Syne"
-        fontMono = tokens?.fontMono ?? "IBM Plex Mono"
-        fontSans = tokens?.fontSans
+        fontDisplay = FontList.family(in: tokens?.fontDisplay ?? "Syne")
+        fontMono = FontList.family(in: tokens?.fontMono ?? "IBM Plex Mono")
+        fontSans = tokens.flatMap { FontList.family(in: $0.fontSans) }
         durMedMs = tokens?.durMedMs ?? 0
         reducedMotion = snapshot?.reducedMotion ?? true
     }
@@ -102,8 +118,12 @@ struct UiThemeStyle: Sendable, Equatable, Identifiable {
         (fontSans.map { Font.custom($0, size: size) } ?? .system(size: size)).weight(weight)
     }
 
-    func displayFont(_ size: CGFloat) -> Font { .custom(fontDisplay, size: size) }
-    func monoFont(_ size: CGFloat) -> Font { .custom(fontMono, size: size) }
+    func displayFont(_ size: CGFloat) -> Font {
+        (fontDisplay.map { Font.custom($0, size: size) } ?? .system(size: size)).weight(.bold)
+    }
+    func monoFont(_ size: CGFloat) -> Font {
+        fontMono.map { .custom($0, size: size) } ?? .system(size: size, design: .monospaced)
+    }
     func metricFont(_ size: CGFloat) -> Font { .system(size: size, weight: .bold).monospacedDigit() }
 }
 

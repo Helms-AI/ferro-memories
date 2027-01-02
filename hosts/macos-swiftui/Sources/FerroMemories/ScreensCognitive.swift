@@ -1,339 +1,9 @@
 import FerroMemoriesKit
 import SwiftUI
 
-// MARK: - 1. Brain Overview
+// MARK: - Home forms
 
-struct BrainOverviewView: View {
-    @Environment(\.uiTheme) private var theme
-    @Bindable var model: FerroMemoriesAppModel
-
-    var body: some View {
-        let st = model.status
-        let cue = model.primingCue
-        let visibleAtoms = model.visibleOverviewAtoms
-        let selectedAtom = visibleAtoms.first(where: { $0.id == model.selectedOverviewAtomId }) ?? visibleAtoms.first
-
-        VStack(spacing: 0) {
-            FerroSubbar {
-                HStack(spacing: 10) {
-                    let repoLabel = model.workingContext.branch.isEmpty
-                        ? model.repoDisplayName
-                        : "\(model.repoDisplayName) · \(model.workingContext.branch)"
-                    Text(repoLabel)
-                        .font(theme.monoFont(11.5))
-                        .foregroundStyle(theme.textSecondary)
-                        .lineLimit(1)
-                    FerroDropdown(
-                        selection: $model.overviewKindFilter,
-                        options: ["All", "FixPlaybook", "Decision", "Gotcha", "Architecture", "Preference", "OpenThread", "Drifted"],
-                        label: { $0 },
-                        prefix: "Filter",
-                        minWidth: 126,
-                        height: 26
-                    )
-                    if !model.statusBanner.isEmpty {
-                        Text(model.statusBanner)
-                            .font(theme.monoFont(11))
-                            .foregroundStyle(theme.success)
-                            .lineLimit(1)
-                    }
-                }
-            } trailing: {
-                HStack(spacing: 8) {
-                    FerroSecondaryButton("+ Remember Atom", height: 28) {
-                        model.showRememberSheet.toggle()
-                    }
-                    FerroPrimaryButton(title: "Run REM Sleep") {
-                        model.triggerRemSleep()
-                    }
-                }
-            }
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if model.showRememberSheet {
-                        RememberAtomPanel(model: model)
-                    }
-
-                    if let editId = model.editingAtomId {
-                        EditAtomPanel(model: model, atomId: editId)
-                    }
-
-                    if let supId = model.supersedingAtomId {
-                        SupersedeAtomPanel(model: model, oldAtomId: supId)
-                    }
-
-                    if let forgetId = model.pendingForgetAtomId {
-                        ForgetConfirmBanner(model: model, atomId: forgetId)
-                    }
-
-                    // 4 Cognitive Strata Health Deck (100% live counts, zero fake floors)
-                    HStack(spacing: 12) {
-                        FerroCard {
-                            HStack {
-                                Text("1 · WORKING MEMORY").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
-                                Spacer()
-                                FerroStatusDot(label: cue.cards.isEmpty ? "Idle" : "Live", color: cue.cards.isEmpty ? theme.textMuted : theme.success)
-                            }
-                            Text("\(cue.usedTokens) / 150 tok").font(theme.metricFont(20)).foregroundStyle(theme.textPrimary)
-                            let ctxLine = model.workingContext.activeFile.isEmpty
-                                ? model.repoDisplayName
-                                : "active: \(model.workingContext.activeFile)"
-                            Text(ctxLine)
-                                .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary).lineLimit(1)
-                        }
-                        FerroCard {
-                            HStack {
-                                Text("2 · HIPPOCAMPUS").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
-                                Spacer()
-                                FerroCategoryTag("Ring 0")
-                            }
-                            Text("\(st.episodesCount) turns").font(theme.metricFont(20)).foregroundStyle(theme.textPrimary)
-                            let latText = model.averageIngestLatencyMs.map { "\(Int($0.rounded())) ms avg" } ?? "no sync yet"
-                            Text("\(latText) · \(model.noiseStrippedTotal) noise lines folded")
-                                .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary).lineLimit(1)
-                        }
-                        FerroCard {
-                            HStack {
-                                Text("3 · NEOCORTEX GRAPH").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
-                                Spacer()
-                                FerroCategoryTag("\(st.freshCount) fresh", tint: st.freshCount > 0 ? theme.success : nil)
-                            }
-                            Text("\(st.atomsCount) atoms").font(theme.metricFont(20)).foregroundStyle(theme.textPrimary)
-                            Text("git-anchored · \(model.atoms.filter(\.pinned).count) pinned · decay-protected")
-                                .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary).lineLimit(1)
-                        }
-                        FerroCard {
-                            HStack {
-                                Text("4 · REM & AIRLOCK").font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
-                                Spacer()
-                                FerroStatusDot(
-                                    label: model.powerState.isOnACPower ? "AC Power" : "Battery",
-                                    color: model.powerState.isOnACPower ? theme.info : theme.warning
-                                )
-                            }
-                            Text("\(st.airlockPendingCount) staged").font(theme.metricFont(20)).foregroundStyle(theme.textPrimary)
-                            Text("\(st.redactionsApplied) secrets redacted · 0 leaked")
-                                .font(theme.monoFont(11)).foregroundStyle(theme.textSecondary).lineLimit(1)
-                        }
-                    }
-
-                    // Main 2-Column Workspace
-                    HStack(alignment: .top, spacing: 14) {
-                        FerroCard {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Neocortex High-Signal Atoms").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                    Text("Click any atom to inspect, edit, supersede, or graduate to Rulebook").font(.system(size: 11.5)).foregroundStyle(theme.textMuted)
-                                }
-                                Spacer()
-                                Text("\(visibleAtoms.count) shown").font(theme.monoFont(11)).foregroundStyle(theme.textMuted)
-                            }
-
-                            if visibleAtoms.isEmpty {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: "tray")
-                                            .font(.system(size: 20, weight: .light))
-                                            .foregroundStyle(theme.textMuted)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(model.atoms.isEmpty ? "No memories stored yet" : "No atoms match this filter")
-                                                .font(.system(size: 13.5, weight: .semibold))
-                                                .foregroundStyle(theme.textPrimary)
-                                            Text(model.atoms.isEmpty
-                                                 ? "Sync your local AI harness sessions or record a verified fix, decision, or gotcha."
-                                                 : "Try switching the filter to All or changing the Context Lens.")
-                                                .font(.system(size: 12))
-                                                .foregroundStyle(theme.textSecondary)
-                                        }
-                                    }
-                                    if model.atoms.isEmpty {
-                                        HStack(spacing: 8) {
-                                            FerroSecondaryButton(model.isSyncing ? "Syncing…" : "Sync Harness Sessions", highlighted: true, height: 28) {
-                                                model.syncHarnessesNow()
-                                            }
-                                            FerroQuietButton(title: "+ Remember Atom") {
-                                                model.showRememberSheet = true
-                                            }
-                                        }
-                                    }
-                                }
-                                .padding(16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(theme.elevated)
-                                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                            } else {
-                                VStack(spacing: 8) {
-                                    ForEach(visibleAtoms) { atom in
-                                        let isSelected = atom.id == selectedAtom?.id
-                                        Button {
-                                            model.selectedOverviewAtomId = atom.id
-                                        } label: {
-                                            VStack(alignment: .leading, spacing: 5) {
-                                                HStack(spacing: 8) {
-                                                    Text(atom.title)
-                                                        .font(.system(size: 12.5, weight: .semibold))
-                                                        .foregroundStyle(theme.textPrimary)
-                                                        .lineLimit(1)
-                                                    Spacer()
-                                                    FerroCategoryTag(atom.kind.rawValue)
-                                                    FerroStatusDot(
-                                                        label: atom.freshnessText,
-                                                        color: atom.freshness == .fresh ? theme.success : (atom.freshness == .drifted ? theme.warning : (atom.freshness == .aged ? theme.info : theme.danger))
-                                                    )
-                                                }
-                                                Text(atom.summary)
-                                                    .font(.system(size: 11.5))
-                                                    .foregroundStyle(theme.textSecondary)
-                                                    .lineLimit(2)
-                                                    .multilineTextAlignment(.leading)
-                                                HStack {
-                                                    let sha = atom.validAsOfCommit.isEmpty ? "unanchored" : String(atom.validAsOfCommit.prefix(7))
-                                                    Text("vault:\(atom.vaultId) · \(sha) · recalls \(atom.recallCount) · w=\(String(format: "%.2f", atom.synapticWeight))")
-                                                        .font(theme.monoFont(10.5))
-                                                        .foregroundStyle(theme.textMuted)
-                                                        .lineLimit(1)
-                                                    Spacer()
-                                                    FerroQuietButton(title: atom.pinned ? "Pinned" : "Pin", highlighted: atom.pinned) {
-                                                        model.togglePin(atom.id)
-                                                    }
-                                                    FerroQuietButton(title: "Edit") {
-                                                        model.beginEditAtom(atom)
-                                                    }
-                                                    FerroQuietButton(title: "Graduate") {
-                                                        model.graduateAtom(atom.id)
-                                                    }
-                                                }
-                                            }
-                                            .padding(10)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .background(theme.elevated)
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: theme.radiusSm)
-                                                    .strokeBorder(isSelected ? theme.accent : theme.borderSubtle, lineWidth: 1)
-                                            )
-                                            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                                            .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-
-                        // Right Rail
-                        VStack(spacing: 14) {
-                            FerroCard {
-                                HStack {
-                                    Text("1-Hop Priming Cue (SessionStart)").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                    Spacer()
-                                    FerroQuietButton(title: "Copy") { model.copyPrimingCueToClipboard() }
-                                }
-                                FerroScoreBar(label: "Token Cap", value: Double(cue.usedTokens) / 150.0, valueText: "\(cue.usedTokens)/150", color: cue.usedTokens <= 150 ? theme.success : theme.danger)
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text("[ferro-memories priming · repo=\(cue.repoSlug)]")
-                                        .font(theme.monoFont(10.5)).foregroundStyle(theme.info)
-                                    if cue.cards.isEmpty {
-                                        Text("No high-signal atoms matched current context yet.")
-                                            .font(theme.monoFont(10.5))
-                                            .foregroundStyle(theme.textMuted)
-                                    } else {
-                                        ForEach(Array(cue.cards.prefix(4).enumerated()), id: \.offset) { idx, card in
-                                            Text("\(idx + 1). \(card)")
-                                                .font(theme.monoFont(10.5))
-                                                .foregroundStyle(theme.textSecondary)
-                                                .lineLimit(2)
-                                        }
-                                    }
-                                }
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(theme.canvas)
-                                .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
-                                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                            }
-
-                            if let detail = selectedAtom {
-                                FerroCard {
-                                    HStack {
-                                        Text("Selected Atom Detail").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                        Spacer()
-                                        Text(detail.contentHash).font(theme.monoFont(10.5)).foregroundStyle(theme.textMuted)
-                                    }
-                                    Text(detail.body)
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(theme.textSecondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    if !detail.citedPaths.isEmpty {
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text("CITED FILES").font(theme.monoFont(10)).foregroundStyle(theme.textMuted)
-                                            ForEach(detail.citedPaths, id: \.self) { path in
-                                                HStack {
-                                                    Text(path).font(theme.monoFont(10.5)).foregroundStyle(theme.info).lineLimit(1)
-                                                    Spacer()
-                                                    FerroQuietButton(title: "Open File") {
-                                                        model.openCitedFile(path)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    HStack(spacing: 6) {
-                                        Text("Ring \(detail.ring.rawValue)").font(theme.monoFont(10.5)).foregroundStyle(theme.textSecondary)
-                                        Spacer()
-                                        FerroQuietButton(title: "Edit") { model.beginEditAtom(detail) }
-                                        FerroQuietButton(title: "Supersede") { model.beginSupersedeAtom(detail) }
-                                        FerroQuietButton(title: "Forget") { model.pendingForgetAtomId = detail.id }
-                                    }
-                                }
-                            }
-
-                            FerroCard {
-                                HStack {
-                                    Text("Git Freshness & Drift Monitor").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                                    Spacer()
-                                    FerroQuietButton(title: "Check Git Freshness") { model.checkGitFreshnessNow() }
-                                }
-                                let denom = Double(max(1, st.atomsCount))
-                                FerroScoreBar(label: "fresh", value: Double(st.freshCount) / denom, valueText: "\(st.freshCount)", color: theme.success)
-                                FerroScoreBar(label: "aged (>30d)", value: Double(st.agedCount) / denom, valueText: "\(st.agedCount)", color: theme.info)
-                                FerroScoreBar(label: "drifted", value: Double(st.driftedCount) / denom, valueText: "\(st.driftedCount)", color: theme.warning)
-                                FerroScoreBar(label: "orphaned", value: Double(st.orphanedCount) / denom, valueText: "\(st.orphanedCount)", color: theme.danger)
-
-                                if !model.graduatedPreview.isEmpty, let gid = model.graduatePreviewAtomId {
-                                    HStack {
-                                        Text("Canonical .rules/ Draft:").font(theme.monoFont(10.5)).foregroundStyle(theme.success)
-                                        Spacer()
-                                        FerroQuietButton(title: "Write to .rules/") {
-                                            model.writeGraduatedRuleToRepo(atomId: gid)
-                                        }
-                                    }
-                                    Text(model.graduatedPreview)
-                                        .font(theme.monoFont(10))
-                                        .foregroundStyle(theme.textSecondary)
-                                        .padding(8)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(theme.canvas)
-                                        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
-                                    if !model.graduateResultSummary.isEmpty {
-                                        Text(model.graduateResultSummary)
-                                            .font(theme.monoFont(10.5))
-                                            .foregroundStyle(theme.info)
-                                    }
-                                }
-                            }
-                        }
-                        .frame(width: 400)
-                    }
-                }
-                .padding(18)
-            }
-        }
-    }
-}
-
-private struct RememberAtomPanel: View {
+struct RememberAtomPanel: View {
     @Environment(\.uiTheme) private var theme
     @Bindable var model: FerroMemoriesAppModel
 
@@ -341,17 +11,17 @@ private struct RememberAtomPanel: View {
         FerroCard(highlighted: true) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Remember Typed Atom (GuardedPipeline Active)").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                    Text("Secrets are redacted fail-closed before storage; .env* paths are rejected at Layer 1.").font(.system(size: 11.5)).foregroundStyle(theme.textMuted)
+                    Text("Add a memory").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                    Text("Secrets are removed before it is saved. Memories that cite a .env file are refused.").font(.system(size: 11.5)).foregroundStyle(theme.textMuted)
                 }
                 Spacer()
-                FerroQuietButton(title: "Cancel") { model.showRememberSheet = false }
+                FerroQuietButton(title: "Cancel") { model.homeForm = nil }
             }
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Title").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    TextField("Concise memory title…", text: $model.rememberTitle)
+                    TextField("Short title…", text: $model.rememberTitle)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
                         .foregroundStyle(theme.textPrimary)
@@ -361,17 +31,17 @@ private struct RememberAtomPanel: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Kind").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    FerroDropdown(selection: $model.rememberKind, options: AtomKind.allCases, label: { $0.rawValue }, minWidth: 130, height: 30)
+                    FerroDropdown(selection: $model.rememberKind, options: AtomKind.allCases, label: { $0.displayName }, minWidth: 130, height: 30)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Trust Ring").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    FerroDropdown(selection: $model.rememberRing, options: TrustRing.allCases, label: { "Ring \($0.rawValue)" }, minWidth: 100, height: 30)
+                    Text("May be shared with").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    FerroDropdown(selection: $model.rememberRing, options: TrustRing.allCases, label: { $0.audience }, minWidth: 100, height: 30)
                 }
             }
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Distilled Takeaway").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    Text("What to remember").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                     TextField("Actionable fix or decision…", text: $model.rememberSummary)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12))
@@ -381,7 +51,7 @@ private struct RememberAtomPanel: View {
                         .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Cited Path").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    Text("File it is about").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                     TextField("Relative path…", text: $model.rememberPath)
                         .textFieldStyle(.plain)
                         .font(theme.monoFont(11.5))
@@ -392,7 +62,7 @@ private struct RememberAtomPanel: View {
                         .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Error Sig").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    Text("Error code").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                     TextField("Optional code…", text: $model.rememberErrorSig)
                         .textFieldStyle(.plain)
                         .font(theme.monoFont(11.5))
@@ -404,14 +74,14 @@ private struct RememberAtomPanel: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(" ").font(.system(size: 11))
-                    FerroSecondaryButton("Save Atom", highlighted: true, height: 30) { model.submitRememberAtom() }
+                    FerroSecondaryButton("Save memory", highlighted: true, height: 30) { model.submitRememberAtom() }
                 }
             }
         }
     }
 }
 
-private struct EditAtomPanel: View {
+struct EditAtomPanel: View {
     @Environment(\.uiTheme) private var theme
     @Bindable var model: FerroMemoriesAppModel
     let atomId: String
@@ -419,37 +89,37 @@ private struct EditAtomPanel: View {
     var body: some View {
         FerroCard(highlighted: true) {
             HStack {
-                Text("Edit Atom (\(atomId))").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                Text("Edit this memory").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
                 Spacer()
-                FerroQuietButton(title: "Cancel") { model.editingAtomId = nil }
+                FerroQuietButton(title: "Cancel") { model.homeForm = nil }
             }
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Title").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    TextField("Atom title…", text: $model.editTitle)
+                    TextField("Short title…", text: $model.editTitle)
                         .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(theme.textPrimary)
                         .padding(7).background(theme.canvas)
                         .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Kind").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    FerroDropdown(selection: $model.editKind, options: AtomKind.allCases, label: { $0.rawValue }, minWidth: 130, height: 30)
+                    FerroDropdown(selection: $model.editKind, options: AtomKind.allCases, label: { $0.displayName }, minWidth: 130, height: 30)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Ring").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    FerroDropdown(selection: $model.editRing, options: TrustRing.allCases, label: { "Ring \($0.rawValue)" }, minWidth: 100, height: 30)
+                    Text("May be shared with").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    FerroDropdown(selection: $model.editRing, options: TrustRing.allCases, label: { $0.audience }, minWidth: 100, height: 30)
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text("Summary").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                TextField("Distilled summary…", text: $model.editSummary)
+                Text("What to remember").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                TextField("What to remember…", text: $model.editSummary)
                     .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(theme.textPrimary)
                     .padding(7).background(theme.canvas)
                     .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
             }
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Cited Paths").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    Text("Files it is about").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
                     TextField("Comma-separated relative paths…", text: $model.editCitedPathsText)
                         .textFieldStyle(.plain).font(theme.monoFont(11.5)).foregroundStyle(theme.textPrimary)
                         .padding(7).background(theme.canvas)
@@ -464,14 +134,14 @@ private struct EditAtomPanel: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(" ").font(.system(size: 11))
-                    FerroSecondaryButton("Save Changes", highlighted: true, height: 30) { model.submitEditAtom() }
+                    FerroSecondaryButton("Save changes", highlighted: true, height: 30) { model.submitEditAtom() }
                 }
             }
         }
     }
 }
 
-private struct SupersedeAtomPanel: View {
+struct SupersedeAtomPanel: View {
     @Environment(\.uiTheme) private var theme
     @Bindable var model: FerroMemoriesAppModel
     let oldAtomId: String
@@ -479,51 +149,52 @@ private struct SupersedeAtomPanel: View {
     var body: some View {
         FerroCard(highlighted: true) {
             HStack {
-                Text("Supersede Atom (\(oldAtomId))").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                Text("Replace this memory").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.textPrimary)
                 Spacer()
-                FerroQuietButton(title: "Cancel") { model.supersedingAtomId = nil }
+                FerroQuietButton(title: "Cancel") { model.homeForm = nil }
             }
-            Text("Creates a replacement atom with a causal `supersedes` edge and marks the older atom orphaned.")
+            Text("Agents get the new memory first. The old one stays in the list, marked as replaced.")
                 .font(.system(size: 11.5)).foregroundStyle(theme.textMuted)
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Replacement Title").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    TextField("Updated takeaway title…", text: $model.supersedeTitle)
+                    Text("New title").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    TextField("Short title…", text: $model.supersedeTitle)
                         .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(theme.textPrimary)
                         .padding(7).background(theme.canvas)
                         .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Summary").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    TextField("Why this replaces older fact…", text: $model.supersedeSummary)
+                    Text("What to remember").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                    TextField("What is true now…", text: $model.supersedeSummary)
                         .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(theme.textPrimary)
                         .padding(7).background(theme.canvas)
                         .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Kind").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.textSecondary)
-                    FerroDropdown(selection: $model.supersedeKind, options: AtomKind.allCases, label: { $0.rawValue }, minWidth: 125, height: 30)
+                    FerroDropdown(selection: $model.supersedeKind, options: AtomKind.allCases, label: { $0.displayName }, minWidth: 125, height: 30)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(" ").font(.system(size: 11))
-                    FerroSecondaryButton("Supersede", highlighted: true, height: 30) { model.submitSupersedeAtom() }
+                    FerroSecondaryButton("Replace", highlighted: true, height: 30) { model.submitSupersedeAtom() }
                 }
             }
         }
     }
 }
 
-private struct ForgetConfirmBanner: View {
+struct ForgetConfirmBanner: View {
     @Environment(\.uiTheme) private var theme
     @Bindable var model: FerroMemoriesAppModel
     let atomId: String
 
     var body: some View {
         HStack {
-            FerroStatusDot(label: "Permanently delete atom \(atomId) from local SQLite store?", color: theme.danger)
+            Text("Forget “\(model.atoms.first { $0.id == atomId }?.title ?? atomId)”? This deletes it from this Mac.")
+                .font(theme.bodyFont(13, weight: .medium)).foregroundStyle(theme.textPrimary)
             Spacer()
-            FerroQuietButton(title: "Cancel") { model.pendingForgetAtomId = nil }
-            FerroSecondaryButton("Confirm Delete", highlighted: true, height: 26) { model.confirmForgetAtom() }
+            FerroQuietButton(title: "Cancel") { model.homeForm = nil }
+            FerroSecondaryButton("Forget it", highlighted: true, height: 26) { model.confirmForgetAtom() }
         }
         .padding(10)
         .background(theme.danger.opacity(0.12))

@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [0.2.0] - Unreleased
 
 ### Added
+- **Still correct** confirms a memory whose file changed. Saving an edit does the same.
 - The macOS app follows shared Ferro appearance and installed themes. Saved local choices stay in effect until you choose **Follow shared appearance** in Settings. The former Helms swatch uses Cobalt.
 - Separate `ferro-memories-knowledge` worker for Workshop discovery, lifecycle probes and scoped handoff. Reads require a qualified plugin identity and an independently authenticated ledger.
 - Standalone FerroScopedKnowledge dynamic library for injected, summary-only project reads, with pinned Harness SPI wire and behavior checks.
@@ -15,7 +16,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Injected `project-knowledge@0.1` provider for live authorized reads, cited cards, bounded expansion and non-learning replay.
 - Portable checks, independent review, source invalidation and replacement history for project knowledge. Existing records are preserved as observations.
 
+### Changed
+- The Overview screen of the macOS app starts with the memories that the next agent will get. Memories whose file changed or was deleted come first, each with its reason. One panel holds the chosen memory and its actions.
+- The app checks the open project against Git when it starts.
+
 ### Fixed
+- Looking at a memory in the app no longer counts as use by an agent, so it no longer raises the strength of that memory.
+- Themes show their own fonts and bold text again. The app read the theme's list of fonts as the name of one font.
+- Editing a memory also updates the longer text when it was the same as the summary.
+- The tabs no longer cover the Lens menu in a small window.
 - Pin `ferro.memories` as the Workshop owner for lifecycle probes, discovery and scoped reads. The offer and personal plugin retain `ferro-memories`.
 - A successful command or transcript label alone can no longer certify a failed check.
 

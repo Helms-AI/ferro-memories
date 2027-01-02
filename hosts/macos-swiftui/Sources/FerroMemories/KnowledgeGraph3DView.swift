@@ -183,7 +183,7 @@ struct KnowledgeGraph3DView: View {
                             }
                             FerroSecondaryButton("+ Remember Atom", height: 28) {
                                 model.selectPillar(.overview)
-                                model.showRememberSheet = true
+                                model.homeForm = .remember
                             }
                         }
                         .padding(.top, 4)
@@ -512,7 +512,7 @@ struct KnowledgeGraph3DView: View {
                                     // Inspector Actions (Pin / Edit / Supersede / Forget / Open File / Graduate)
                                     VStack(alignment: .leading, spacing: 6) {
                                         HStack(spacing: 6) {
-                                            if let aid = node.atomId, let atom = model.store.getAtom(id: aid) {
+                                            if let aid = node.atomId, let atom = model.store.atom(id: aid) {
                                                 FerroSecondaryButton(atom.pinned ? "Unpin" : "Pin", height: 26) { model.togglePin(aid) }
                                                 FerroSecondaryButton("Edit", height: 26) {
                                                     model.beginEditAtom(atom)
@@ -538,7 +538,7 @@ struct KnowledgeGraph3DView: View {
                                                     model.selectPillar(.overview)
                                                 }
                                                 FerroQuietButton(title: "Forget") {
-                                                    model.pendingForgetAtomId = aid
+                                                    model.homeForm = .forget(aid)
                                                     model.selectPillar(.overview)
                                                 }
                                             }

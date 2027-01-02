@@ -404,6 +404,12 @@ public final class BrainStore: @unchecked Sendable {
         try remember(rawAtom, repoRoot: repoRoot)
     }
 
+    /// Reads a memory without counting it as use. For screens; agents fetch with `getAtom`.
+    public func atom(id: String) -> MemoryAtom? {
+        lock.withLock { cache in cache.atomPos[id].map { cache.atoms[$0] } }
+    }
+
+    /// Fetches a memory for an agent: counts the use and raises its weight.
     public func getAtom(id: String) -> MemoryAtom? {
         let updated: MemoryAtom? = lock.withLock { cache in
             guard let idx = cache.atomPos[id] else { return nil }
@@ -415,6 +421,22 @@ public final class BrainStore: @unchecked Sendable {
         }
         if let updated {
             try? sqlite.upsertAtom(updated, notify: false)
+        }
+        return updated
+    }
+
+    /// Marks a memory as checked by a person at `headCommit`. Nil when it doesn't exist or a newer memory replaced it.
+    @discardableResult
+    public func confirmStillCorrect(id: String, headCommit: String) -> MemoryAtom? {
+        let updated: MemoryAtom? = lock.withLock { cache in
+            guard let idx = cache.atomPos[id], cache.atoms[idx].supersededBy == nil else { return nil }
+            cache.atoms[idx].freshness = .fresh
+            cache.atoms[idx].driftedFileCount = 0
+            if !headCommit.isEmpty { cache.atoms[idx].validAsOfCommit = headCommit }
+            return cache.atoms[idx]
+        }
+        if let updated {
+            try? sqlite.upsertAtom(updated, notify: true)
         }
         return updated
     }

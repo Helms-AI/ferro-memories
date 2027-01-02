@@ -44,10 +44,47 @@ final class ThemePresentationTests: XCTestCase {
             XCTAssertEqual(style.info, Color(ferroHex: resolved.tokens.info))
             XCTAssertEqual(style.radiusSm, CGFloat(resolved.tokens.radiusSm))
             XCTAssertEqual(style.spaceSm, CGFloat(resolved.tokens.spaceSm))
-            XCTAssertEqual(style.displayFont(18), .custom(resolved.tokens.fontDisplay, size: 18))
-            XCTAssertEqual(style.monoFont(11), .custom(resolved.tokens.fontMono, size: 11))
+            XCTAssertEqual(style.displayFont(18), .custom("Syne", size: 18).weight(.bold), "the first font of the theme's list")
+            XCTAssertEqual(style.monoFont(11), .custom("IBM Plex Mono", size: 11))
+            XCTAssertEqual(style.bodyFont(13, weight: .semibold), .system(size: 13).weight(.semibold))
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: files.home.path))
+    }
+
+    func testEveryTextOnTheHomeScreenIsReadableInEveryTheme() throws {
+        func light(_ hex: String) -> Double {
+            let value = UInt32(hex.dropFirst(), radix: 16) ?? 0
+            let parts = [16, 8, 0].map { shift -> Double in
+                let c = Double((value >> UInt32(shift)) & 0xFF) / 255
+                return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+        }
+        for id in FerroThemeResolver.builtInIDs {
+            let t = try FerroThemeResolver.shared.resolve(preferences: .init(theme: id, mode: .dark), system: .current).tokens
+            let pairs: [(String, String, String)] = [
+                ("title on a chosen row", t.textPrimary, t.bgElevated), ("summary on the list", t.textSecondary, t.bgCanvas),
+                ("summary on a chosen row", t.textSecondary, t.bgElevated), ("facts", t.textSecondary, t.bgSurface),
+                ("reason on the list", t.warning, t.bgCanvas), ("reason on a chosen row", t.warning, t.bgElevated),
+                ("cited file", t.info, t.bgSurface), ("main button", t.accentFg, t.accent),
+            ]
+            for (name, text, ground) in pairs {
+                let (a, b) = (light(text), light(ground))
+                let ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+                XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(id): \(name) is \(String(format: "%.2f", ratio)):1")
+            }
+        }
+    }
+
+    func testAFontListUsesTheFirstFontThisMacHas() {
+        let installed: Set<String> = ["Syne", "Menlo"]
+        func family(_ list: String) -> String? { FontList.family(in: list, isInstalled: installed.contains) }
+        XCTAssertEqual(family("\"Syne\", -apple-system, sans-serif"), "Syne")
+        XCTAssertEqual(family("'Missing Sans', Menlo, monospace"), "Menlo")
+        XCTAssertEqual(family("Syne"), "Syne")
+        XCTAssertNil(family("-apple-system, BlinkMacSystemFont, \"Segoe UI\", Menlo"), "the system font comes first")
+        XCTAssertNil(family("Missing Sans"))
+        XCTAssertNil(family(""))
     }
 
     func testMidnightThenLocalOverrideAndExplicitReturnToShared() throws {

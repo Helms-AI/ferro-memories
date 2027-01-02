@@ -166,7 +166,14 @@ final class FerroMemoriesAppModel {
     // Overview + Remember / Edit / Supersede / Forget Atom CRUD
     var overviewKindFilter: String = "All"
     var selectedOverviewAtomId: String?
-    var showRememberSheet: Bool = false
+    /// The form open on the home screen. One value, so two forms can never be open at once.
+    enum HomeForm: Equatable {
+        case remember
+        case edit(String)
+        case replace(String)
+        case forget(String)
+    }
+    var homeForm: HomeForm?
     var rememberTitle: String = ""
     var rememberSummary: String = ""
     var rememberKind: AtomKind = .fixPlaybook
@@ -176,10 +183,8 @@ final class FerroMemoriesAppModel {
     var rememberErrorSig: String = ""
 
     // Edit Atom State
-    var editingAtomId: String?
     var editTitle: String = ""
     var editSummary: String = ""
-    var editBody: String = ""
     var editKind: AtomKind = .fixPlaybook
     var editRing: TrustRing = .ring2Team
     var editVault: String = "helms-ai"
@@ -187,13 +192,11 @@ final class FerroMemoriesAppModel {
     var editErrorSig: String = ""
 
     // Supersede Atom State
-    var supersedingAtomId: String?
     var supersedeTitle: String = ""
     var supersedeSummary: String = ""
     var supersedeKind: AtomKind = .architecture
 
     // Forget Confirmation State
-    var pendingForgetAtomId: String?
 
     // Rulebook Graduation Confirmation State
     var graduateResultSummary: String = ""
@@ -367,7 +370,6 @@ final class FerroMemoriesAppModel {
         let initialSearch = brainStore.search(query: "", context: liveCtx, lens: brainStore.activeLens, budgetTokens: 600)
         self.searchResponse = initialSearch
         self.selectedHitId = initialSearch.hits.first?.id
-        self.selectedOverviewAtomId = brainStore.atoms.first?.id
         self.selectedAirlockHash = brainStore.airlockQueue.first?.atomHash
         self.liveIngestEvents = brainStore.ingestEvents(limit: 200)
         self.liveAuditEvents = Array(self.auditLogStore.tail(limit: 100).reversed())
@@ -451,6 +453,15 @@ final class FerroMemoriesAppModel {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled else { return }
             activeWatcher.startWatching()
+        }
+
+        // A memory whose file changed while the app was closed must not show as up to date
+        if let root = repoRootURL {
+            let brain = store
+            Task.detached(priority: .utility) { [weak self] in
+                guard GitFreshnessEngine.refreshGitFreshness(store: brain, repoRoot: root) != nil else { return }
+                await MainActor.run { [weak self] in self?.refreshFromStore() }
+            }
         }
 
         // Load help --llms from compiled CLI binary off the main thread
@@ -544,7 +555,6 @@ final class FerroMemoriesAppModel {
         liveAuditEvents = Array(auditLogStore.tail(limit: 100).reversed())
         storedPeers = store.peers()
         powerState = SystemPowerMonitor.currentState()
-        if selectedOverviewAtomId == nil { selectedOverviewAtomId = store.atoms.first?.id }
         if selectedAirlockHash == nil { selectedAirlockHash = store.airlockQueue.first?.atomHash }
         runSearch()
         syncCoreState()
@@ -664,7 +674,7 @@ final class FerroMemoriesAppModel {
         let text = "[ferro-memories priming · repo=\(cue.repoSlug) · \(cue.usedTokens)/150 tok]\n" + cue.cards.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        statusBanner = "Copied \(cue.usedTokens)-token priming cue"
+        statusBanner = "Briefing copied"
     }
 
     // MARK: - Atom CRUD (Remember, Edit, Supersede, Forget, Pin, Open File, Graduate)
@@ -695,8 +705,8 @@ final class FerroMemoriesAppModel {
             rememberSummary = ""
             rememberPath = ""
             rememberErrorSig = ""
-            showRememberSheet = false
-            statusBanner = "Stored \(stored.kind.rawValue) (\(stored.id))"
+            homeForm = nil
+            statusBanner = "Saved “\(stored.title)”"
             recordAudit(command: "memories_remember", atomId: stored.id, detail: stored.title, ok: true)
             refreshFromStore()
         } catch let err as GuardedPipelineError {
@@ -709,10 +719,9 @@ final class FerroMemoriesAppModel {
     }
 
     func beginEditAtom(_ atom: MemoryAtom) {
-        editingAtomId = atom.id
+        homeForm = .edit(atom.id)
         editTitle = atom.title
         editSummary = atom.summary
-        editBody = atom.body
         editKind = atom.kind
         editRing = atom.ring
         editVault = atom.vaultId
@@ -721,15 +730,13 @@ final class FerroMemoriesAppModel {
     }
 
     func submitEditAtom() {
-        guard let aid = editingAtomId, let existing = store.getAtom(id: aid) else { return }
+        guard case let .edit(aid) = homeForm, let existing = store.atom(id: aid) else { return }
         let paths = editCitedPathsText
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        var updated = existing
+        var updated = existing.edited(summary: editSummary.trimmingCharacters(in: .whitespacesAndNewlines))
         updated.title = editTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.summary = editSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.body = editBody.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.kind = editKind
         updated.ring = editRing
         updated.vaultId = editVault.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -737,8 +744,9 @@ final class FerroMemoriesAppModel {
         updated.errorSig = editErrorSig.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             _ = try store.updateAtom(updated, repoRoot: repoRootURL)
-            editingAtomId = nil
-            statusBanner = "Updated atom \(aid)"
+            store.confirmStillCorrect(id: aid, headCommit: headCommit(for: updated))
+            homeForm = nil
+            statusBanner = "Saved “\(updated.title)”"
             recordAudit(command: "memories_update", atomId: aid, detail: updated.title, ok: true)
             refreshFromStore()
         } catch let err as GuardedPipelineError {
@@ -750,14 +758,14 @@ final class FerroMemoriesAppModel {
     }
 
     func beginSupersedeAtom(_ atom: MemoryAtom) {
-        supersedingAtomId = atom.id
+        homeForm = .replace(atom.id)
         supersedeTitle = ""
         supersedeSummary = ""
         supersedeKind = atom.kind
     }
 
     func submitSupersedeAtom() {
-        guard let oldId = supersedingAtomId, let oldAtom = store.getAtom(id: oldId) else { return }
+        guard case let .replace(oldId) = homeForm, let oldAtom = store.atom(id: oldId) else { return }
         let cleanTitle = supersedeTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty else { return }
         let head = GitFreshnessEngine.currentHeadCommit(repoRoot: repoRootURL) ?? ""
@@ -777,10 +785,10 @@ final class FerroMemoriesAppModel {
         do {
             let stored = try store.supersede(oldId: oldId, with: replacement)
             try? store.upsertGraphEdge(GraphEdge(fromId: stored.id, toId: oldId, relation: "supersedes"))
-            supersedingAtomId = nil
+            homeForm = nil
             selectedOverviewAtomId = stored.id
             selectedGraphNodeId = stored.id
-            statusBanner = "Superseded \(oldId) -> \(stored.id)"
+            statusBanner = "Replaced with “\(stored.title)”"
             recordAudit(command: "memories_supersede", atomId: stored.id, detail: "Superseded \(oldId)", ok: true)
             refreshFromStore()
         } catch {
@@ -790,16 +798,29 @@ final class FerroMemoriesAppModel {
     }
 
     func confirmForgetAtom() {
-        guard let aid = pendingForgetAtomId else { return }
+        guard case let .forget(aid) = homeForm else { return }
         let removed = store.forget(id: aid)
-        pendingForgetAtomId = nil
+        homeForm = nil
         if removed {
-            if selectedOverviewAtomId == aid { selectedOverviewAtomId = store.atoms.first?.id }
+            if selectedOverviewAtomId == aid { selectedOverviewAtomId = nil }
             if selectedGraphNodeId == aid { selectedGraphNodeId = "" }
-            statusBanner = "Deleted atom \(aid)"
+            statusBanner = "Forgotten"
             recordAudit(command: "memories_forget", atomId: aid, detail: "Deleted local atom", ok: true)
             refreshFromStore()
         }
+    }
+
+    /// The open project's commit, or nothing when the memory belongs to another project.
+    private func headCommit(for atom: MemoryAtom) -> String {
+        guard atom.repoSlug.isEmpty || atom.repoSlug == workingContext.repoSlug else { return "" }
+        return GitFreshnessEngine.currentHeadCommit(repoRoot: repoRootURL) ?? ""
+    }
+
+    func confirmStillCorrect(_ atom: MemoryAtom) {
+        guard store.confirmStillCorrect(id: atom.id, headCommit: headCommit(for: atom)) != nil else { return }
+        statusBanner = "Marked “\(atom.title)” as still correct"
+        recordAudit(command: "memories_confirm", atomId: atom.id, detail: atom.title, ok: true)
+        refreshFromStore()
     }
 
     func togglePin(_ atomId: String) {
@@ -833,13 +854,13 @@ final class FerroMemoriesAppModel {
             graduatedPreview = md
             graduatePreviewAtomId = atomId
             graduateResultSummary = ""
-            statusBanner = "Drafted canonical .rules/ rule for \(atomId)"
+            statusBanner = "Draft rule ready"
             recordAudit(command: "memories_graduate", atomId: atomId, detail: "Drafted preview", ok: true)
         }
     }
 
     func writeGraduatedRuleToRepo(atomId: String) {
-        guard let atom = store.getAtom(id: atomId) else { return }
+        guard let atom = store.atom(id: atomId) else { return }
         guard let repo = repoRootURL else {
             graduateResultSummary = "Open inside a Git repository to write .rules/graduated-*.md"
             return
@@ -875,7 +896,7 @@ final class FerroMemoriesAppModel {
         }
         workingContext = GitFreshnessEngine.detectLiveWorkingContext(repoRoot: repo)
         if let info = GitFreshnessEngine.refreshGitFreshness(store: store, repoRoot: repo) {
-            statusBanner = "Checked Git freshness @ \(info.headCommit.prefix(7)) (\(info.branch))"
+            statusBanner = "Checked against Git at \(info.headCommit.prefix(7))"
             recordAudit(command: "memories_freshness", detail: "HEAD \(info.headCommit.prefix(7)) · \(info.dirtyPaths.count) dirty", ok: true)
         } else {
             statusBanner = "Unable to inspect Git repository at \(repo.path)"
