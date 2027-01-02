@@ -9,8 +9,8 @@
 - **Signature Signal:** Precision recessed **`#dc2626`** crimson neural synapse nodes & circuit filaments glowing inside the beveled steel body of the `F`—visually distinguishing cognitive memory from `FerroDisk`'s storage prism and `FerroCapture`'s optical viewfinder/tally.
 
 Reference sibling icons (read-only):
-- `/Users/ryan/GitHub/ryanhelms/MangoDisk/ferro-app/macos-swiftui/Sources/FerroDisk/Resources/ferro-icon-512.png`
-- `/Users/ryan/GitHub/helms-ai/ferro-capture/branding/ferro-capture-icon-512.png`
+- `MangoDisk/ferro-app/macos-swiftui/Sources/FerroDisk/Resources/ferro-icon-512.png`
+- `ferro-capture/branding/ferro-capture-icon-512.png`
 
 ## 2. Promoted App Icon & Concept Gallery
 

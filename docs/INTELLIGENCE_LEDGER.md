@@ -88,7 +88,7 @@ Snapshot of `~/.ferro-memories/brain.db` **before** running Iteration 1 hygiene/
 
 ### Next Bottleneck (Iteration 3)
 1. **Desktop UI (`FerroCoreBridge.swift` + `ScreensCognitive.swift`):** Capture UI `usage_signals` (selection, copy, open-file, search refinements), add Anti-AI-Slop **Helpful / Noise** feedback buttons on Overview/Search inspectors, and add a compact **Adaptive Engine & Quarantine Hygiene** card in **Activity & Sleep** (active policy revision, Freeze/Auto-Tune toggle, Run Self-Tune, 1-click Rollback, WAL Maintenance, and Quarantine review: Restore / Prune).
-2. **Build, Notarize, Reinstall, Relaunch & Live Verification:** Rebuild (`sh scripts/bundle-macos.sh`), notarize (`sh scripts/package-dmg.sh --skip-bundle --require-notary`), atomically reinstall `/Users/ryan/.local/bin/ferro-memories`, replace `/Applications/FerroMemories.app`, restart LaunchAgent, run live `tune maintenance` + `hygiene audit`/`quarantine` on `~/.ferro-memories/brain.db` (reducing WAL bloat and quarantining the pre-existing noise artifacts reversibly!), and verify visually via `ferro-desktop` screenshots.
+2. **Build, Notarize, Reinstall, Relaunch & Live Verification:** Rebuild (`sh scripts/bundle-macos.sh`), notarize (`sh scripts/package-dmg.sh --skip-bundle --require-notary`), atomically reinstall `~/.local/bin/ferro-memories`, replace `/Applications/FerroMemories.app`, restart LaunchAgent, run live `tune maintenance` + `hygiene audit`/`quarantine` on `~/.ferro-memories/brain.db` (reducing WAL bloat and quarantining the pre-existing noise artifacts reversibly!), and verify visually via `ferro-desktop` screenshots.
 
 ---
 

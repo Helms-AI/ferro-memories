@@ -54,7 +54,7 @@ Every atom targeting Ring 1, Ring 2, or Ring 3 MUST clear three ordered fail-clo
    - Runs `GuardedPipeline` + `RedactorChain` across `title`, `summary`, `body`, `cited_paths`, and `error_sig`.
    - Any secret hit (`AKIA*`, `ghp_`, `sk-`, JWT, PEM, `.env` path) either hard-blocks egress (`E_SECRET_BLOCKED`) or quarantines to `DeadLetterSink`.
 2. **Gate 2 — Path & Username Generalizer:**
-   - Rewrites absolute machine paths (`/Users/ryan/GitHub/helms-ai/repo/src/a.ferro`, `C:\Users\alice\...`, `/home/dev/...`) to repo-relative canonical paths (`src/a.ferro`) and strips hostnames, local IPs, and OS usernames.
+   - Rewrites absolute machine paths (`/Users/alice/repo/src/a.ferro`, `C:\Users\alice\...`, `/home/dev/...`) to repo-relative canonical paths (`src/a.ferro`) and strips hostnames, local IPs, and OS usernames.
 3. **Gate 3 — Human Approval Policy (Daily Sleep Review Default):**
    - **Default (`DailyReview`):** Candidates wait in the **Synapse Outbound Airlock** queue until reviewed and approved in the **Daily Sleep Review** (Desktop UI, Tray HUD, or `ferro-memories synapse approve`).
    - **Opt-In Auto-Share (`AutoVerifiedFix`):** Explicitly enabled per-rule only for verified `FixPlaybook` atoms tied to an already-pushed Git commit hash (`valid_as_of_commit` present on remote).
