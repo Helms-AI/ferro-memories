@@ -5,6 +5,9 @@
   "slug": "ferro-memories",
   "bundle_id": "ai.helms.ferromemories",
   "data_folder": "FerroMemories",
+  "data_paths": [
+    { "normal": "~/.ferro-memories", "preview": "~/Library/Application Support/{data_folder}" }
+  ],
   "plugin": "plugin",
   "app": {
     "executable": "FerroMemories",
