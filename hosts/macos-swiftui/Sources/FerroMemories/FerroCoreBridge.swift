@@ -187,6 +187,11 @@ final class FerroMemoriesAppModel {
     private(set) var searchMatches: [SearchHit] = []
     /// How many more memories match outside the chosen lens.
     private(set) var searchElsewhere = 0
+    /// Whether Apple's model still looks for memories with the same meaning.
+    private(set) var isLookingForMeaning = false
+    private let meaningSearch = MeaningSearch.onThisMac()
+    private var meaningTask: Task<Void, Never>?
+    private var meaningAnswer: (asked: MeaningQuestion, response: SearchResponse)?
 
     // Activity & REM Sleep (Live from SQLite `ingest_events`)
     var sleepSchedule: String = "Idle on AC (Recommended)" {
@@ -702,6 +707,39 @@ final class FerroMemoriesAppModel {
 
     // MARK: - Search & Priming Cue
 
+    private struct MeaningQuestion: Equatable {
+        let query: String
+        let lens: ContextLens
+        let vault: String
+        let budget: Int
+        let atoms: [MemoryAtom]
+    }
+
+    /// Shows the word matches at once. The memories with the same meaning follow when the person stops typing.
+    private func addMeaning(vault: String) {
+        meaningTask?.cancel()
+        isLookingForMeaning = false
+        guard let meaningSearch, MeaningSearch.isQuestion(searchQuery) else { return }
+        let asked = MeaningQuestion(query: searchQuery, lens: activeLens, vault: vault, budget: Int(budgetTokensDouble), atoms: atoms)
+        if let meaningAnswer, meaningAnswer.asked == asked {
+            searchResponse = meaningAnswer.response
+            return
+        }
+        isLookingForMeaning = true
+        let store = store, context = workingContext
+        meaningTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            let response = await meaningSearch.search(
+                store, query: asked.query, context: context, lens: asked.lens, activeVault: asked.vault, budgetTokens: asked.budget
+            )
+            guard let self, !Task.isCancelled else { return }
+            self.meaningAnswer = (asked, response)
+            self.searchResponse = response
+            self.isLookingForMeaning = false
+        }
+    }
+
     func runSearch() {
         let vault = lensVault
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -732,6 +770,7 @@ final class FerroMemoriesAppModel {
         }
         // An isolated vault stays apart, so nothing outside it is counted or offered.
         searchElsewhere = searchMatches.isEmpty && activeLens != .isolated ? matches(.auto).count : 0
+        addMeaning(vault: vault)
     }
 
     func openInOverview(_ atom: MemoryAtom) {

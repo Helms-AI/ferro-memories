@@ -10,7 +10,8 @@ struct SearchScreen: View {
     var body: some View {
         let shown = SearchPresentation(
             question: model.searchQuery, given: model.searchResponse.hits, budget: Int(model.budgetTokensDouble),
-            matches: model.searchMatches, elsewhere: model.searchElsewhere, selectedID: model.selectedHitId
+            matches: model.searchMatches, elsewhere: model.searchElsewhere, selectedID: model.selectedHitId,
+            isLooking: model.isLookingForMeaning
         )
         VStack(spacing: 0) {
             QuestionBand(model: model, shown: shown)
