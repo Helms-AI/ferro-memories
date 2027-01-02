@@ -429,7 +429,8 @@ final class ProductionStorageTests: XCTestCase {
         XCTAssertEqual(count1, 7)
 
         XCTAssertEqual(store.episodes.count, 7)
-        XCTAssertTrue(store.atoms.isEmpty)
+        XCTAssertTrue(store.atoms.allSatisfy { $0.trustTier == .observed })
+        XCTAssertFalse(store.episodes.contains(where: \.verifiedFix))
         // The check adapter supplies independent receipts. The transcript alone never certifies success.
         let checks = [("G004", "plugger.lock"), ("ERR_TIMEOUT", "Sources/Net.swift"), ("E_LINK_FAIL", "Package.swift")]
         for (signature, path) in checks {
@@ -443,7 +444,7 @@ final class ProductionStorageTests: XCTestCase {
                                        errorSig: episode.errorSig, citedPath: path, evidence: evidence)
             XCTAssertEqual(store.ingestSession([checked], headCommit: "r1").atomsPromoted, 1)
         }
-        let fixes = store.atoms.filter { $0.kind == .fixPlaybook }
+        let fixes = store.atoms.filter { $0.kind == .fixPlaybook && $0.trustTier == .selfAuthored }
         XCTAssertEqual(fixes.count, 3)
         XCTAssertTrue(fixes.contains(where: { $0.errorSig == "G004" && $0.citedPaths.contains("plugger.lock") }))
         XCTAssertTrue(fixes.contains(where: { $0.errorSig == "ERR_TIMEOUT" && $0.citedPaths.contains("Sources/Net.swift") }))
@@ -744,5 +745,230 @@ final class ProductionStorageTests: XCTestCase {
         XCTAssertEqual(store.getSecret(account: acct), "synthetic_test_val_1234")
         store.deleteSecret(account: acct)
         XCTAssertFalse(store.hasSecret(account: acct))
+    }
+
+    func testCodexV180PayloadUnwrappingAndRepoSlugExtraction() {
+        let lines = [
+            #"{"type":"session_meta","payload":{"cwd":"/Users/dev/GitHub/Helms-AI/ferro-memories","git":{"repository_url":"https://github.com/Helms-AI/ferro-memories.git","branch":"develop"}}}"#,
+            #"{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"System instruction developer noise"}]}}"#,
+            #"{"type":"response_item","payload":{"type":"reasoning","summary":[{"text":"internal thought"}]}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"command\":\"swift test --package-path hosts/macos-swiftui\"}"}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call_output","output":[{"type":"input_text","text":"Process exited with code 1\nerror: G004 digest mismatch in plugger.lock"}]}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call_output","output":[{"type":"input_text","text":"Process exited with code 0\nExecuted 34 tests, with 0 failures"}]}}"#,
+        ]
+        let turns = HarnessWatcherService.extractTurns(fromLines: lines, harnessId: "codex", repoSlug: "")
+        let fixes = turns.filter(\.teaches)
+        XCTAssertFalse(turns.contains(where: \.verifiedFix))
+        XCTAssertEqual(fixes.count, 1)
+        XCTAssertEqual(fixes[0].repoSlug, "Helms-AI/ferro-memories")
+        XCTAssertEqual(fixes[0].errorSig, "G004")
+        XCTAssertEqual(fixes[0].citedPath, "plugger.lock")
+        XCTAssertFalse(turns.contains(where: { $0.rawOutput.contains("System instruction developer noise") }))
+        XCTAssertFalse(turns.contains(where: { $0.rawOutput.contains("internal thought") }))
+
+        // Codex exec_command boilerplate must be stripped from promoted FixPlaybooks
+        let noisyCodex = [
+            #"{"type":"session_meta","payload":{"cwd":"/Users/dev/GitHub/Helms-AI/workshop"}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call_output","output":[{"type":"input_text","text":"Script completed Wall time 5.1 seconds Output: {\"chunk_id\":\"aa05\",\"output\":\"Process exited with code 1\nFAIL internal/mcp/resources.go\"}"}]}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call_output","output":[{"type":"input_text","text":"Script completed Wall time 1.2 seconds Output: Warning: truncated output (original token count: 826) Total output lines: 87\nPASS internal/mcp/resources.go"}]}}"#,
+        ]
+        let cleanTurns = HarnessWatcherService.extractTurns(fromLines: noisyCodex, harnessId: "codex", repoSlug: "")
+        let cleanFixes = cleanTurns.filter(\.teaches)
+        XCTAssertEqual(cleanFixes.count, 1)
+        XCTAssertFalse(cleanFixes[0].title.contains("Script completed"))
+        XCTAssertFalse(cleanFixes[0].title.contains("chunk_id"))
+        XCTAssertTrue(cleanFixes[0].title.contains("internal/mcp/resources.go"))
+    }
+
+    func testClaudeSettingsHookAndOpenCodeServersV2InstallUninstall() throws {
+        let tmpHome = try makeTempDir("fm_harness_hooks")
+        defer { try? FileManager.default.removeItem(at: tmpHome) }
+
+        // Pre-seed Claude settings.json with an existing SessionStart hook
+        let claudeDir = tmpHome.appendingPathComponent(".claude")
+        try FileManager.default.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+        let settingsURL = claudeDir.appendingPathComponent("settings.json")
+        let initialSettings = #"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo existing-hook"}]}]}}"#
+        try Data(initialSettings.utf8).write(to: settingsURL)
+
+        let opts = HarnessInstallOptions(
+            includeMcp: true,
+            includeSkill: true,
+            includePrimingHook: true,
+            serverCommand: "/Users/test/.local/bin/ferro-memories",
+            homeDirectory: tmpHome
+        )
+        _ = try HarnessInstaller.install(harnessId: "claude", options: opts)
+        _ = try HarnessInstaller.install(harnessId: "claude", options: opts) // idempotent
+
+        let settingsAfter = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any])
+        let hooks = try XCTUnwrap(settingsAfter["hooks"] as? [String: Any])
+        let sessionStart = try XCTUnwrap(hooks["SessionStart"] as? [[String: Any]])
+        XCTAssertEqual(sessionStart.count, 2) // existing + ferro-memories (not duplicated!)
+
+        // Uninstall removes ferro-memories hook while preserving existing hook
+        _ = try HarnessInstaller.uninstall(harnessId: "claude", homeDirectory: tmpHome)
+        let settingsUninstalled = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any])
+        let sessionAfterUninstall = try XCTUnwrap((settingsUninstalled["hooks"] as? [String: Any])?["SessionStart"] as? [[String: Any]])
+        XCTAssertEqual(sessionAfterUninstall.count, 1)
+
+        // OpenCode v2.2.5 writes under mcp.servers.<name>
+        _ = try HarnessInstaller.install(harnessId: "opencode", options: opts)
+        XCTAssertTrue(HarnessInstaller.isInstalled(harnessId: "opencode", homeDirectory: tmpHome))
+        let ocURL = tmpHome.appendingPathComponent(".config/opencode/opencode.json")
+        let ocObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: ocURL)) as? [String: Any])
+        let ocMcp = try XCTUnwrap(ocObj["mcp"] as? [String: Any])
+        let ocServers = try XCTUnwrap(ocMcp["servers"] as? [String: Any])
+        XCTAssertNotNil(ocServers["ferro-memories"])
+        _ = try HarnessInstaller.uninstall(harnessId: "opencode", homeDirectory: tmpHome)
+        XCTAssertFalse(HarnessInstaller.isInstalled(harnessId: "opencode", homeDirectory: tmpHome))
+    }
+
+    // MARK: - Real-Time UI Update Gaps (FSEvents + Post-Init Watcher + Audit Notifications + REM Sleep Callback)
+
+    func testFSEventsWatcherDetectsNewlyCreatedNestedSubdirectoryAndFiresOnSyncComplete() throws {
+        let dir = try makeTempDir("fm_fsevents_nested")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let watchRoot = dir.appendingPathComponent("codex/sessions", isDirectory: true)
+        try FileManager.default.createDirectory(at: watchRoot, withIntermediateDirectories: true)
+
+        let dbURL = dir.appendingPathComponent("brain.db")
+        let store = BrainStore(persistenceURL: dbURL)
+
+        let watcher = HarnessDirectoryWatcher(
+            store: store,
+            roots: [HarnessWatchRoot(harnessId: "codex", rootURL: watchRoot)],
+            maxFilesPerPass: 25,
+            maxBytesPerFile: 256 * 1024
+        )
+
+        final class SyncState: @unchecked Sendable {
+            private let lock = NSLock()
+            var totalLines = 0
+            var calls = 0
+            var firstExp: XCTestExpectation?
+            var secondExp: XCTestExpectation?
+            func record(_ count: Int) {
+                lock.lock()
+                defer { lock.unlock() }
+                totalLines += count
+                calls += 1
+                if calls == 1 {
+                    firstExp?.fulfill()
+                    firstExp = nil
+                } else if calls >= 2 {
+                    secondExp?.fulfill()
+                    secondExp = nil
+                }
+            }
+        }
+        let state = SyncState()
+        let firstExp = expectation(description: "first FSEvents sync completes")
+        let secondExp = expectation(description: "incremental append FSEvents sync completes")
+        state.firstExp = firstExp
+        state.secondExp = secondExp
+
+        watcher.setOnSyncComplete { count in
+            state.record(count)
+        }
+
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        watcher.startWatching()
+        let startMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
+        XCTAssertLessThan(startMs, 50.0)
+        XCTAssertTrue(watcher.isWatching)
+
+        // Create a brand-new nested directory AFTER watching has started.
+        let nestedDir = watchRoot.appendingPathComponent("2026/12/31/nested-repo", isDirectory: true)
+        try FileManager.default.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+
+        let transcript = nestedDir.appendingPathComponent("rollout.jsonl")
+        let initialLines = [
+            #"{"type":"session_meta","payload":{"cwd":"/Users/dev/GitHub/Helms-AI/ferro-memories"}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"command\":\"ferro test .\"}"}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call_output","output":[{"type":"input_text","text":"Process exited with code 1\nerror: G004 digest mismatch in plugger.lock"}]}}"#,
+            #"{"type":"response_item","payload":{"type":"function_call_output","output":[{"type":"input_text","text":"Process exited with code 0\nVERIFIED FIX plugger.lock"}]}}"#,
+        ].joined(separator: "\n") + "\n"
+        try initialLines.write(to: transcript, atomically: true, encoding: .utf8)
+
+        wait(for: [firstExp], timeout: 5.0)
+        XCTAssertGreaterThan(state.totalLines, 0)
+        XCTAssertTrue(store.atoms.contains(where: { $0.kind == .fixPlaybook && $0.errorSig == "G004" }))
+        XCTAssertFalse(store.ingestEvents().isEmpty)
+
+        // Append one more JSONL line and verify live incremental detection.
+        let appendLine = #"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Follow-up verified note after patch"}]}}"# + "\n"
+        let handle = try FileHandle(forWritingTo: transcript)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(appendLine.utf8))
+        try handle.close()
+
+        wait(for: [secondExp], timeout: 5.0)
+        XCTAssertGreaterThanOrEqual(state.calls, 2)
+
+        watcher.stopWatching()
+        XCTAssertFalse(watcher.isWatching)
+    }
+
+    func testAuditLogStorePostsAndObservesCrossProcessNotification() throws {
+        let dir = try makeTempDir("fm_audit_notify")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let auditURL = dir.appendingPathComponent("audit.jsonl")
+        let reader = AuditLogStore(fileURL: auditURL, postsNotifications: true)
+        let writer = AuditLogStore(fileURL: auditURL, postsNotifications: true)
+        let silentWriter = AuditLogStore(fileURL: auditURL, postsNotifications: false)
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func inc() { lock.lock(); value += 1; lock.unlock() }
+            func get() -> Int { lock.lock(); defer { lock.unlock() }; return value }
+        }
+        let counter = Counter()
+        let notifyExp = expectation(description: "audit notification delivered")
+        notifyExp.assertForOverFulfill = false
+
+        let token = reader.observeChanges {
+            counter.inc()
+            notifyExp.fulfill()
+        }
+        defer { token.cancel() }
+
+        // Silent writer must not post cross-process notification.
+        silentWriter.append(AuditEvent(command: "silent_op", harness: "cli", detail: "no notify", ok: true, latencyMs: 0.2))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertEqual(counter.get(), 0)
+
+        // Notifying writer must fire observer.
+        writer.append(AuditEvent(command: "memories_status", harness: "cli", detail: "read-only status", ok: true, latencyMs: 0.4))
+        wait(for: [notifyExp], timeout: 3.0)
+        XCTAssertEqual(reader.tail(limit: 1).first?.command, "memories_status")
+    }
+
+    func testRemSleepSchedulerNotifiesOnRunComplete() async throws {
+        let dir = try makeTempDir("fm_rem_notify")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = BrainStore(persistenceURL: dir.appendingPathComponent("brain.db"))
+        let scheduler = RemSleepScheduler(idleThresholdSeconds: 0, pollIntervalSeconds: 60)
+        let exp = expectation(description: "rem sleep run completion callback")
+        exp.assertForOverFulfill = false
+
+        await scheduler.start(
+            store: store,
+            modeProvider: { .deterministicOnly },
+            llmIdProvider: { "deterministic-only" },
+            autoPruneProvider: { false },
+            stageAirlockProvider: { false },
+            onRunComplete: { record in
+                if record.scheduleMode == SleepScheduleMode.deterministicOnly.rawValue {
+                    exp.fulfill()
+                }
+            }
+        )
+        await fulfillment(of: [exp], timeout: 3.0)
+        await scheduler.stop()
     }
 }

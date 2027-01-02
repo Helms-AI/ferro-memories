@@ -11,6 +11,7 @@ public enum FerroMemoriesConstants {
     public static let harnessDiscoveryContractId: String = "@ferro/harness-discovery@1"
     public static let dbChangedNotification: String = "ai.helms.ferromemories.dbchanged"
     public static let prefsChangedNotification: String = "ai.helms.ferromemories.prefschanged"
+    public static let auditChangedNotification: String = "ai.helms.ferromemories.auditchanged"
 }
 
 public enum AtomKind: String, Codable, Sendable, CaseIterable, Identifiable {
@@ -79,6 +80,8 @@ public enum TrustTier: String, Codable, Sendable, CaseIterable {
     case codeowners = "codeowners"
     case corroborated = "corroborated"
     case singlePeer = "peer"
+    /// Read from a session log. Nobody confirmed it.
+    case observed = "observed"
     case externalPack = "external_pack"
 
     public var weight: Double {
@@ -87,8 +90,16 @@ public enum TrustTier: String, Codable, Sendable, CaseIterable {
         case .codeowners: return 0.90
         case .corroborated: return 0.82
         case .singlePeer: return 0.68
+        case .observed: return 0.60
         case .externalPack: return 0.55
         }
+    }
+
+    /// A newer version may have saved a level this one doesn't know. It must never count as written by the person.
+    public init(stored: String) { self = TrustTier(rawValue: stored) ?? .observed }
+
+    public init(from decoder: Decoder) throws {
+        self.init(stored: try decoder.singleValueContainer().decode(String.self))
     }
 }
 
@@ -254,6 +265,8 @@ public struct EpisodicTurn: Codable, Sendable, Equatable, Identifiable {
     public let rawOutput: String
     public let evidence: FixEvidence?
     public var verifiedFix: Bool { evidence?.matches == true }
+    /// A session log shows something worth remembering. This is an observation: it never counts as verified.
+    public let teaches: Bool
     public let errorSig: String
     public let citedPath: String
     public let byteOffset: UInt64
@@ -270,8 +283,10 @@ public struct EpisodicTurn: Codable, Sendable, Equatable, Identifiable {
         citedPath: String = "",
         byteOffset: UInt64 = 0,
         timestamp: Date = Date(),
-        evidence: FixEvidence? = nil
+        evidence: FixEvidence? = nil,
+        teaches: Bool = false
     ) {
+        self.teaches = teaches
         self.id = id
         self.harnessId = harnessId
         self.repoSlug = repoSlug

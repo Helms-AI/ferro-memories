@@ -5,10 +5,20 @@ import Foundation
 struct SleepPresentation: Equatable {
     struct Removed: Equatable, Identifiable {
         let atom: MemoryAtom
-        let daysLeft: Int
+        let reason: String
         var id: String { atom.id }
         var title: String { atom.title }
-        var timeLeft: String { daysLeft == 1 ? "1 day left" : "\(daysLeft) days left" }
+
+        init(_ record: QuarantinedAtomRecord) {
+            atom = record.atom
+            reason = switch record.patternSignature {
+            case "unused": "Its file is gone and nobody used it for \(MemoryAtom.daysUnused) days"
+            case "exact_copy": "It was stored twice"
+            case "near_duplicate": "Another memory says almost the same"
+            case "user_feedback": "It was marked as noise"
+            default: "It looks like noise from a session"
+            }
+        }
     }
 
     struct Learned: Equatable, Identifiable {
@@ -24,16 +34,12 @@ struct SleepPresentation: Equatable {
     let learned: [Learned]
     /// Sessions that were read without a new memory, in one sentence.
     let quiet: String?
-    private let removedLast: Int
-    private let offered: Int
-    private let folded: Int
+    private let report: SleepReport?
 
-    init(log: SleepLog, events: [IngestEvent], selectedID: String?, now: Date = Date()) {
-        lastRun = log.lastRun
-        removed = log.removed.map { entry in
-            let days = now.timeIntervalSince(entry.removedAt) / 86_400
-            return Removed(atom: entry.atom, daysLeft: max(0, Int((Double(SleepLog.daysKept) - days).rounded(.up))))
-        }
+    init(clock: SleepClock, setAside: [QuarantinedAtomRecord], events: [IngestEvent], selectedID: String?) {
+        lastRun = clock.lastRun
+        report = clock.lastReport
+        removed = setAside.map(Removed.init)
         selected = removed.first { $0.id == selectedID }
         learned = events.filter { $0.fixesPromoted > 0 }.map { event in
             Learned(
@@ -45,30 +51,30 @@ struct SleepPresentation: Equatable {
         }
         let others = events.count - learned.count
         quiet = others == 0 ? nil : "\(Self.count(others, learned.isEmpty ? "reading" : "more reading", learned.isEmpty ? "readings" : "more readings")) taught nothing new."
-        removedLast = log.removed.count { $0.removedAt == log.lastRun }
-        offered = log.offered.count
-        folded = log.folded.count
     }
 
     var headline: String {
-        guard lastRun != nil else { return "No sleep yet" }
         switch removed.count {
-        case 0: return "Nothing was removed"
-        case 1: return "Sleep removed 1 memory. You can bring it back."
-        default: return "Sleep removed \(removed.count) memories. You can bring them back."
+        case 0: lastRun == nil ? "No sleep yet" : "Nothing is set aside"
+        case 1: "1 memory is set aside. You can bring it back."
+        default: "\(removed.count) memories are set aside. You can bring them back."
         }
     }
 
     var lastSleep: String {
         guard lastRun != nil else { return "Sleep tidies your memories while you are away." }
+        return report.map(Self.summary) ?? ""
+    }
+
+    static func summary(of report: SleepReport) -> String {
         var done: [String] = []
-        if removedLast > 0 { done.append("removed \(Self.count(removedLast, "memory", "memories"))") }
-        if offered > 0 { done.append("offered \(Self.count(offered, "memory", "memories")) for sharing") }
-        if folded > 0 { done.append("folded \(Self.count(folded, "copy", "copies"))") }
+        if report.atomsPruned > 0 { done.append("set aside \(count(report.atomsPruned, "memory", "memories"))") }
+        if report.airlockStaged > 0 { done.append("offered \(count(report.airlockStaged, "memory", "memories")) for sharing") }
+        if report.duplicatesFolded > 0 { done.append("folded \(count(report.duplicatesFolded, "copy", "copies"))") }
         return done.isEmpty ? "It changed nothing." : "It \(done.formatted(.list(type: .and).locale(Locale(identifier: "en_GB"))))."
     }
 
-    private static func count(_ number: Int, _ one: String, _ many: String) -> String { "\(number) \(number == 1 ? one : many)" }
+    static func count(_ number: Int, _ one: String, _ many: String) -> String { "\(number) \(number == 1 ? one : many)" }
 
     private static func agentName(_ id: String) -> String {
         switch id.lowercased() {

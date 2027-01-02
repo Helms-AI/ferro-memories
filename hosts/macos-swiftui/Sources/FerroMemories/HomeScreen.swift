@@ -12,25 +12,38 @@ struct HomeScreen: View {
             atoms: model.visibleOverviewAtoms, cue: model.primingCue, selectedID: model.selectedOverviewAtomId
         )
         VStack(spacing: 0) {
-            if let form = model.homeForm {
-                editor(form)
-                    .padding(20)
-                    .overlay(alignment: .bottom) { HairLine() }
-            } else if !model.atoms.isEmpty {
-                BriefingBand(model: model, home: home)
+            if !model.atoms.isEmpty {
+                FerroSubbar {
+                    FerroSubbarTabs(selection: $model.overviewTab, options: OverviewTab.allCases, label: \.rawValue)
+                } trailing: { EmptyView() }
             }
-            if model.atoms.isEmpty {
-                EmptyHome(model: model)
+            if model.overviewTab == .assistant && !model.atoms.isEmpty {
+                AssistantScreen(model: model)
             } else {
-                HStack(spacing: 0) {
-                    MemoryList(model: model, home: home)
-                    if let selected = home.selected {
-                        Rectangle().fill(theme.borderSubtle).frame(width: 1)
-                        MemoryDetail(model: model, atom: selected).frame(width: 400)
-                    }
-                }
+                memories(home)
             }
             HomeStatusLine(model: model)
+        }
+    }
+
+    @ViewBuilder private func memories(_ home: HomePresentation) -> some View {
+        if let form = model.homeForm {
+            editor(form)
+                .padding(20)
+                .overlay(alignment: .bottom) { HairLine() }
+        } else if !model.atoms.isEmpty {
+            BriefingBand(model: model, home: home)
+        }
+        if model.atoms.isEmpty {
+            EmptyHome(model: model)
+        } else {
+            HStack(spacing: 0) {
+                MemoryList(model: model, home: home)
+                if let selected = home.selected {
+                    Rectangle().fill(theme.borderSubtle).frame(width: 1)
+                    MemoryDetail(model: model, atom: selected).frame(width: 400)
+                }
+            }
         }
     }
 
@@ -42,6 +55,24 @@ struct HomeScreen: View {
         case let .replace(id): SupersedeAtomPanel(model: model, oldAtomId: id)
         case let .forget(id): ForgetConfirmBanner(model: model, atomId: id)
         }
+    }
+}
+
+/// What a menu button looks like, the same on every screen.
+struct MenuLabel: View {
+    @Environment(\.uiTheme) private var theme
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title).font(theme.bodyFont(12, weight: .medium))
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
+        }
+        .foregroundStyle(theme.textPrimary)
+        .padding(.horizontal, 11)
+        .frame(height: 28)
+        .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.borderStrong, lineWidth: 1))
+        .contentShape(Rectangle())
     }
 }
 
@@ -353,19 +384,15 @@ private struct MemoryDetail: View {
             FerroSecondaryButton(atom.pinned ? "Unpin" : "Pin") { model.togglePin(atom.id) }
             Spacer(minLength: 0)
             Menu {
+                Button("This helped") { model.submitAtomFeedback(atomId: atom.id, rating: "helpful") }
+                Button("This is noise, rank it lower") { model.submitAtomFeedback(atomId: atom.id, rating: "noise") }
+                Button("This is noise, set it aside") { model.submitAtomFeedback(atomId: atom.id, rating: "noise", quarantine: true) }
+                Divider()
                 Button("Make it a project rule") { model.graduateAtom(atom.id) }
                 Divider()
                 Button("Forget this memory…", role: .destructive) { model.homeForm = .forget(atom.id) }
             } label: {
-                HStack(spacing: 6) {
-                    Text("More").font(theme.bodyFont(12, weight: .medium))
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
-                }
-                .foregroundStyle(theme.textPrimary)
-                .padding(.horizontal, 11)
-                .frame(height: 28)
-                .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.borderStrong, lineWidth: 1))
-                .contentShape(Rectangle())
+                MenuLabel(title: "More")
             }
             .menuStyle(.button)
             .buttonStyle(.plain)

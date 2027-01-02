@@ -11,28 +11,33 @@ final class SleepTests: XCTestCase {
     override func setUpWithError() throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("fm_sleep_\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        store = BrainStore(persistenceURL: folder.appendingPathComponent("brain.db"))
+        store = openStore()
     }
 
     override func tearDownWithError() throws { try FileManager.default.removeItem(at: folder) }
 
+    private func openStore() -> BrainStore { BrainStore(persistenceURL: folder.appendingPathComponent("brain.db")) }
     private func daysAgo(_ days: Double) -> Date { today.addingTimeInterval(-days * 86_400) }
+    private func atom(_ id: String, in other: BrainStore? = nil) -> MemoryAtom? { (other ?? store).atoms.first { $0.id == id } }
 
-    @discardableResult
     private func save(
         _ id: String, _ title: String = "Old build", repo: String = "acme/shop", vault: String = "helms-ai", ring: TrustRing = .ring1Personal,
         unused days: Double = 0, freshness: FreshnessState = .orphaned, pinned: Bool = false
-    ) throws -> MemoryAtom {
-        try store.remember(MemoryAtom(
+    ) throws {
+        _ = try store.remember(MemoryAtom(
             id: id, kind: .decision, title: title, summary: "Use make.", vaultId: vault, ring: ring, repoSlug: repo, validAsOfCommit: "aaa",
             pinned: pinned, freshness: freshness, createdAt: daysAgo(days), lastRecalledAt: daysAgo(days)
         ))
     }
 
+    private func sleepBySchedule(prune: Bool = true, share: Bool = true) async -> SleepRunRecord {
+        await RemSleepScheduler().runOnce(store: store, mode: .manualOnly, selectedLlmId: "deterministic-only", autoPruneEnabled: prune, stageAirlockEnabled: share)
+    }
+
     func testManySleepsInOneDayRemoveNothing() throws {
         try save("a", unused: 20)
-        for run in 0..<48 { store.runRemSleep(now: today.addingTimeInterval(Double(run) * 1_800)) }
-        XCTAssertNotNil(store.atom(id: "a"), "a branch switch makes a file look deleted for a while")
+        for run in 0..<48 { _ = store.runRemSleep(options: SleepOptions(), now: today.addingTimeInterval(Double(run) * 1_800)) }
+        XCTAssertNotNil(atom("a"), "a branch switch makes a file look deleted for a while")
     }
 
     func testOnlyLongUnusedMemoriesOfDeletedFilesAreRemoved() throws {
@@ -40,49 +45,31 @@ final class SleepTests: XCTestCase {
         try save("used", "B", unused: 100)
         try save("fine", "C", unused: 200, freshness: .fresh)
         try save("pinned", "D", unused: 200, pinned: true)
-        XCTAssertEqual(store.runRemSleep(now: today).atomsPruned, 1)
-        XCTAssertNil(store.atom(id: "old"))
-        for id in ["used", "fine", "pinned"] { XCTAssertNotNil(store.atom(id: id), id) }
+        XCTAssertEqual(store.runRemSleep(options: SleepOptions(), now: today).atomsPruned, 1)
+        XCTAssertNil(atom("old"))
+        for id in ["used", "fine", "pinned"] { XCTAssertNotNil(atom(id), id) }
     }
 
     func testARemovedMemoryCanBeBroughtBack() throws {
         try save("old", "Keep me", unused: 200)
-        store.runRemSleep(now: today)
-        XCTAssertEqual(store.sleepLog.removed.map(\.atom.title), ["Keep me"])
-        XCTAssertNotNil(try store.restoreRemoved(id: "old", now: today))
-        XCTAssertEqual(store.sleepLog.removed, [])
-        store.runRemSleep(now: today)
-        XCTAssertEqual(store.atom(id: "old")?.title, "Keep me", "the next sleep leaves it alone")
+        _ = store.runRemSleep(options: SleepOptions(), now: today)
+        XCTAssertEqual(store.listQuarantinedAtoms().map(\.atom.title), ["Keep me"])
+        XCTAssertNotNil(store.restoreQuarantinedAtom(atomId: "old"))
+        _ = store.runRemSleep(options: SleepOptions(), now: today)
+        XCTAssertEqual(atom("old")?.title, "Keep me", "the next sleep leaves it alone")
     }
 
-    func testRemovedMemoriesAreKeptForThirtyDays() throws {
-        try save("old", unused: 200)
-        store.runRemSleep(now: today)
-        store.runRemSleep(now: today.addingTimeInterval(29 * 86_400))
-        XCTAssertEqual(store.sleepLog.removed.count, 1)
-        store.runRemSleep(now: today.addingTimeInterval(31 * 86_400))
-        XCTAssertEqual(store.sleepLog.removed, [])
-    }
-
-    func testTheSwitchesAreObeyed() throws {
+    func testTheSwitchesAreObeyed() async throws {
         try save("old", "A", unused: 200)
         try save("team", "B", ring: .ring2Team, freshness: .fresh)
-        let report = store.runRemSleep(options: SleepOptions(removesUnused: false, offersToShare: false), now: today)
+        let off = SleepOptions(removesUnused: false, offersToShare: false)
+        let report = store.runRemSleep(options: off, now: today)
         XCTAssertEqual([report.atomsPruned, report.airlockStaged], [0, 0])
-        XCTAssertNotNil(store.atom(id: "old"))
+        _ = await sleepBySchedule(prune: false, share: false)
+        XCTAssertNotNil(atom("old"))
         XCTAssertEqual(store.airlockQueue.count, 0)
-        XCTAssertEqual(store.runRemSleep(now: today).airlockStaged, 1)
-        XCTAssertEqual(store.sleepLog.offered, ["B"])
-    }
-
-    func testTheSchedulerObeysTheSwitchesToo() async throws {
-        try save("old", "A", unused: 200)
-        try save("team", "B", ring: .ring2Team, freshness: .fresh)
-        _ = await RemSleepScheduler().runOnce(
-            store: store, mode: .manualOnly, selectedLlmId: "deterministic-only", autoPruneEnabled: false, stageAirlockEnabled: false
-        )
-        XCTAssertNotNil(store.atom(id: "old"))
-        XCTAssertEqual(store.airlockQueue.count, 0)
+        XCTAssertEqual(store.runRemSleep(options: SleepOptions(), now: today).airlockStaged, 1)
+        XCTAssertEqual(store.runRemSleep(options: SleepOptions(), now: today).airlockStaged, 0, "offered once")
     }
 
     func testOnlyTrueCopiesAreFolded() throws {
@@ -90,18 +77,26 @@ final class SleepTests: XCTestCase {
         try save("b", repo: "acme/site", freshness: .fresh)
         try save("c", vault: "client-x", freshness: .fresh)
         try save("d", freshness: .fresh, pinned: true)
-        XCTAssertEqual(store.runRemSleep(now: today).duplicatesFolded, 1)
+        XCTAssertEqual(store.runRemSleep(options: SleepOptions(), now: today).duplicatesFolded, 1)
         XCTAssertEqual(Set(store.atoms.map(\.id)), ["a", "b", "c"])
-        XCTAssertEqual(store.atom(id: "a")?.pinned, true, "a pin on the folded copy is kept")
+        XCTAssertEqual(atom("a")?.pinned, true, "a pin on the folded copy is kept")
+        XCTAssertEqual(store.listQuarantinedAtoms().map(\.atom.id), ["d"], "a folded copy can be brought back")
+    }
+
+    func testAScheduledSleepKeepsTheSameWordsInTwoVaults() async throws {
+        for (id, vault) in [("a", "helms-ai"), ("c", "client-x")] { try save(id, "Build the shop with make", vault: vault, freshness: .fresh) }
+        _ = await sleepBySchedule()
+        XCTAssertEqual(Set(store.atoms.map(\.id)), ["a", "c"])
     }
 
     func testWeightFadesWithTheCalendarNotWithTheNumberOfSleeps() throws {
         try save("a", freshness: .fresh)
-        let start = try XCTUnwrap(store.atom(id: "a")).synapticWeight
-        for run in 0..<10 { store.runRemSleep(now: today.addingTimeInterval(Double(run) * 60)) }
-        XCTAssertEqual(try XCTUnwrap(store.atom(id: "a")).synapticWeight, start)
-        store.runRemSleep(now: today.addingTimeInterval(30 * 86_400))
-        XCTAssertEqual(try XCTUnwrap(store.atom(id: "a")).synapticWeight, start * 0.75, accuracy: 0.001)
+        let start = try XCTUnwrap(atom("a")).synapticWeight
+        for run in 0..<10 { _ = store.runRemSleep(options: SleepOptions(), now: today.addingTimeInterval(Double(run) * 60)) }
+        XCTAssertEqual(try XCTUnwrap(atom("a")).synapticWeight, start)
+        _ = store.runRemSleep(options: SleepOptions(), now: today.addingTimeInterval(30 * 86_400))
+        let expected = start * pow(0.5, 30 / store.activeTuningPolicy().halfLifeDays(for: .decision))
+        XCTAssertEqual(try XCTUnwrap(atom("a")).synapticWeight, expected, accuracy: 0.001)
     }
 
     func testEveryAutomaticModeWaitsHalfAnHour() {
@@ -113,34 +108,45 @@ final class SleepTests: XCTestCase {
     }
 
     func testAnotherProcessSeesTheLastSleep() {
-        store.runRemSleep(now: today)
-        let other = BrainStore(persistenceURL: folder.appendingPathComponent("brain.db"))
-        XCTAssertEqual(other.sleepLog.lastRun?.timeIntervalSince1970 ?? 0, today.timeIntervalSince1970, accuracy: 1)
+        _ = store.runRemSleep(options: SleepOptions(), now: today)
+        XCTAssertEqual(openStore().sleepClock.lastRun?.timeIntervalSince1970 ?? 0, today.timeIntervalSince1970, accuracy: 1)
     }
 
     /// `watch` runs for weeks beside the app and the agents, so its own copy of the memories is old when it sleeps.
     func testSleepRespectsWhatAnotherProcessChanged() throws {
-        try save("pinned", "A", unused: 200)
-        try save("used", "B", unused: 200)
-        try save("edited", "C", freshness: .fresh)
-        try save("forgotten", "D", freshness: .fresh)
-        store.runRemSleep(options: SleepOptions(removesUnused: false), now: today)
+        try changeEverythingElsewhere()
+        _ = store.runRemSleep(options: SleepOptions(), now: today.addingTimeInterval(2 * 86_400))
+        assertChangesSurvived()
+    }
 
-        let app = BrainStore(persistenceURL: folder.appendingPathComponent("brain.db"))
+    func testAScheduledSleepRespectsThemToo() async throws {
+        try changeEverythingElsewhere()
+        _ = await sleepBySchedule()
+        assertChangesSurvived()
+    }
+
+    private func changeEverythingElsewhere() throws {
+        try save("pinned", "Alpha server needs restart", unused: 200)
+        try save("used", "Billing export runs nightly", unused: 200)
+        try save("edited", "Compile shop with make", freshness: .fresh)
+        try save("twin", "Compile shop with make", freshness: .fresh)
+        try save("forgotten", "Delete stale cache folder", freshness: .fresh)
+        let app = openStore()
         app.pin(id: "pinned", pinned: true)
         XCTAssertNotNil(app.getAtom(id: "used"))
-        var edited = try XCTUnwrap(app.atom(id: "edited"))
-        edited.summary = "Use ninja."
-        try app.updateAtom(edited)
+        var edited = try XCTUnwrap(atom("edited", in: app))
+        edited.summary = "Nowadays ninja replaces everything because parallel jobs finish sooner."
+        _ = try app.updateAtom(edited)
         XCTAssertTrue(app.forget(id: "forgotten"))
+    }
 
-        store.runRemSleep(now: today.addingTimeInterval(2 * 86_400))
-
-        let saved = BrainStore(persistenceURL: folder.appendingPathComponent("brain.db"))
-        XCTAssertEqual(saved.atom(id: "pinned")?.pinned, true)
-        XCTAssertNotNil(saved.atom(id: "used"))
-        XCTAssertEqual(saved.atom(id: "edited")?.summary, "Use ninja.")
-        XCTAssertNil(saved.atom(id: "forgotten"), "a forgotten memory stays forgotten")
+    private func assertChangesSurvived(line: UInt = #line) {
+        let saved = openStore()
+        XCTAssertEqual(atom("pinned", in: saved)?.pinned, true, line: line)
+        XCTAssertNotNil(atom("used", in: saved), line: line)
+        XCTAssertEqual(atom("edited", in: saved)?.summary.hasPrefix("Nowadays ninja"), true, line: line)
+        XCTAssertNotNil(atom("twin", in: saved), line: line)
+        XCTAssertNil(atom("forgotten", in: saved), "a forgotten memory stays forgotten", line: line)
     }
 
     func testSettingsChangedByAnotherProcessAreRead() {

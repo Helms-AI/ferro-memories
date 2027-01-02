@@ -385,11 +385,15 @@ public actor RemSleepScheduler {
             }
         }
 
+        // The app or an agent may have changed the memories since this process read them.
+        store.reloadFromStore()
+        let dupMerged = MemoryHygieneEngine.mergeNearDuplicates(store: store)
         let remReport = store.runRemSleep(options: SleepOptions(removesUnused: autoPruneEnabled, offersToShare: stageAirlockEnabled))
+        _ = AdaptiveEngineController.evaluateAndApply(store: store, trigger: "rem_sleep", dryRun: false)
         let combined = SleepReport(
             episodesIngested: episodes.count,
             noiseLinesStripped: remReport.noiseLinesStripped,
-            duplicatesFolded: remReport.duplicatesFolded,
+            duplicatesFolded: remReport.duplicatesFolded + dupMerged,
             atomsPromoted: promoted,
             atomsPruned: remReport.atomsPruned,
             airlockStaged: remReport.airlockStaged,
@@ -415,7 +419,8 @@ public actor RemSleepScheduler {
         modeProvider: @escaping @Sendable () -> SleepScheduleMode,
         llmIdProvider: @escaping @Sendable () -> String,
         autoPruneProvider: @escaping @Sendable () -> Bool,
-        stageAirlockProvider: @escaping @Sendable () -> Bool
+        stageAirlockProvider: @escaping @Sendable () -> Bool,
+        onRunComplete: (@Sendable (SleepRunRecord) -> Void)? = nil
     ) {
         stop()
         isRunning = true
@@ -425,14 +430,14 @@ public actor RemSleepScheduler {
                 let mode = modeProvider()
                 let state = SystemPowerMonitor.currentState()
                 // The app, the command line and every agent share one store, so they share the last sleep too.
-                let last = store.sleepLog.lastRun
+                let last = store.sleepClock.lastRun
                 if Self.shouldRunNow(
                     mode: mode,
                     powerState: state,
                     idleThresholdSeconds: await self.idleThresholdSeconds,
                     lastRunDate: last
                 ) {
-                    _ = await self.runOnce(
+                    let rec = await self.runOnce(
                         store: store,
                         mode: mode,
                         selectedLlmId: llmIdProvider(),
@@ -440,6 +445,7 @@ public actor RemSleepScheduler {
                         stageAirlockEnabled: stageAirlockProvider(),
                         powerState: state
                     )
+                    onRunComplete?(rec)
                 }
                 let nanos = UInt64(max(5.0, await self.pollIntervalSeconds) * 1_000_000_000)
                 try? await Task.sleep(nanoseconds: nanos)

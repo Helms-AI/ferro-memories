@@ -25,20 +25,20 @@ final class SleepPresentationTests: XCTestCase {
     }
 
     private func shown(_ events: [IngestEvent] = [], selected: String? = nil) -> SleepPresentation {
-        SleepPresentation(log: store.sleepLog, events: events, selectedID: selected, now: today)
+        SleepPresentation(clock: store.sleepClock, setAside: store.listQuarantinedAtoms(), events: events, selectedID: selected)
     }
 
     func testItSaysFirstWhetherAnythingWasLost() throws {
         XCTAssertEqual(shown().headline, "No sleep yet")
         try save("Fine")
         store.runRemSleep(now: today)
-        XCTAssertEqual(shown().headline, "Nothing was removed")
+        XCTAssertEqual(shown().headline, "Nothing is set aside")
         try save("Old", unusedDays: 200, freshness: .orphaned)
         store.runRemSleep(now: today)
-        XCTAssertEqual(shown().headline, "Sleep removed 1 memory. You can bring it back.")
+        XCTAssertEqual(shown().headline, "1 memory is set aside. You can bring it back.")
         try save("Older", unusedDays: 300, freshness: .orphaned)
         store.runRemSleep(now: today)
-        XCTAssertEqual(shown().headline, "Sleep removed 2 memories. You can bring them back.")
+        XCTAssertEqual(shown().headline, "2 memories are set aside. You can bring them back.")
     }
 
     func testItSaysWhatTheLastSleepDid() throws {
@@ -52,19 +52,26 @@ final class SleepPresentationTests: XCTestCase {
     func testTheLastSleepCountsOnlyItsOwnRemovals() throws {
         try save("Old", unusedDays: 200, freshness: .orphaned)
         store.runRemSleep(now: today)
-        XCTAssertEqual(shown().lastSleep, "It removed 1 memory.")
+        XCTAssertEqual(shown().lastSleep, "It set aside 1 memory.")
         store.runRemSleep(now: today.addingTimeInterval(3_600))
         XCTAssertEqual(shown().lastSleep, "It changed nothing.")
     }
 
-    func testRemovedMemoriesSayHowLongTheyCanComeBack() throws {
+    func testASetAsideMemorySaysWhyInPlainWords() throws {
         try save("Old", unusedDays: 300, freshness: .orphaned)
-        store.runRemSleep(now: today.addingTimeInterval(-28 * 86_400))
-        let removed = try XCTUnwrap(shown().removed.first)
-        XCTAssertEqual(removed.daysLeft, 2)
-        XCTAssertEqual(removed.timeLeft, "2 days left")
+        store.runRemSleep(now: today)
+        try save("Log", unusedDays: 0)
+        XCTAssertTrue(store.quarantineAtom(id: "Log", reason: "x", noiseScore: 1, patternSignature: "user_feedback"))
+        let reasons = Dictionary(uniqueKeysWithValues: shown().removed.map { ($0.title, $0.reason) })
+        XCTAssertEqual(reasons, ["Old": "Its file is gone and nobody used it for 180 days", "Log": "It was marked as noise"])
         XCTAssertNil(shown().selected, "nothing is open until the person chooses")
         XCTAssertEqual(shown(selected: "Old").selected?.title, "Old")
+    }
+
+    func testAClockFromAnOlderVersionStillLoads() throws {
+        let clock = try JSONDecoder().decode(SleepClock.self, from: Data(#"{"lastRun":790000000}"#.utf8))
+        XCTAssertNotNil(clock.lastRun)
+        XCTAssertEqual(SleepPresentation(clock: clock, setAside: [], events: [], selectedID: nil).lastSleep, "")
     }
 
     func testReadingsThatTaughtNothingAreCountedNotListed() {

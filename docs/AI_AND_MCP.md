@@ -49,7 +49,7 @@ plugin/
 └── skills/ferro-memories/SKILL.md
 ```
 
-## 4. Complete 1:1 GUI == CLI == stdio MCP Command Matrix (`20` Verbs)
+## 4. Complete 1:1 GUI == CLI == stdio MCP Command Matrix (`23` Verbs)
 
 Every surface routes through the same typed dispatcher and emits deterministic `schema_version: 1` RFC 8259 JSON:
 
@@ -69,12 +69,15 @@ Every surface routes through the same typed dispatcher and emits deterministic `
 | 12 | `forget` | `memories_forget` | `local_write` | Delete/tombstone an atom from local Neocortex/Hippocampus |
 | 13 | `graduate` | `memories_graduate` | `local_write` | **Rulebook Synergy:** promote a recurring `Gotcha`/`Preference` atom into a canonical `.rules/<slug>.md` draft ready for `rulebook sync` |
 | 14 | `route-explain` | `memories_route_explain` | `read_only` | Execute pure-Ferro `MemoryRouter` dry run and return step-by-step `RouteTrace` |
-| 15 | `sleep` | `memories_sleep` | `local_write` | Fold exact copies, remove memories of deleted files that nobody used for 180 days, and offer team memories for review. `--restore ID` brings a removed memory back for 30 days |
-| 16 | `synapse` | `memories_synapse` | `network_opt_in` | Manage Ring 1–3 Synapse Mesh: `status`, `airlock`, `approve`, `reject`, `pull`, `push`, `ask`, `pair` (blocks Ring 0 with `E_RING_VIOLATION`) |
-| 17 | `tui` | `memories_tui` | `ui_overlay` | Launch interactive terminal Brain inspector / lens switcher |
-| 18 | `mcp` | *(server mode)* | `stdio_rpc` | Start stdio JSON-RPC 2.0 MCP server exposing all 1:1 tools |
-| 19 | `help --json` | `memories_help_json` | `read_only` | Self-teaching machine-readable capability, schema, and policy catalog |
-| 20 | `help --llms` | `memories_help_llms` | `read_only` | Compact `< 2 KB` one-shot agent cheat sheet |
+| 15 | `sleep` | `memories_sleep` | `local_write` | Set aside exact copies and memories of deleted files that nobody used for 180 days, and offer team memories for review. `hygiene --action restore --id ID` brings a memory back |
+| 16 | `tune` | `memories_tune` | `local_write` | Show or adapt the search ranking in small steps, undo the last step, stop adapting, or compact the database |
+| 17 | `hygiene` | `memories_hygiene` | `local_write` | Find noise, near copies and stale memories, set them aside, and bring them back or delete them |
+| 18 | `feedback` | `memories_feedback` | `local_write` | Mark a memory as `helpful` or `noise` |
+| 19 | `synapse` | `memories_synapse` | `network_opt_in` | Manage Ring 1–3 Synapse Mesh: `status`, `airlock`, `approve`, `reject`, `pull`, `push`, `ask`, `pair` (blocks Ring 0 with `E_RING_VIOLATION`) |
+| 20 | `tui` | `memories_tui` | `ui_overlay` | Launch interactive terminal Brain inspector / lens switcher |
+| 21 | `mcp` | *(server mode)* | `stdio_rpc` | Start stdio JSON-RPC 2.0 MCP server exposing all 1:1 tools |
+| 22 | `help --json` | `memories_help_json` | `read_only` | Self-teaching machine-readable capability, schema, and policy catalog |
+| 23 | `help --llms` | `memories_help_llms` | `read_only` | Compact `< 2 KB` one-shot agent cheat sheet |
 
 ## 5. Rulebook Synergy (`memories graduate`)
 

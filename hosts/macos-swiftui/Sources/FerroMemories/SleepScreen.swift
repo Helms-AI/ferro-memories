@@ -8,7 +8,9 @@ struct SleepScreen: View {
     @Bindable var model: FerroMemoriesAppModel
 
     var body: some View {
-        let shown = SleepPresentation(log: model.sleepLog, events: model.liveIngestEvents, selectedID: model.selectedRemovedId)
+        let shown = SleepPresentation(
+            clock: model.sleepClock, setAside: model.quarantinedAtoms, events: model.liveIngestEvents, selectedID: model.selectedRemovedId
+        )
         VStack(spacing: 0) {
             SleepBand(model: model, shown: shown)
             HStack(spacing: 0) {
@@ -48,7 +50,7 @@ private struct SleepBand: View {
                 } else {
                     Text(shown.lastSleep).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
                 }
-                Text("A memory is only removed when its file is gone and nobody used it for \(SleepLog.daysUnused) days.")
+                Text("Sleep deletes nothing. What it sets aside stays below until you bring it back or delete it.")
                     .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -73,8 +75,14 @@ private struct ActivityList: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if !shown.removed.isEmpty {
-                    heading("Removed, and kept for \(SleepLog.daysKept) days")
+                HStack(alignment: .lastTextBaseline) {
+                    heading("Set aside")
+                    Spacer(minLength: 8)
+                    TidyMenu(model: model).padding(.bottom, 6)
+                }
+                if shown.removed.isEmpty {
+                    note("Nothing. Agents can find all your memories.")
+                } else {
                     ForEach(shown.removed) { removed in
                         RemovedRow(removed: removed, selected: removed.id == shown.selected?.id) {
                             model.selectedRemovedId = removed.id == shown.selected?.id ? nil : removed.id
@@ -127,12 +135,8 @@ private struct RemovedRow: View {
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Text(removed.title).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(removed.timeLeft).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
-                }
-                Text(removed.atom.summary).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).lineLimit(1)
+                Text(removed.title).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
+                Text(removed.reason).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).lineLimit(1)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
@@ -175,6 +179,8 @@ private struct RemovedDetail: View {
     let model: FerroMemoriesAppModel
     let removed: SleepPresentation.Removed
 
+    @State private var asksToDelete = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
@@ -182,8 +188,9 @@ private struct RemovedDetail: View {
                     Text(removed.atom.kind.displayName).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
                     Text(removed.title).font(theme.displayFont(17)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
                     Text(removed.atom.body).font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textPrimary).lineSpacing(4)
+                    Text(removed.reason).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.warning)
                     ForEach(removed.atom.citedPaths, id: \.self) { path in
-                        Text("\(path) is gone").font(theme.monoFont(12)).foregroundStyle(theme.textSecondary)
+                        Text(removed.atom.freshness == .orphaned ? "\(path) is gone" : path).font(theme.monoFont(12)).foregroundStyle(theme.textSecondary)
                     }
                     Text("Last used \(max(removed.atom.createdAt, removed.atom.lastRecalledAt).formatted(date: .long, time: .omitted))")
                         .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
@@ -197,6 +204,10 @@ private struct RemovedDetail: View {
                 FerroSecondaryButton("Bring back", highlighted: true, height: 32) { model.bringBack(removed) }
                 FerroSecondaryButton("Close", height: 32) { model.selectedRemovedId = nil }
                 Spacer(minLength: 0)
+                FerroSecondaryButton("Delete for good…", height: 32) { asksToDelete = true }
+                    .confirmationDialog("Delete “\(removed.title)” for good?", isPresented: $asksToDelete) {
+                        Button("Delete for good", role: .destructive) { model.pruneQuarantinedAtom(id: removed.id) }
+                    } message: { Text("You can't bring it back after that.") }
             }
             .padding(.horizontal, 22)
             .frame(height: 56)
@@ -223,8 +234,17 @@ private struct SleepSettings: View {
                 }
                 VStack(alignment: .leading, spacing: 14) {
                     title("What sleep may do")
-                    setting("Remove unused memories", "Only when the file is gone and nobody used them for \(SleepLog.daysUnused) days. Pinned memories stay.", isOn: $model.autoPruneEnabled)
+                    setting("Set aside unused memories", "Only when the file is gone and nobody used them for \(MemoryAtom.daysUnused) days. They are set aside, not deleted. Pinned memories stay.", isOn: $model.autoPruneEnabled)
                     setting("Offer memories to your team", "They wait under Sharing. Nothing is sent until you approve it.", isOn: $model.stageAirlockEnabled)
+                }
+                VStack(alignment: .leading, spacing: 14) {
+                    title("How search ranks")
+                    setting("Adapt to how you work", "Memories that help you rank higher over time, in small steps.", isOn: adapts)
+                    HStack(spacing: 8) {
+                        FerroSecondaryButton("Adapt now") { model.runAdaptiveTuneNow() }.disabled(!adapts.wrappedValue)
+                        FerroSecondaryButton("Undo last change") { model.rollbackPolicyRevision() }.disabled(model.policyHistory.count < 2)
+                    }
+                    if let why = model.lastTuningEvaluation?.rationale ?? model.activePolicyRevision?.rationale, !why.isEmpty { note(why) }
                 }
                 if model.store.redactionsApplied > 0 || !model.store.deadLetters.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -237,6 +257,10 @@ private struct SleepSettings: View {
             .padding(22)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private var adapts: Binding<Bool> {
+        Binding(get: { !(model.activePolicyRevision?.frozen ?? false) }, set: { if $0 == (model.activePolicyRevision?.frozen ?? false) { model.togglePolicyFrozen() } })
     }
 
     private func title(_ text: String) -> some View {
@@ -262,5 +286,34 @@ private struct SleepSettings: View {
         .accessibilityValue(isOn.wrappedValue ? "On" : "Off")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { isOn.wrappedValue.toggle() }
+    }
+}
+
+/// Tidying that a person starts. Everything but the last entry can be undone in the list below it.
+private struct TidyMenu: View {
+    let model: FerroMemoriesAppModel
+    @State private var asksToEmpty = false
+
+    var body: some View {
+        let noise = model.hygieneReport.noiseCandidates.count
+        let copies = model.hygieneReport.duplicateClusters.count
+        Menu {
+            Button(noise == 0 ? "No noise found" : "Set aside noise (\(noise))") { model.runHygieneQuarantineNoise() }.disabled(noise == 0)
+            Button(copies == 0 ? "No near copies found" : "Merge near copies (\(copies))") { model.runHygieneMergeDuplicates() }.disabled(copies == 0)
+            Button("Optimise the database") { model.runStorageMaintenanceNow() }
+            Divider()
+            Button("Delete all set aside…", role: .destructive) { asksToEmpty = true }.disabled(model.quarantinedAtoms.isEmpty)
+        } label: {
+            MenuLabel(title: "Tidy")
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .confirmationDialog(
+            "Delete \(SleepPresentation.count(model.quarantinedAtoms.count, "memory", "memories")) for good?", isPresented: $asksToEmpty
+        ) {
+            Button("Delete for good", role: .destructive) { model.pruneAllQuarantined() }
+        } message: { Text("You can't bring them back after that.") }
     }
 }
