@@ -12,9 +12,16 @@ struct ProjectMap: Equatable {
     struct File: Equatable, Identifiable {
         let path: String
         let memories: [MemoryAtom]
+        let isDeleted: Bool
         var id: String { path }
         var name: String { (path as NSString).lastPathComponent }
         var needsLook: Int { memories.count { $0.attentionReason != nil } }
+
+        var caption: String {
+            let all = memories.count == 1 ? "1 memory" : "\(memories.count) memories"
+            let text = needsLook == 0 ? all : needsLook == memories.count ? "\(all) to check" : "\(all), \(needsLook) to check"
+            return isDeleted ? "Deleted, \(text)" : text
+        }
     }
 
     struct Folder: Equatable, Identifiable {
@@ -46,8 +53,15 @@ struct ProjectMap: Equatable {
         for atom in own {
             for path in Set(atom.citedPaths.map(Self.clean)) where !path.isEmpty { byPath[path, default: []].append(atom) }
         }
-        let files = byPath.map { File(path: $0.key, memories: $0.value.filter { $0.attentionReason != nil } + $0.value.filter { $0.attentionReason == nil }) }
         let tracked = Set(trackedFiles)
+        let files = byPath.map { path, memories in
+            File(
+                path: path,
+                memories: memories.filter { $0.attentionReason != nil } + memories.filter { $0.attentionReason == nil },
+                // A new file isn't in Git yet either, so its memories must say that it is gone.
+                isDeleted: !tracked.isEmpty && !tracked.contains(path) && memories.contains { $0.freshness == .orphaned }
+            )
+        }
         let trackedByFolder = Dictionary(grouping: trackedFiles, by: Self.folder)
         let filesByFolder = Dictionary(grouping: files) { Self.folder($0.path) }
 
@@ -73,6 +87,18 @@ struct ProjectMap: Equatable {
         case 1: "1 file has a memory that needs a look."
         case let number: "\(number) files have a memory that needs a look."
         }
+    }
+
+    /// Deals the folders out, each to the column that is shortest so far.
+    func columns(_ count: Int) -> [[Folder]] {
+        var columns = Array(repeating: [Folder](), count: max(1, count))
+        var heights = Array(repeating: 0, count: columns.count)
+        for folder in folders {
+            let shortest = heights.indices.min { heights[$0] < heights[$1] } ?? 0
+            columns[shortest].append(folder)
+            heights[shortest] += 1 + 2 * ((folder.files.count + 1) / 2)
+        }
+        return columns
     }
 
     /// The projects to choose from: the open one first, then those with most memories.

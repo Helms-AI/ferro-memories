@@ -4,7 +4,7 @@ import XCTest
 
 final class ProjectMapTests: XCTestCase {
     private func memory(_ title: String, _ paths: [String], repo: String = "acme/shop", _ freshness: FreshnessState = .fresh) -> MemoryAtom {
-        MemoryAtom(id: title, kind: .decision, title: title, summary: "S", repoSlug: repo, validAsOfCommit: "aaa", freshness: freshness, citedPaths: paths)
+        MemoryAtom(id: title, kind: .decision, title: title, summary: "S", repoSlug: repo, validAsOfCommit: "aaa", citedPaths: paths, freshness: freshness)
     }
 
     private let files = ["README.md", "src/cart.ferro", "src/tax.ferro", "src/types.ferro", "docs/a.md", "docs/b.md", "web/app.ts"]
@@ -78,5 +78,18 @@ final class ProjectMapTests: XCTestCase {
         let atoms = [memory("A", [], repo: "acme/pay"), memory("B", [], repo: "acme/shop"), memory("C", [], repo: "acme/shop"), memory("D", [], repo: "")]
         XCTAssertEqual(ProjectMap.projects(in: atoms, open: "/"), ["acme/shop", "acme/pay"])
         XCTAssertEqual(ProjectMap.projects(in: atoms, open: "acme/new"), ["acme/new", "acme/shop", "acme/pay"])
+    }
+
+    func testADeletedFileSaysSo() {
+        let shown = map([memory("Gone", ["docs/old.md"], .orphaned), memory("New", ["docs/new.md"]), memory("Old", ["docs/a.md"], .drifted)])
+        let captions = Dictionary(uniqueKeysWithValues: shown.folders[0].files.map { ($0.name, $0.caption) })
+        XCTAssertEqual(captions, ["old.md": "Deleted, 1 memory to check", "new.md": "1 memory", "a.md": "1 memory to check"])
+    }
+
+    func testFoldersFillTheShorterColumnInReadingOrder() {
+        let atoms = (1...6).map { memory("M\($0)", ["big/\($0).ferro"]) } + [memory("A", ["a/x.ferro"]), memory("B", ["b/x.ferro"]), memory("C", ["c/x.ferro"])]
+        let shown = map(atoms, files: [])
+        XCTAssertEqual(shown.columns(2).map { $0.map(\.path) }, [["big"], ["a", "b", "c"]])
+        XCTAssertEqual(shown.columns(1).map { $0.map(\.path) }, [["big", "a", "b", "c"]])
     }
 }

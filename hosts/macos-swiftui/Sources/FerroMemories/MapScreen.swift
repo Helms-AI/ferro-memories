@@ -42,10 +42,15 @@ struct MapScreen: View {
             .overlay(alignment: .bottom) { HairLine() }
             HStack(spacing: 0) {
                 MapArea(model: model, map: map)
-                if let file = map.selected {
-                    Rectangle().fill(theme.borderSubtle).frame(width: 1)
-                    FilePanel(model: model, file: file, canOpen: isOpen).id(file.path).frame(width: 400)
+                Rectangle().fill(theme.borderSubtle).frame(width: 1)
+                Group {
+                    if let file = map.selected {
+                        FilePanel(model: model, file: file, canOpen: isOpen && !file.isDeleted).id(file.path)
+                    } else {
+                        GapsPanel(model: model, map: map)
+                    }
                 }
+                .frame(width: 380)
             }
         }
         .onAppear { model.loadTrackedFiles() }
@@ -59,74 +64,53 @@ private struct MapArea: View {
     let model: FerroMemoriesAppModel
     let map: ProjectMap
 
-    /// More folders than this add length, not insight.
-    private static let unknownShown = 12
+    /// Wide enough for two files side by side.
+    private static let columnWidth: CGFloat = 372
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(map.folders) { folder in
-                    region(ProjectMap.folderName(folder.path), folder.coverage, isPath: !folder.path.isEmpty) {
-                        ForEach(folder.files) { file in
-                            FileTile(file: file, selected: file.path == map.selected?.path) {
-                                model.mapSelectedPath = file.path == map.selected?.path ? nil : file.path
-                            }
-                        }
-                    }
-                }
-                if !map.withoutFile.isEmpty {
-                    region("Without a file", "They cite no file", isPath: false) {
-                        ForEach(map.withoutFile) { atom in
-                            Button { model.openInOverview(atom) } label: {
-                                Text(atom.title).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.info).lineLimit(1)
-                                    .frame(minHeight: 28)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help("Open this memory")
-                        }
-                    }
-                }
-                if !map.unknown.isEmpty {
-                    region("No memories yet", "Agents start here without help", isPath: false) {
-                        ForEach(map.unknown.prefix(Self.unknownShown)) { folder in
-                            Text("\(Text(ProjectMap.folderName(folder.path)).font(folder.path.isEmpty ? theme.bodyFont(12.5, weight: .regular) : theme.monoFont(12)).foregroundStyle(theme.textPrimary))  \(ProjectMap.count(folder.fileCount))")
-                                .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
-                                .lineLimit(1).truncationMode(.middle)
-                                .frame(minHeight: 28)
-                                .padding(.trailing, 12)
-                        }
-                        if map.unknown.count > Self.unknownShown {
-                            Text("and \(map.unknown.count - Self.unknownShown) more folders")
-                                .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).frame(minHeight: 28)
-                        }
-                    }
-                }
-                if map.folders.isEmpty && map.withoutFile.isEmpty {
+        GeometryReader { geometry in
+            let columns = map.columns(min(3, Int(geometry.size.width / Self.columnWidth)))
+            ScrollView {
+                if map.folders.isEmpty {
                     Text(model.mapFilter == .needsLook ? "No file needs a look." : "No memory of this project cites a file yet.")
                         .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
                         .padding(20)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack(alignment: .top, spacing: 24) {
+                    ForEach(columns.indices, id: \.self) { index in
+                        LazyVStack(alignment: .leading, spacing: 28) {
+                            ForEach(columns[index]) { region($0) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    }
+                }
+                .padding(20)
+            }
+        }
+    }
+
+    private func region(_ folder: ProjectMap.Folder) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(ProjectMap.folderName(folder.path))
+                    .font(folder.path.isEmpty ? theme.bodyFont(13, weight: .semibold) : theme.monoFont(13)).foregroundStyle(theme.textPrimary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .help(folder.path)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Text(folder.coverage).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
+            }
+            FlowLayout(spacing: 8) {
+                ForEach(folder.files) { file in
+                    FileTile(file: file, selected: file.path == map.selected?.path) {
+                        model.mapSelectedPath = file.path == map.selected?.path ? nil : file.path
+                    }
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private func region(_ name: String, _ detail: String, isPath: Bool, @ViewBuilder content: () -> some View) -> some View {
-        HStack(alignment: .top, spacing: 20) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(isPath ? theme.monoFont(13) : theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                Text(detail).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
-            }
-            .frame(width: 190, alignment: .leading)
-            .padding(.top, 6)
-            FlowLayout(spacing: 8) { content() }.frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
-        .overlay(alignment: .bottom) { HairLine() }
+        .padding(.top, 10)
+        .overlay(alignment: .top) { HairLine() }
     }
 }
 
@@ -150,11 +134,11 @@ private struct FileTile: View {
                     }
                 }
                 .frame(height: 12)
-                Text(caption).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(file.needsLook > 0 ? theme.warning : theme.textSecondary)
+                Text(file.caption).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(file.needsLook > 0 ? theme.warning : theme.textSecondary)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .frame(minWidth: 150, maxWidth: 260, alignment: .leading)
+            .frame(minWidth: 158, maxWidth: 260, alignment: .leading)
             .background(selected || hovering ? theme.elevated : theme.surface)
             .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(selected ? theme.accent : theme.borderSubtle, lineWidth: selected ? 2 : 1))
             .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
@@ -163,17 +147,8 @@ private struct FileTile: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help(file.path)
-        .accessibilityLabel("\(file.path), \(caption)")
+        .accessibilityLabel("\(file.path), \(file.caption)")
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var caption: String {
-        let all = file.memories.count == 1 ? "1 memory" : "\(file.memories.count) memories"
-        switch file.needsLook {
-        case 0: return all
-        case file.memories.count: return file.needsLook == 1 ? "1 memory to check" : "\(file.needsLook) memories to check"
-        default: return "\(all), \(file.needsLook) to check"
-        }
     }
 
     /// One bar for each memory. An outdated one is hollow, so the difference doesn't depend on colour.
@@ -220,7 +195,66 @@ private struct FlowLayout: Layout {
     }
 }
 
-// MARK: - The chosen file
+// MARK: - Beside the map
+
+/// Where agents start without help. It gives way to a file when the person chooses one.
+private struct GapsPanel: View {
+    @Environment(\.uiTheme) private var theme
+    let model: FerroMemoriesAppModel
+    let map: ProjectMap
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                if map.unknown.isEmpty && map.withoutFile.isEmpty {
+                    Text("Choose a file to read its memories.").font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                }
+                if !map.unknown.isEmpty {
+                    section("No memories yet", "Agents start here without help. Your agents fill these gaps as they work, or you add a memory on the Overview.") {
+                        ForEach(map.unknown) { folder in
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(ProjectMap.folderName(folder.path))
+                                    .font(folder.path.isEmpty ? theme.bodyFont(13, weight: .regular) : theme.monoFont(12.5)).foregroundStyle(theme.textPrimary)
+                                    .lineLimit(1).truncationMode(.middle).help(folder.path)
+                                Spacer(minLength: 0)
+                                Text(ProjectMap.count(folder.fileCount)).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
+                            }
+                            .frame(minHeight: 28)
+                        }
+                    }
+                }
+                if !map.withoutFile.isEmpty {
+                    section("Without a file", "These memories count for the whole project.") {
+                        ForEach(map.withoutFile) { atom in
+                            Button { model.openInOverview(atom) } label: {
+                                Text(atom.title).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.info)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Open this memory")
+                        }
+                    }
+                }
+            }
+            .padding(22)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxHeight: .infinity)
+        .background(theme.surface)
+    }
+
+    private func section(_ title: String, _ detail: String, @ViewBuilder rows: () -> some View) -> some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            Text(title).font(theme.bodyFont(14, weight: .semibold)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
+            Text(detail).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 3).padding(.bottom, 8)
+            rows()
+        }
+    }
+}
 
 private struct FilePanel: View {
     @Environment(\.uiTheme) private var theme
