@@ -647,4 +647,15 @@ final class IntelAndSynapseTests: XCTestCase {
             )), "Expected failure for slug '\(bad)'")
         }
     }
+
+    /// Sleep once reported Apple's model or an agent, although neither had run.
+    func testSleepNamesTheMethodThatReallyRan() async throws {
+        for chosen in ["apple-foundation-models", "acp-harness", "deterministic-only"] {
+            let adapter = RemSleepScheduler.adapter(forId: chosen)
+            let result = try await adapter.consolidate(episodes: [])
+            XCTAssertEqual(result.adapterUsed, "deterministic-only", chosen)
+            XCTAssertEqual(adapter.id, "deterministic-only", chosen)
+        }
+        XCTAssertEqual(AppPreferences().selectedSleepLlmId, "deterministic-only")
+    }
 }

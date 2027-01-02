@@ -193,7 +193,7 @@ final class FerroMemoriesAppModel {
     var sleepSchedule: String = "Idle on AC (Recommended)" {
         didSet { persistPreferencesIfReady() }
     }
-    var selectedSleepLlmId: String = "apple-foundation-models" {
+    var selectedSleepLlmId: String = "deterministic-only" {
         didSet { persistPreferencesIfReady() }
     }
     var autoPruneEnabled: Bool = true {

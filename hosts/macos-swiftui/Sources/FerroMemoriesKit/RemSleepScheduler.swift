@@ -211,67 +211,6 @@ public struct OllamaConsolidationAdapter: SleepConsolidationAdapter {
     }
 }
 
-/// Checks Apple Intelligence FoundationModels runtime availability (macOS 26+) with graceful fallback.
-public struct AppleFoundationModelsAdapter: SleepConsolidationAdapter {
-    public let id = "apple-foundation-models"
-
-    public init() {}
-
-    public static func isRuntimeSupported() -> Bool {
-        if #available(macOS 26.0, *) {
-            return NSClassFromString("FoundationModels.SystemLanguageModel") != nil
-        }
-        return false
-    }
-
-    public func isAvailable() async -> Bool {
-        Self.isRuntimeSupported()
-    }
-
-    public func consolidate(episodes: [EpisodicTurn]) async throws -> ConsolidationResult {
-        // Until FoundationModels exposes a direct non-UI Swift module in macOS SDK, delegate cleanly to deterministic extractor.
-        let det = try await DeterministicConsolidationAdapter().consolidate(episodes: episodes)
-        return ConsolidationResult(
-            adapterUsed: Self.isRuntimeSupported() ? id : "deterministic-only",
-            fallbackUsed: true,
-            candidates: det.candidates,
-            durationMs: det.durationMs,
-            notes: Self.isRuntimeSupported()
-                ? "FoundationModels runtime detected; used deterministic safety pass."
-                : "FoundationModels unavailable on this macOS version; fell back to deterministic extractor."
-        )
-    }
-}
-
-/// Delegates idle consolidation to an available ACP harness CLI (`claude` / `codex` / `opencode`) when invoked.
-public struct AcpHarnessConsolidationAdapter: SleepConsolidationAdapter {
-    public let id = "acp-harness"
-    public let executableURL: URL?
-
-    public init(executableURL: URL? = nil) {
-        self.executableURL = executableURL ?? SubprocessRunner.locateExecutable(["opencode", "claude", "codex"])
-    }
-
-    public func isAvailable() async -> Bool {
-        executableURL != nil
-    }
-
-    public func consolidate(episodes: [EpisodicTurn]) async throws -> ConsolidationResult {
-        guard executableURL != nil else {
-            throw TransportError.toolMissing("opencode/claude/codex")
-        }
-        // Safe non-destructive deterministic consolidation until explicit user consent enables headless harness prompts.
-        let det = try await DeterministicConsolidationAdapter().consolidate(episodes: episodes)
-        return ConsolidationResult(
-            adapterUsed: id,
-            fallbackUsed: true,
-            candidates: det.candidates,
-            durationMs: det.durationMs,
-            notes: "ACP harness detected at \(executableURL!.path); used deterministic offline pass."
-        )
-    }
-}
-
 public struct SleepRunRecord: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let ranAt: Date
@@ -335,10 +274,6 @@ public actor RemSleepScheduler {
             let cached = LocalRuntimeProbeCache.get()
             let model = cached.ollamaModels.first ?? "qwen3.8-fast:latest"
             return OllamaConsolidationAdapter(modelName: model)
-        case "apple-foundation-models":
-            return AppleFoundationModelsAdapter()
-        case "acp-harness":
-            return AcpHarnessConsolidationAdapter()
         default:
             return DeterministicConsolidationAdapter()
         }

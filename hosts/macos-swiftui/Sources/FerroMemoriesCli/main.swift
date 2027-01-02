@@ -39,7 +39,7 @@ let cmd = rawArgs[0]
 let rest = Array(rawArgs.dropFirst())
 let parsed = parseFlags(rest)
 
-if cmd == "help" || cmd == "--help" || cmd == "-h" {
+if AiNativeHelp.isAskedFor(by: rawArgs) {
     if parsed.flags["json"] == "true" {
         print(AiNativeHelp.helpJsonString())
     } else {

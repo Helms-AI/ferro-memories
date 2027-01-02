@@ -80,6 +80,11 @@ struct ProjectMap: Equatable {
         withoutFile = own.filter { $0.citedPaths.allSatisfy { Self.clean($0).isEmpty } && (filter == .all || $0.attentionReason != nil) }
         selected = folders.lazy.flatMap(\.files).first { $0.path == selectedPath }
 
+        guard !files.isEmpty || !tracked.isEmpty else {
+            headline = "Nothing on the map yet"
+            outdated = "A memory appears here when it names a file."
+            return
+        }
         let known = files.count { tracked.contains($0.path) }
         headline = "Agents know something about " + (tracked.isEmpty ? Self.count(files.count) : "\(known) of \(Self.count(tracked.count))")
         outdated = switch files.count(where: { $0.needsLook > 0 }) {
