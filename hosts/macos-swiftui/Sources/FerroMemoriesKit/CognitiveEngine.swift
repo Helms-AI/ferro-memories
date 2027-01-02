@@ -1152,7 +1152,9 @@ public final class BrainStore: @unchecked Sendable {
             var offered: [SynapseEnvelope] = []
             var changed = Set<String>()
             var copies: [String: [Int]] = [:]
-            for i in cache.atoms.indices {
+            // Of two copies the first one stays, so the most trusted come first.
+            let byTrust = cache.atoms.indices.sorted { (-cache.atoms[$0].trustTier.weight, $0) < (-cache.atoms[$1].trustTier.weight, $1) }
+            for i in byTrust {
                 let atom = cache.atoms[i]
                 if let first = copies[atom.contentHash]?.first(where: { cache.atoms[$0].isCopy(of: atom) }) {
                     if atom.pinned && !cache.atoms[first].pinned {

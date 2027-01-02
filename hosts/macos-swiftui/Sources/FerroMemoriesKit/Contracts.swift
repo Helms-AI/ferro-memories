@@ -94,6 +94,13 @@ public enum TrustTier: String, Codable, Sendable, CaseIterable {
         case .externalPack: return 0.55
         }
     }
+
+    /// A newer version may have saved a level this one doesn't know. It must never count as written by the person.
+    public init(stored: String) { self = TrustTier(rawValue: stored) ?? .observed }
+
+    public init(from decoder: Decoder) throws {
+        self.init(stored: try decoder.singleValueContainer().decode(String.self))
+    }
 }
 
 public enum ContextLens: String, Codable, Sendable, CaseIterable, Identifiable {

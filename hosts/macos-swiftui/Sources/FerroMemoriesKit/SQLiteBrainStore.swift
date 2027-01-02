@@ -590,7 +590,7 @@ public final class SQLiteBrainStore: @unchecked Sendable {
             let recallCount = Int(sqlite3_column_int64(stmt, 15))
             let pinned = sqlite3_column_int(stmt, 16) != 0
             let corrob = Int(sqlite3_column_int64(stmt, 17))
-            let trust = TrustTier(rawValue: columnText(stmt, index: 18)) ?? .selfAuthored
+            let trust = TrustTier(stored: columnText(stmt, index: 18))
             let supersededBy = columnOptionalText(stmt, index: 19)
             let freshness = FreshnessState(rawValue: columnText(stmt, index: 20)) ?? .fresh
             let driftedCount = Int(sqlite3_column_int64(stmt, 21))
