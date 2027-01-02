@@ -320,9 +320,8 @@ final class FerroMemoriesCliTests: XCTestCase {
         func pick(for question: String, from notes: [String]) async throws -> [Int] { [0] }
     }
 
-    private struct SameVector: TextVectorizing {
-        let id = "same"
-        func vector(for text: String) -> [Float]? { [1, 0] }
+    private struct SameVector: WordVectorizing {
+        func vector(for word: String) -> [Float]? { [1, 0] }
     }
 
     func testSearchWhyAndFixFindMemoriesByMeaningUnlessAskedForWordsOnly() throws {

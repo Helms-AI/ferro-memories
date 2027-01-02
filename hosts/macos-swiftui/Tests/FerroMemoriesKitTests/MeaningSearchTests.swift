@@ -3,11 +3,9 @@ import XCTest
 
 /// Finding memories by what they mean. Words stay the base: a model only adds and orders.
 final class MeaningSearchTests: XCTestCase {
-    private struct Vectors: TextVectorizing {
-        let id = "test"
-        func vector(for text: String) -> [Float]? {
-            let words = text.lowercased()
-            return [words.contains("cents") || words.contains("money") ? 1 : 0, words.contains("monday") ? 1 : 0, words.contains("receipt") ? 1 : 0.1]
+    private struct Vectors: WordVectorizing {
+        func vector(for word: String) -> [Float]? {
+            ["money": [1, 0], "cents": [0.9, 0.1], "amount": [0.8, 0.2], "bank": [0.5, 0.5], "printer": [0, 1]][word]
         }
     }
 
@@ -87,12 +85,12 @@ final class MeaningSearchTests: XCTestCase {
         XCTAssertEqual(found, [])
     }
 
-    func testAnEditedMemoryGetsANewVector() async throws {
-        _ = await find("how do we represent money", Picker([]))
-        try remember("b", .gotcha, "Money moves slowly", "Raise the timeout.")
-        let picker = Picker(["Money moves"])
+    func testRelatedWordsPutAMemoryAmongTheCandidates() async throws {
+        for number in 0..<60 { try remember("n\(number)", .decision, "Printer tray \(number)", "Paper.") }
+        let picker = Picker(["Prices"])
         let found = await find("how do we represent money", picker)
-        XCTAssertEqual(found, ["b"])
-        XCTAssertEqual(Set(picker.asked.first?.prefix(2).map { String($0.prefix(6)) } ?? []), ["Money ", "Prices"], "the two about money come first")
+        XCTAssertEqual(found, ["a"])
+        XCTAssertEqual(picker.asked.first?.count, 48)
+        XCTAssertTrue(picker.asked.first?.first?.hasPrefix("Prices") == true)
     }
 }

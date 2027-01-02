@@ -20,6 +20,7 @@ struct SearchPresentation: Equatable {
     private let usedTokens: Int
     private let budgetTokens: Int
     private let elsewhere: Int
+    private let isLooking: Bool
 
     var isAsking: Bool { !question.isEmpty }
 
@@ -27,7 +28,8 @@ struct SearchPresentation: Equatable {
     ///   - given: the answer that fits in `budget` tokens
     ///   - matches: every memory that matches, without a budget
     ///   - elsewhere: how many more match outside the chosen lens
-    init(question: String, given: [SearchHit], budget: Int, matches: [SearchHit], elsewhere: Int, selectedID: String?) {
+    ///   - isLooking: whether memories with the same meaning may still arrive
+    init(question: String, given: [SearchHit], budget: Int, matches: [SearchHit], elsewhere: Int, selectedID: String?, isLooking: Bool = false) {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         func result(_ hit: SearchHit) -> Result {
             Result(atom: hit.atom, tokens: hit.cardTokens, reasons: Self.reasons(question, for: hit.atom))
@@ -44,6 +46,7 @@ struct SearchPresentation: Equatable {
         usedTokens = given.reduce(0) { $0 + $1.cardTokens }
         budgetTokens = budget
         self.elsewhere = elsewhere
+        self.isLooking = isLooking
     }
 
     var headline: String {
@@ -57,9 +60,13 @@ struct SearchPresentation: Equatable {
 
     var note: String {
         guard isAsking else { return "You see the same memories, in the same order, as your agents." }
+        return isLooking ? wordNote + " Looking for the same meaning…" : wordNote
+    }
+
+    private var wordNote: String {
         if given.isEmpty, leftOut.isEmpty {
             return elsewhere == 0
-                ? "No memory shares a word with this question."
+                ? "No memory matches this question\(isLooking ? " yet" : "")."
                 : elsewhere == 1 ? "1 memory outside this lens matches." : "\(elsewhere) memories outside this lens match."
         }
         let used = "\(usedTokens) of \(budgetTokens) tokens used."
@@ -77,11 +84,13 @@ struct SearchPresentation: Equatable {
     }
 
     private static func reasons(_ question: String, for atom: MemoryAtom) -> [String] {
-        places(atom).compactMap { place in
+        let found = places(atom).compactMap { place -> String? in
             let words = CodeTokenizer.sharedWords(question, in: place.text).map { "“\($0)”" }
             guard !words.isEmpty else { return nil }
             return "\(words.formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))) \(words.count == 1 ? "is" : "are") in the \(place.name)"
         }
+        guard found.isEmpty, MeaningSearch.isQuestion(question) else { return found }
+        return ["It shares no word with the question. Apple's model on this Mac chose it for its meaning."]
     }
 
     /// The words of `text` that answer the question.

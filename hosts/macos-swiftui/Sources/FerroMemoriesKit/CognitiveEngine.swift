@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import NaturalLanguage
 import os
@@ -795,29 +794,6 @@ public final class BrainStore: @unchecked Sendable {
             atom.supersededBy == nil && kindFilter?.contains(atom.kind) != false
                 && MemoryRouter.isAtomVisible(atom, lens: lens, activeVault: activeVault, activeRepo: activeRepo)
         }
-    }
-
-    /// Reads the stored vectors and calculates at most `limit` missing ones. An edited memory gets a new one.
-    func meaningVectors(of atoms: [MemoryAtom], using model: any TextVectorizing, adding limit: Int) -> [String: [Float]] {
-        func key(_ atom: MemoryAtom) -> String {
-            let digest = SHA256.hash(data: Data(MeaningSearch.text(atom).utf8)).prefix(8)
-            return "\(model.id)#" + digest.map { String(format: "%02x", $0) }.joined()
-        }
-        let stored = Dictionary(sqlite.listVectors().map { ($0.atomId + $0.embedderId, $0) }, uniquingKeysWith: { first, _ in first })
-        var vectors: [String: [Float]] = [:]
-        var added = 0
-        for atom in atoms {
-            let key = key(atom)
-            if let record = stored[atom.id + key] {
-                vectors[atom.id] = record.blob.map { Float(Int8(bitPattern: $0)) * record.scale }
-            } else if added < limit, let vector = model.vector(for: MeaningSearch.text(atom)) {
-                added += 1
-                vectors[atom.id] = vector
-                try? sqlite.deleteVectors(atomId: atom.id)
-                try? storeAtomVector(atomId: atom.id, embedderId: key, vector: vector)
-            }
-        }
-        return vectors
     }
 
     public func graphEdges(for nodeId: String) -> [GraphEdge] {

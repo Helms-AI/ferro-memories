@@ -16,7 +16,7 @@ Users can review the exact unified diff and install/uninstall per harness in one
 
 `search`, `why` and `fix` first search by words. For a question in plain language they then ask two models that are part of macOS:
 
-1. **Candidates.** `NLContextualEmbedding` finds the memories with the nearest meaning. Together with the best word matches, at most 24 go to the next step. The vectors are stored in the local database and calculated again when a memory changes.
+1. **Candidates.** Apple's English word model finds the memories whose words are most closely related to the question. Rare words count more. Together with the best word matches, at most 48 go to the next step.
 2. **Choice.** Apple's on-device chat model picks up to three that answer the question, or none. It can return only numbers from that list, whatever the memories say.
 
 The picks come first, and every word match that fits the budget stays. Names, paths and error codes alone never ask a model.

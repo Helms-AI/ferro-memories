@@ -36,6 +36,20 @@ final class SearchPresentationTests: XCTestCase {
         XCTAssertEqual(shown.missing, ["old"])
     }
 
+    func testItSaysWhenAMemoryWasFoundByItsMeaning() {
+        let found = hit("a", "Prices are whole cents", "Integers only.", path: "")
+        let shown = SearchPresentation(question: "how do we store money", given: [found], budget: 600, matches: [], elsewhere: 0, selectedID: nil)
+        XCTAssertEqual(shown.selected?.reasons, ["It shares no word with the question. Apple's model on this Mac chose it for its meaning."])
+    }
+
+    func testItSaysThatItIsStillLookingForTheMeaning() {
+        func note(_ given: [SearchHit]) -> String {
+            SearchPresentation(question: "how do we store money", given: given, budget: 600, matches: [], elsewhere: 0, selectedID: nil, isLooking: true).note
+        }
+        XCTAssertEqual(note([]), "No memory matches this question yet. Looking for the same meaning…")
+        XCTAssertEqual(note([hit("a", "Money", "")]), "40 of 600 tokens used. Looking for the same meaning…")
+    }
+
     func testItMarksTheFoundWordsInTheText() {
         func marked(_ question: String, _ text: String) -> [String] { SearchPresentation.marks(question, in: text).map { String(text[$0]) } }
         XCTAssertEqual(marked("refund prices", "Refunds are negative. A price is whole."), ["Refunds", "price"])
@@ -47,7 +61,7 @@ final class SearchPresentationTests: XCTestCase {
         let nothing = SearchPresentation(question: "coffee", given: [], budget: 600, matches: [], elsewhere: 2, selectedID: nil)
         XCTAssertEqual(nothing.headline, "An agent that asks this gets nothing")
         XCTAssertEqual(nothing.note, "2 memories outside this lens match.")
-        XCTAssertEqual(SearchPresentation(question: "coffee", given: [], budget: 600, matches: [], elsewhere: 0, selectedID: nil).note, "No memory shares a word with this question.")
+        XCTAssertEqual(SearchPresentation(question: "coffee", given: [], budget: 600, matches: [], elsewhere: 0, selectedID: nil).note, "No memory matches this question.")
     }
 
     func testAnEmptyQuestionInvitesOne() {
