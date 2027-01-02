@@ -463,13 +463,18 @@ public final class BrainStore: @unchecked Sendable {
     }
 
     @discardableResult
-    public func remember(_ rawAtom: MemoryAtom, repoRoot: URL? = nil, notify: Bool = true) throws -> MemoryAtom {
+    public func remember(_ atom: MemoryAtom, repoRoot: URL? = nil, notify: Bool = true, unchosen: Set<PlacementField> = []) throws -> MemoryAtom {
+        var rawAtom = atom
         for p in rawAtom.citedPaths where MemoryRouter.isHardExcludedPath(p) {
             let dlq = DeadLetterEntry(reason: "E_SECRET_PATH_EXCLUDED", atomId: rawAtom.id, detail: p)
             try? sqlite.appendDeadLetter(dlq, notify: notify)
             lock.withLock { $0.deadLetters.insert(dlq, at: 0) }
             throw GuardedPipelineError.secretPathExcluded(p)
         }
+        let placement = try rules(for: repoRoot).placement(of: rawAtom, branch: branch(for: repoRoot))
+        if unchosen.contains(.vault) { rawAtom.vaultId = placement.vaultId }
+        if unchosen.contains(.ring) { rawAtom.ring = placement.ring }
+        rawAtom = placement.limiting(rawAtom)
 
         let rTitle = RedactorChain.shared.redact(rawAtom.title)
         let rSummary = RedactorChain.shared.redact(rawAtom.summary)
@@ -519,6 +524,38 @@ public final class BrainStore: @unchecked Sendable {
             try? sqlite.setMeta(key: "redactions_applied", value: String(newRedactions), notify: false)
         }
         return finalClean
+    }
+
+    private func rules(for repoRoot: URL?) -> MemoryRouter {
+        repoRoot.map { MemoryRouter.loadWithRepoPolicy(repoRoot: $0, base: router) } ?? router
+    }
+
+    /// Reading the branch starts Git, so only when a rule asks for it.
+    private func branch(for repoRoot: URL?) -> String {
+        guard let repoRoot, rules(for: repoRoot).userRules.contains(where: { !$0.branch.isEmpty }) else { return "" }
+        return GitFreshnessEngine.detectLiveWorkingContext(repoRoot: repoRoot).branch
+    }
+
+    /// Memories that were saved before a rule existed, and go further than it allows.
+    public func memoriesOutsideRules(repoRoot: URL? = nil) -> [MemoryAtom] {
+        let rules = rules(for: repoRoot)
+        return atoms.filter { atom in
+            guard let placement = try? rules.placement(of: atom) else { return false }
+            return placement.limiting(atom) != atom
+        }
+    }
+
+    /// Moves those memories closer. Copies that wait in the sharing queue are withdrawn.
+    @discardableResult
+    public func applyRules(repoRoot: URL? = nil) -> Int {
+        let rules = rules(for: repoRoot)
+        let moved = memoriesOutsideRules(repoRoot: repoRoot).compactMap { atom in (try? rules.placement(of: atom))?.limiting(atom) }
+        guard !moved.isEmpty, (try? sqlite.upsertAtoms(moved, notify: true)) != nil else { return 0 }
+        lock.withLock { cache in
+            for atom in moved { if let index = cache.atomPos[atom.id] { cache.atoms[index] = atom } }
+        }
+        withdrawCopies(ofAtoms: Set(moved.map(\.id)))
+        return moved.count
     }
 
     @discardableResult
@@ -1175,6 +1212,7 @@ public final class BrainStore: @unchecked Sendable {
                 }
                 // Copies in the queue are found by their text, so the same words from another project wait for the next sleep.
                 if options.offersToShare && atom.ring == .ring2Team && atom.freshness == .fresh && !cache.airlock.contains(where: { $0.atomId == atom.id }),
+                   let placement = try? cache.router.placement(of: atom), placement.limiting(atom) == atom,
                    let envelope = try? SynapseAirlock.prepareEnvelope(atom: atom, channel: atom.repoSlug),
                    !cache.airlock.contains(where: { $0.atomHash == envelope.atomHash }) {
                     cache.airlock.insert(envelope, at: 0)
@@ -1526,6 +1564,7 @@ public final class BrainStore: @unchecked Sendable {
             throw GuardedPipelineError.ringViolation(atomId)
         }
         do {
+            guard try router.placement(of: atom).limiting(atom) == atom else { throw GuardedPipelineError.ringViolation(atomId) }
             let env = try SynapseAirlock.prepareEnvelope(atom: atom, channel: channel)
             withdrawCopies(ofAtoms: [atomId])
             try sqlite.upsertAirlock(env, notify: true)

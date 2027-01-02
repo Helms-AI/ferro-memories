@@ -109,6 +109,36 @@ public struct RouteRule: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+extension RouteRule {
+    /// A rule without any condition speaks for everything else. It gives defaults, but it limits nothing.
+    public var isCatchAll: Bool {
+        [gitOrg, pathContains, branch, harness, remoteUrl, pathGlob, atomKind, tag].allSatisfy(\.isEmpty)
+    }
+}
+
+/// Where the rules put a memory.
+public struct Placement: Sendable, Equatable {
+    /// What applies when nobody chose.
+    public let vaultId: String
+    public let ring: TrustRing
+    /// As far as the memory may travel, whoever chose.
+    public let limit: TrustRing
+    public var isIsolated: Bool { MemoryRouter.isIsolatedVault(vaultId) }
+
+    /// The same memory, moved closer if it goes further than the rules allow.
+    public func limiting(_ atom: MemoryAtom) -> MemoryAtom {
+        var copy = atom
+        if copy.ring.rawValue > limit.rawValue { copy.ring = limit }
+        if isIsolated { copy.vaultId = vaultId }
+        return copy
+    }
+}
+
+/// What the person or agent left open when saving a memory.
+public enum PlacementField: Sendable, Hashable {
+    case vault, ring
+}
+
 public struct RouteTrace: Codable, Sendable, Equatable {
     public let schemaVersion: Int
     public let path: String
@@ -198,6 +228,30 @@ public struct MemoryRouter: Codable, Sendable, Equatable {
 
     public static func isIsolatedVault(_ vaultId: String) -> Bool {
         vaultId.lowercased().contains("isolated")
+    }
+
+    /// Isolation is part of the name of a vault, so a memory stays isolated after its rule is gone.
+    public static func isolatedVaultID(_ name: String) -> String {
+        isIsolatedVault(name) ? name : "isolated-\(name.isEmpty ? "client" : name)"
+    }
+
+    /// Where this memory belongs. Of several files, the one with the strictest rule decides.
+    public func placement(of atom: MemoryAtom, branch: String = "") throws -> Placement {
+        let org = atom.repoSlug.split(separator: "/").first.map(String.init) ?? ""
+        let placements = try (atom.citedPaths.isEmpty ? [""] : atom.citedPaths).map { path in
+            let trace = routeExplain(path: path, gitOrg: org, branch: branch, harness: atom.harnessId, kind: atom.kind, remoteUrl: atom.repoSlug)
+            guard !trace.blocked else {
+                throw trace.matchedLayer == "ignore_policy" ? GuardedPipelineError.pathIgnored(path) : .secretPathExcluded(path)
+            }
+            let ring = TrustRing(rawValue: trace.ring) ?? .ring0Subconscious
+            let rule = userRules.first { $0.id == trace.matchedRuleId }
+            let policy = repoPolicies.first { path.contains($0.repoMatch) || atom.repoSlug.contains($0.repoMatch) }
+            let isLimit = trace.matchedLayer == "user_rule" && rule?.isCatchAll != true
+            return Placement(vaultId: trace.vaultId, ring: ring, limit: isLimit ? ring : policy?.maxRing ?? .ring3Ecosystem)
+        }
+        return placements.min { a, b in
+            (a.isIsolated ? 0 : 1, a.limit.rawValue, a.ring.rawValue) < (b.isIsolated ? 0 : 1, b.limit.rawValue, b.ring.rawValue)
+        } ?? Placement(vaultId: "personal", ring: .ring1Personal, limit: .ring3Ecosystem)
     }
 
     /// Returns a router enriched with `<repoRoot>/.ferro-memories.toml` and `<repoRoot>/.memoriesignore`.
@@ -321,10 +375,12 @@ public struct MemoryRouter: Codable, Sendable, Equatable {
             let kindOk = rule.atomKind.isEmpty || rule.atomKind.caseInsensitiveCompare(kind.rawValue) == .orderedSame
             let tagOk = rule.tag.isEmpty || tagSet.contains(rule.tag.lowercased())
             if orgOk && remoteOk && pathOk && globOk && brOk && harOk && kindOk && tagOk {
+                ring = rule.isolated ? .ring0Subconscious : TrustRing(rawValue: min(rule.ring.rawValue, maxRing.rawValue)) ?? .ring0Subconscious
+                // The project's own default vault is closer than a rule for everything else.
+                if rule.isCatchAll && matchedLayer == "in_repo_policy" { break }
                 matchedLayer = "user_rule"
                 matchedRuleId = rule.id
-                vaultId = rule.vaultId
-                ring = TrustRing(rawValue: min(rule.ring.rawValue, maxRing.rawValue)) ?? .ring0Subconscious
+                vaultId = rule.isolated ? Self.isolatedVaultID(rule.vaultId) : rule.vaultId
                 ttl = rule.retentionTtlDays
                 airlock = rule.airlockMode
                 steps.append("L3 UserRule[\(rule.id)]: vault=\(vaultId) ring=\(ring.rawValue) airlock=\(airlock.rawValue)")
