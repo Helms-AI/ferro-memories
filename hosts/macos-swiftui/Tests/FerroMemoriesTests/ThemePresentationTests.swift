@@ -44,9 +44,9 @@ final class ThemePresentationTests: XCTestCase {
             XCTAssertEqual(style.info, Color(ferroHex: resolved.tokens.info))
             XCTAssertEqual(style.radiusSm, CGFloat(resolved.tokens.radiusSm))
             XCTAssertEqual(style.spaceSm, CGFloat(resolved.tokens.spaceSm))
-            XCTAssertEqual(style.displayFont(18), .custom("Syne", size: 18).weight(.bold), "the first font of the theme's list")
-            XCTAssertEqual(style.monoFont(11), .custom("IBM Plex Mono", size: 11))
-            XCTAssertEqual(style.bodyFont(13, weight: .semibold), .system(size: 13).weight(.semibold))
+            XCTAssertEqual(style.displayFont(.title), .custom("Syne", size: 18).weight(.bold), "the first font of the theme's list")
+            XCTAssertEqual(style.monoFont(.path), .custom("IBM Plex Mono", size: 12))
+            XCTAssertEqual(style.bodyFont(.body, weight: .semibold), .system(size: 13).weight(.semibold))
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: files.home.path))
     }

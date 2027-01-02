@@ -46,17 +46,17 @@ private struct QuestionBand: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: theme.spaceMd) {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(theme.textSecondary).accessibilityHidden(true)
+                    Image(systemName: "magnifyingglass").font(theme.iconFont(.search)).foregroundStyle(theme.textSecondary).accessibilityHidden(true)
                     TextField("", text: $model.searchQuery)
                         .textFieldStyle(.plain)
-                        .font(theme.bodyFont(18, weight: .regular))
+                        .font(theme.bodyFont(.question, weight: .regular))
                         .foregroundStyle(theme.textPrimary)
                         .focused($focused)
                         // macOS draws its own prompt too faintly to read, so this one uses the theme's colour.
                         .overlay(alignment: .leading) {
                             if model.searchQuery.isEmpty {
                                 Text("Why does the tax table not update?")
-                                    .font(theme.bodyFont(18, weight: .regular)).foregroundStyle(theme.textSecondary)
+                                    .font(theme.bodyFont(.question, weight: .regular)).foregroundStyle(theme.textSecondary)
                                     .allowsHitTesting(false).accessibilityHidden(true)
                             }
                         }
@@ -66,16 +66,16 @@ private struct QuestionBand: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(height: 46)
-                .inputFrame()
+                .inputFrame(.prompt)
                 FerroDropdown(selection: budget, options: Self.budgets, label: { "\($0) tokens" }, prefix: "Room", height: 46)
                     .fixedSize()
             }
             HStack(alignment: .firstTextBaseline, spacing: theme.spaceLg) {
                 VStack(alignment: .leading, spacing: theme.spaceXs) {
                     Text(shown.headline)
-                        .font(theme.displayFont(20)).foregroundStyle(theme.textPrimary)
+                        .heading(.screen)
                         .accessibilityAddTraits(.isHeader)
-                    Text(shown.note).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    Text(shown.note).font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: theme.spaceSm)
@@ -127,7 +127,7 @@ private struct ResultList: View {
                     switch entry {
                     case let .heading(title):
                         Text(title)
-                            .font(theme.bodyFont(12.5, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                            .font(theme.bodyFont(.detail, weight: .semibold)).foregroundStyle(theme.textSecondary)
                             .accessibilityAddTraits(.isHeader)
                             .padding(.top, 14)
                             .padding(.bottom, 6)
@@ -137,7 +137,7 @@ private struct ResultList: View {
                 }
                 if !shown.missing.isEmpty {
                     Text("Found nowhere: \(shown.missing.map { "“\($0)”" }.joined(separator: ", "))")
-                        .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
+                        .font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary)
                         .padding(.top, theme.spaceLg)
                 }
             }
@@ -149,7 +149,7 @@ private struct ResultList: View {
 }
 
 private struct ResultRow: View {
-    @Environment(\.uiTheme) private var theme
+    @Environment(\.uiTheme) private var base
     let question: String
     let result: SearchPresentation.Result
     let selected: Bool
@@ -157,15 +157,16 @@ private struct ResultRow: View {
     @State private var hovering = false
 
     var body: some View {
+        let theme = base.over(selected ? .chosen : hovering ? .hover : nil)
         Button(action: open) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: theme.spaceSm) {
-                    Text(theme.marked(question, in: result.atom.title)).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
+                    Text(theme.marked(question, in: result.atom.title)).font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
                     Spacer(minLength: theme.spaceSm)
-                    Text(result.atom.kind.displayName).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
+                    Text(result.atom.kind.displayName).font(theme.bodyFont(.caption, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
                 }
                 Text(theme.marked(question, in: result.atom.summary))
-                    .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    .font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary)
                     .multilineTextAlignment(.leading).lineLimit(2)
             }
             .padding(.horizontal, theme.spaceMd)
@@ -175,7 +176,7 @@ private struct ResultRow: View {
             .overlay(alignment: .top) { HairLine(betweenRows: true) }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .pressable(.row)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -215,7 +216,7 @@ private struct ResultDetail: View {
                         }
                     }
                     if !atom.body.isEmpty, atom.body != atom.summary {
-                        section("If the agent asks for more") { Text(atom.body).lineSpacing(3) }
+                        section("If the agent asks for more") { Text(atom.body).lineSpacing(theme.lineSpacing(.body)) }
                     }
                 }
                 .padding(22)
@@ -243,13 +244,13 @@ private struct ResultDetail: View {
                 Spacer(minLength: theme.spaceSm)
                 Text("\(result.tokens) tokens").fontWeight(.regular)
             }
-            .font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textSecondary)
+            .font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.textSecondary)
             VStack(alignment: .leading, spacing: 10) {
-                Text(theme.marked(question, in: atom.title)).font(theme.displayFont(17)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
-                Text(theme.marked(question, in: atom.summary)).font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textPrimary).lineSpacing(4)
-                ForEach(atom.citedPaths, id: \.self) { Text($0).font(theme.monoFont(12)).foregroundStyle(theme.info) }
+                Text(theme.marked(question, in: atom.title)).heading(.card).accessibilityAddTraits(.isHeader)
+                Text(theme.marked(question, in: atom.summary)).font(theme.bodyFont(.lead, weight: .regular)).foregroundStyle(theme.textPrimary).lineSpacing(theme.lineSpacing(.lead))
+                ForEach(atom.citedPaths, id: \.self) { Text($0).font(theme.monoFont(.path)).foregroundStyle(theme.info) }
                 if atom.freshness != .fresh {
-                    Text(atom.freshnessText).font(theme.bodyFont(12.5, weight: .medium)).foregroundStyle(theme.warning)
+                    Text(atom.freshnessText).font(theme.bodyFont(.detail, weight: .medium)).foregroundStyle(theme.warning)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -257,15 +258,15 @@ private struct ResultDetail: View {
             .padding(theme.spaceLg)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(theme.canvas)
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+            .overlay(RoundedRectangle(cornerRadius: theme.cardRadius).strokeBorder(theme.borderStrong, lineWidth: theme.borderWidth))
+            .clipShape(RoundedRectangle(cornerRadius: theme.cardRadius))
         }
     }
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: theme.spaceXs) {
-            Text(title).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textSecondary).accessibilityAddTraits(.isHeader)
-            content().font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textPrimary)
+            Text(title).font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.textSecondary).accessibilityAddTraits(.isHeader)
+            content().font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textPrimary)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -283,9 +284,9 @@ private struct NothingFound: View {
                 .clipped()
             VStack(alignment: .leading, spacing: 14) {
                 Text(model.atoms.isEmpty ? "You have no memories yet" : shown.isAsking ? "Should an agent know this?" : "No memories in this project yet")
-                    .font(theme.displayFont(20)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
+                    .heading(.screen).accessibilityAddTraits(.isHeader)
                 Text("Save the answer as a memory, and the next agent that asks gets it.")
-                    .font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textSecondary).lineSpacing(3)
+                    .font(theme.bodyFont(.lead, weight: .regular)).foregroundStyle(theme.textSecondary).lineSpacing(theme.lineSpacing(.lead))
                 HStack(spacing: theme.spaceSm) {
                     FerroPrimaryButton(title: "Add a memory", height: 32) {
                         model.homeForm = .remember

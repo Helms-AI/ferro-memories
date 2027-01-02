@@ -42,15 +42,15 @@ private struct SharingBand: View {
             CharacterPicture(pose: .holdingTheDoor).frame(width: 280).frame(minHeight: 168, maxHeight: .infinity).clipped()
             VStack(alignment: .leading, spacing: theme.spaceSm) {
                 Text(review.headline)
-                    .font(theme.displayFont(20)).foregroundStyle(theme.textPrimary)
+                    .heading(.screen)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text("Nothing leaves this Mac until you approve it and choose Send.")
-                    .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    .font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 ForEach(model.sharingOutcomes, id: \.route) { outcome in
                     Label(outcome.text, systemImage: outcome.succeeded ? "checkmark" : "exclamationmark.triangle")
-                        .font(theme.bodyFont(13, weight: .medium))
+                        .font(theme.bodyFont(.body, weight: .medium))
                         .foregroundStyle(outcome.succeeded ? theme.textPrimary : theme.warning)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -64,7 +64,7 @@ private struct SharingBand: View {
                         height: 32, disabled: blocked != nil || model.isSyncingSynapse
                     ) { model.sendApproved() }
                     if let blocked {
-                        Text(blocked).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary)
+                        Text(blocked).font(theme.bodyFont(.caption, weight: .regular)).foregroundStyle(theme.textSecondary)
                     }
                 }
                 FerroSecondaryButton(model.showConnections ? "Back to the review" : "Connections") {
@@ -112,8 +112,8 @@ private struct CopyList: View {
                     switch entry {
                     case let .heading(title, count):
                         HStack(spacing: 6) {
-                            Text(title).font(theme.bodyFont(12.5, weight: .semibold))
-                            Text("\(count)").font(theme.bodyFont(12.5, weight: .regular))
+                            Text(title).font(theme.bodyFont(.detail, weight: .semibold))
+                            Text("\(count)").font(theme.bodyFont(.detail, weight: .regular))
                         }
                         .foregroundStyle(theme.textSecondary)
                         .accessibilityElement(children: .combine)
@@ -133,22 +133,23 @@ private struct CopyList: View {
 }
 
 private struct CopyRow: View {
-    @Environment(\.uiTheme) private var theme
+    @Environment(\.uiTheme) private var base
     let copy: SharingReview.Copy
     let selected: Bool
     let open: () -> Void
     @State private var hovering = false
 
     var body: some View {
+        let theme = base.over(selected ? .chosen : hovering ? .hover : nil)
         Button(action: open) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: theme.spaceSm) {
-                    Text(copy.title).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
+                    Text(copy.title).font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
                     Spacer(minLength: theme.spaceSm)
-                    Text(copy.audience).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
+                    Text(copy.audience).font(theme.bodyFont(.caption, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
                 }
                 Text(copy.cautions.first?.text ?? copy.summary)
-                    .font(theme.bodyFont(12.5, weight: .regular))
+                    .font(theme.bodyFont(.detail, weight: .regular))
                     .foregroundStyle(copy.cautions.isEmpty ? theme.textSecondary : theme.warning)
                     .lineLimit(1)
             }
@@ -159,7 +160,7 @@ private struct CopyRow: View {
             .overlay(alignment: .top) { HairLine(betweenRows: true) }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .pressable(.row)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -193,11 +194,11 @@ private struct CopyDetail: View {
 
     private var cautions: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Look closely").font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.warning)
+            Text("Look closely").font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.warning)
                 .accessibilityAddTraits(.isHeader)
             ForEach(copy.cautions, id: \.text) { caution in
                 Text(caution.excerpts.isEmpty ? caution.text : "\(caution.text): \(caution.excerpts.joined(separator: ", "))")
-                    .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textPrimary)
+                    .font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -207,20 +208,20 @@ private struct CopyDetail: View {
     private var letter: some View {
         VStack(alignment: .leading, spacing: theme.spaceSm) {
             Text(copy.audience == TrustRing.ring3Ecosystem.audience ? "Everyone can read this" : "\(copy.audience) \(copy.sent ? "can" : "will") read this")
-                .font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textSecondary)
+                .font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.textSecondary)
             VStack(alignment: .leading, spacing: 10) {
-                Text(marked(copy.title)).font(theme.displayFont(17)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
-                Text(marked(copy.summary)).font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textPrimary).lineSpacing(4)
-                if !copy.file.isEmpty { Text(marked(copy.file)).font(theme.monoFont(12)).foregroundStyle(theme.info) }
-                Text(copy.kind).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
+                Text(marked(copy.title)).heading(.card).accessibilityAddTraits(.isHeader)
+                Text(marked(copy.summary)).font(theme.bodyFont(.lead, weight: .regular)).foregroundStyle(theme.textPrimary).lineSpacing(theme.lineSpacing(.lead))
+                if !copy.file.isEmpty { Text(marked(copy.file)).font(theme.monoFont(.path)).foregroundStyle(theme.info) }
+                Text(copy.kind).font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(theme.textSecondary)
             }
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             .padding(theme.spaceLg)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(theme.canvas)
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+            .overlay(RoundedRectangle(cornerRadius: theme.cardRadius).strokeBorder(theme.borderStrong, lineWidth: theme.borderWidth))
+            .clipShape(RoundedRectangle(cornerRadius: theme.cardRadius))
         }
     }
 
@@ -240,8 +241,8 @@ private struct CopyDetail: View {
 
     private func section(_ title: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: theme.spaceXs) {
-            Text(title).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textSecondary)
-            Text(text).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textPrimary)
+            Text(title).font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.textSecondary)
+            Text(text).font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textPrimary)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -252,7 +253,7 @@ private struct CopyDetail: View {
                 withAnimation(theme.medMotion) { showsRecord.toggle() }
             }
             if showsRecord {
-                Text(copy.record).textSelection(.enabled)
+                Text(theme.colored(record: copy.record)).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .outputBlock()
             }
@@ -263,7 +264,7 @@ private struct CopyDetail: View {
         HStack(spacing: theme.spaceSm) {
             if copy.sent {
                 Text("Already sent. It can't be taken back from here.")
-                    .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                    .font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
             } else if copy.approved {
                 FerroSecondaryButton("Take back approval", height: 32) { model.withdrawApproval(copy) }
             } else {
@@ -285,9 +286,9 @@ private struct NothingToReview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spaceMd) {
             Text("New memories for your team appear here after each sleep.")
-                .font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textPrimary)
+                .font(theme.bodyFont(.lead, weight: .regular)).foregroundStyle(theme.textPrimary)
             Text("Sleep is when FerroMemories sorts what your agents learned. It runs by itself, or you can start it now.")
-                .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
+                .font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary)
             FerroSecondaryButton("Look for memories to share", height: 32) { model.triggerRemSleep() }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -314,11 +315,11 @@ private struct ConnectionsPanel: View {
     }
 
     private func heading(_ text: String) -> some View {
-        Text(text).font(theme.displayFont(15)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
+        Text(text).heading(.section).accessibilityAddTraits(.isHeader)
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(theme.bodyFont(.body, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
     }
 
     private var people: some View {
@@ -328,9 +329,9 @@ private struct ConnectionsPanel: View {
             ForEach(model.storedPeers) { peer in
                 HStack(spacing: theme.spaceMd) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(peer.displayName).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                        Text(peer.displayName).font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.textPrimary)
                         Text(peer.verified ? "Key \(peer.fingerprint.prefix(16))" : "Key not verified")
-                            .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(peer.verified ? theme.textSecondary : theme.warning)
+                            .font(theme.bodyFont(.detail, weight: .regular)).foregroundStyle(peer.verified ? theme.textSecondary : theme.warning)
                     }
                     Spacer(minLength: theme.spaceSm)
                     FerroSecondaryButton("Remove") { model.removePeer(id: peer.id) }
@@ -352,10 +353,10 @@ private struct ConnectionsPanel: View {
 
     private var useInvite: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Invite from the other Mac").font(theme.bodyFont(13, weight: .medium)).foregroundStyle(theme.textPrimary)
+            Text("Invite from the other Mac").font(theme.bodyFont(.body, weight: .medium)).foregroundStyle(theme.textPrimary)
             HStack(spacing: theme.spaceSm) {
                 TextField("ferro-synapse://pair?…", text: $model.acceptInviteInput)
-                    .textFieldStyle(.plain).font(theme.monoFont(12)).foregroundStyle(theme.textPrimary)
+                    .textFieldStyle(.plain).font(theme.monoFont(.path)).foregroundStyle(theme.textPrimary)
                     .padding(theme.spaceSm)
                     .inputFrame()
                     .accessibilityLabel("Invite from the other Mac")
@@ -391,7 +392,7 @@ private struct ConnectionsPanel: View {
                 let on = model.enabledTransports.contains(route)
                 HStack(alignment: .top, spacing: theme.spaceMd) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(route.routeName).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary)
+                        Text(route.routeName).font(theme.bodyFont(.body, weight: .semibold)).foregroundStyle(theme.textPrimary)
                         note(route.routeNote)
                     }
                     Spacer(minLength: theme.spaceSm)

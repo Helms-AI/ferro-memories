@@ -55,9 +55,9 @@ final class ThemeValuesTests: XCTestCase {
 
     func testFontsComeFromTheTheme() throws {
         let fonts = try style(#""font_sans":"Georgia","font_mono":"Menlo","font_display":"Georgia""#)
-        XCTAssertEqual(fonts.bodyFont(13, weight: .medium), .custom("Georgia", size: 13).weight(.medium))
-        XCTAssertEqual(fonts.monoFont(12), .custom("Menlo", size: 12))
-        XCTAssertEqual(fonts.displayFont(20), .custom("Georgia", size: 20).weight(.bold))
+        XCTAssertEqual(fonts.bodyFont(.body, weight: .medium), .custom("Georgia", size: 13).weight(.medium))
+        XCTAssertEqual(fonts.monoFont(.path), .custom("Menlo", size: 12))
+        XCTAssertEqual(fonts.displayFont(.screen), .custom("Georgia", size: 20).weight(.bold))
     }
 
     func testColoursComeFromTheTheme() throws {
@@ -99,6 +99,6 @@ final class ThemeValuesTests: XCTestCase {
         XCTAssertNil(plain.medMotion)
         XCTAssertEqual(plain.rail, plain.surface)
         XCTAssertEqual(plain.focusRing, plain.accent)
-        XCTAssertEqual(plain.bodyFont(13, weight: .regular), .system(size: 13).weight(.regular))
+        XCTAssertEqual(plain.bodyFont(.body, weight: .regular), .system(size: 13).weight(.regular))
     }
 }
