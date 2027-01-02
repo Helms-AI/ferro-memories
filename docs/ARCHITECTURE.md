@@ -79,6 +79,9 @@ Every ingest, query, and outbound Synapse candidate passes through one determini
    - Clamps maximum allowable ring (e.g., `max_ring = 0` locks a sensitive repo strictly local).
 3. **Layer 3 — Visual & Declarative User Routing Rules:**
    - Ordered first-match rules matching `(git_org, remote_url, path_glob, branch, harness, atom_kind, tag)` -> `(vault, ring, retention_ttl, airlock_mode)`.
+   - On macOS, `BrainStore.remember` applies them through `MemoryRouter.placement(of:)`. A rule with a condition is a limit. The rule for everything else gives defaults only, and a `default_vault` in Layer 2 comes before it.
+   - `retention_ttl` and `airlock_mode` are shown by `route-explain`, but nothing enforces them yet.
+   - The Linux and Windows hosts don't apply the rules on save yet.
 4. **Layer 4 — Retrieval-Time Context Lenses:**
    - Dynamic query scope (`Auto: Repo + Global`, `This Repo Only`, `All Work`, `Isolated Vault`, custom).
    - Hard isolation invariant: an `isolated` vault NEVER appears in `Auto` or cross-vault queries unless explicitly selected as the sole active lens.

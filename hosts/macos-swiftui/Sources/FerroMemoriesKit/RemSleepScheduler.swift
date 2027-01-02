@@ -380,7 +380,7 @@ public actor RemSleepScheduler {
                 citedPaths: cand.citedPath.isEmpty ? [] : [cand.citedPath],
                 errorSig: cand.errorSig
             )
-            if (try? store.remember(atom)) != nil {
+            if (try? store.remember(atom, unchosen: [.vault, .ring])) != nil {
                 promoted += 1
             }
         }

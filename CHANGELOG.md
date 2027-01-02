@@ -35,6 +35,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The app checks the open project against Git when it starts.
 
 ### Fixed
+- **The rules of your vaults now apply when a memory is saved.** Before, only the rule simulator used them, so a memory about a file under `clients/` was saved for your team. A rule is a limit: it can keep a memory closer, never send it further. Of several files, the strictest rule decides.
+- A path in `.memoriesignore` or `ignore_globs` is refused with `E_PATH_IGNORED`.
+- `default_vault` and `isolated = true` in `.ferro-memories.toml` now work.
+- `remember` without `--ring` and `--vault` follows the rules. Outside the Helms-AI organisation that now means your own devices, not your team.
+- Sleep no longer offers a memory for sharing when a rule keeps it closer.
 - **Data loss:** sleep no longer deletes recent memories. Each sleep aged every memory by 30 days, and sleep can run every 30 minutes, so a memory whose file was deleted, or only missing on another branch, could be gone after three idle hours. Now a memory goes to the quarantine, and only when its files are gone and nobody used it for 180 days.
 - **Data loss:** sleep folds two memories only when they are exact copies in the same project and vault, and merges near copies only inside one vault. Before, the same words in two projects left one project without its memory.
 - **Data loss:** sleep reads the saved memories again before it starts. Before, `ferro-memories watch` could remove a memory that you just pinned or used, undo an edit, or bring back a memory that you forgot.

@@ -801,7 +801,7 @@ final class FerroMemoriesAppModel {
             errorSig: rememberErrorSig.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         do {
-            let stored = try store.remember(atom, repoRoot: repoRootURL)
+            let stored = try store.remember(atom, repoRoot: repoRootURL, unchosen: [.vault])
             selectedOverviewAtomId = stored.id
             rememberTitle = ""
             rememberSummary = ""

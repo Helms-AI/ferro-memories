@@ -284,7 +284,8 @@ public final class CommandDispatcher: @unchecked Sendable {
                 errorSig: args["error_sig"] ?? ""
             )
             do {
-                let stored = try store.remember(atom, repoRoot: repoURL)
+                let unchosen = Set([args["vault"] == nil ? PlacementField.vault : nil, args["ring"] == nil ? .ring : nil].compactMap(\.self))
+                let stored = try store.remember(atom, repoRoot: repoURL, unchosen: unchosen)
                 result = .encoded(stored)
             } catch let err as GuardedPipelineError {
                 result = .error(code: err.code, message: err.localizedDescription)

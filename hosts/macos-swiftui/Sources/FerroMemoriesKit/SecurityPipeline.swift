@@ -27,6 +27,7 @@ public struct DeadLetterEntry: Codable, Sendable, Equatable, Identifiable {
 
 public enum GuardedPipelineError: Error, Sendable, Equatable, LocalizedError {
     case secretPathExcluded(String)
+    case pathIgnored(String)
     case ringViolation(String)
     case isolatedVaultEgress(String)
     case secretBlockedOnWire(String)
@@ -35,6 +36,7 @@ public enum GuardedPipelineError: Error, Sendable, Equatable, LocalizedError {
     public var code: String {
         switch self {
         case .secretPathExcluded: return "E_SECRET_PATH_EXCLUDED"
+        case .pathIgnored: return "E_PATH_IGNORED"
         case .ringViolation: return "E_RING_VIOLATION"
         case .isolatedVaultEgress: return "E_ISOLATED_VAULT_EGRESS"
         case .secretBlockedOnWire: return "E_SECRET_BLOCKED"
@@ -45,6 +47,7 @@ public enum GuardedPipelineError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .secretPathExcluded(let p): return "Hard Security Floor blocked excluded secret path: \(p)"
+        case .pathIgnored(let p): return "The project's .memoriesignore or .ferro-memories.toml keeps this path out of memory: \(p)"
         case .ringViolation(let id): return "E_RING_VIOLATION: Ring 0 subconscious atom (\(id)) cannot leave the local node."
         case .isolatedVaultEgress(let v): return "E_ISOLATED_VAULT_EGRESS: Isolated vault (\(v)) cannot enter Synapse egress."
         case .secretBlockedOnWire(let id): return "E_SECRET_BLOCKED: Residual secret pattern blocked on outbound wire (\(id))."
