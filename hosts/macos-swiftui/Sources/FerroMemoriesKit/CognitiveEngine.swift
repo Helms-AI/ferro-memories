@@ -183,6 +183,52 @@ public final class BrainStore: @unchecked Sendable {
         var activeLens: ContextLens
         var activeEmbedderId: String
         var lastDataVersion: Int
+
+        struct SleepResult {
+            var removed: [MemoryAtom] = []
+            var folded: [MemoryAtom] = []
+            var changed: [MemoryAtom] = []
+            var offered: [SynapseEnvelope] = []
+        }
+
+        mutating func sleep(options: SleepOptions, fading: Double, now: Date) -> SleepResult {
+            var result = SleepResult()
+            var kept: [MemoryAtom] = []
+            var copies: [String: [Int]] = [:]
+            var changed = Set<String>()
+            for var atom in atoms {
+                if let first = copies[atom.contentHash]?.first(where: { kept[$0].isCopy(of: atom) }) {
+                    if atom.pinned && !kept[first].pinned {
+                        kept[first].pinned = true
+                        changed.insert(kept[first].id)
+                    }
+                    result.folded.append(atom)
+                    continue
+                }
+                if options.removesUnused && SleepLog.isUnused(atom, now: now) {
+                    result.removed.append(atom)
+                    continue
+                }
+                if fading < 1 && !atom.pinned && atom.corroborationCount < 2 {
+                    atom.synapticWeight *= fading
+                    changed.insert(atom.id)
+                }
+                copies[atom.contentHash, default: []].append(kept.count)
+                kept.append(atom)
+                // Copies in the queue are found by their text, so the same words from another project wait for the next sleep.
+                if options.offersToShare && atom.ring == .ring2Team && atom.freshness == .fresh && !airlock.contains(where: { $0.atomId == atom.id }),
+                   let envelope = try? SynapseAirlock.prepareEnvelope(atom: atom, channel: atom.repoSlug),
+                   !airlock.contains(where: { $0.atomHash == envelope.atomHash }) {
+                    airlock.insert(envelope, at: 0)
+                    result.offered.append(envelope)
+                }
+            }
+            for gone in result.removed + result.folded { index.removeValue(forKey: gone.id) }
+            atoms = kept
+            atomPos = Dictionary(kept.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+            result.changed = kept.filter { changed.contains($0.id) }
+            return result
+        }
     }
 
     private let lock: OSAllocatedUnfairLock<RuntimeCache>
@@ -849,69 +895,63 @@ public final class BrainStore: @unchecked Sendable {
     }
 
     /// REM Sleep Consolidation: dedupes, applies decay to unpinned/uncorroborated items, stages Ring 2 candidates into Airlock.
-    public func runRemSleep(elapsedDays: Int = 30) -> SleepReport {
+    @discardableResult
+    public func runRemSleep(options: SleepOptions = SleepOptions(), now: Date = Date()) -> SleepReport {
         let t0 = DispatchTime.now().uptimeNanoseconds
-        let (duplicatesFolded, pruned, staged, removedIds, updatedAtoms, newEnvelopes): (Int, Int, Int, [String], [MemoryAtom], [SynapseEnvelope]) = lock.withLock { cache in
-            var dupCount = 0
-            var pruneCount = 0
-            var stageCount = 0
-            var seenHashes = Set<String>()
-            var kept: [MemoryAtom] = []
-            var removed: [String] = []
-            var stagedList: [SynapseEnvelope] = []
-            var newPos: [String: Int] = [:]
+        var log = sleepLog
+        let fading = log.fade(until: now)
+        let result = lock.withLock { $0.sleep(options: options, fading: fading, now: now) }
 
-            for var atom in cache.atoms {
-                if !seenHashes.insert(atom.contentHash).inserted {
-                    dupCount += 1
-                    removed.append(atom.id)
-                    cache.index.removeValue(forKey: atom.id)
-                    continue
-                }
-                if !atom.pinned && atom.corroborationCount < 2 {
-                    let steps = max(0, elapsedDays / 30)
-                    for _ in 0..<steps {
-                        atom.synapticWeight *= 0.75
-                    }
-                    if atom.synapticWeight < 0.15 && atom.freshness == .orphaned {
-                        pruneCount += 1
-                        removed.append(atom.id)
-                        cache.index.removeValue(forKey: atom.id)
-                        continue
-                    }
-                }
-                newPos[atom.id] = kept.count
-                kept.append(atom)
-                if atom.ring == .ring2Team && atom.freshness == .fresh && !cache.airlock.contains(where: { $0.atomId == atom.id }) {
-                    if let env = try? SynapseAirlock.prepareEnvelope(atom: atom, channel: atom.repoSlug) {
-                        cache.airlock.insert(env, at: 0)
-                        stagedList.append(env)
-                        stageCount += 1
-                    }
-                }
-            }
-            cache.atoms = kept
-            cache.atomPos = newPos
-            return (dupCount, pruneCount, stageCount, removed, kept, stagedList)
+        log.lastRun = now
+        log.offered = result.offered.map(\.title)
+        log.folded = result.folded.map(\.title)
+        log.removed.insert(contentsOf: result.removed.map { SleepLog.Removed(atom: $0, removedAt: now) }, at: 0)
+        log.forgetOldRemovals(now: now)
+        // The log is written first, so a memory is never gone without a way back.
+        if saveSleepLog(log) {
+            let goneIDs = (result.removed + result.folded).map(\.id)
+            for id in goneIDs { _ = try? sqlite.deleteAtom(id: id, notify: false) }
+            withdrawCopies(ofAtoms: Set(goneIDs))
+            try? sqlite.upsertAtoms(result.changed, notify: false)
+        } else {
+            reloadFromStore()
         }
-
-        for id in removedIds { _ = try? sqlite.deleteAtom(id: id, notify: false) }
-        withdrawCopies(ofAtoms: Set(removedIds))
-        try? sqlite.upsertAtoms(updatedAtoms, notify: false)
-        for env in newEnvelopes { try? sqlite.upsertAirlock(env, notify: false) }
+        for envelope in result.offered { try? sqlite.upsertAirlock(envelope, notify: false) }
         sqlite.postChangedNotification()
-
-        let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
         return SleepReport(
             episodesIngested: 0,
             noiseLinesStripped: 0,
-            duplicatesFolded: duplicatesFolded,
+            duplicatesFolded: result.folded.count,
             atomsPromoted: 0,
-            atomsPruned: pruned,
-            airlockStaged: staged,
-            durationMs: dtMs
+            atomsPruned: result.removed.count,
+            airlockStaged: result.offered.count,
+            durationMs: Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
         )
     }
+
+    public var sleepLog: SleepLog {
+        guard let text = sqlite.getMeta(key: Self.sleepLogKey) else { return SleepLog() }
+        return (try? JSONDecoder().decode(SleepLog.self, from: Data(text.utf8))) ?? SleepLog()
+    }
+
+    /// Brings back a memory that a sleep removed. It counts as used today, so the next sleep leaves it alone.
+    @discardableResult
+    public func restoreRemoved(id: String, now: Date = Date()) throws -> MemoryAtom? {
+        var log = sleepLog
+        guard var atom = log.removed.first(where: { $0.id == id })?.atom else { return nil }
+        atom.lastRecalledAt = now
+        let restored = try remember(atom)
+        log.removed.removeAll { $0.id == id }
+        _ = saveSleepLog(log)
+        return restored
+    }
+
+    private func saveSleepLog(_ log: SleepLog) -> Bool {
+        guard let data = try? JSONEncoder().encode(log) else { return false }
+        return (try? sqlite.setMeta(key: Self.sleepLogKey, value: String(decoding: data, as: UTF8.self), notify: false)) != nil
+    }
+
+    private static let sleepLogKey = "sleep_log"
 
     // MARK: - Trap 3 & 4: Hybrid Search + Bounded Whole-Card Packer + <= 150-Token Priming
 

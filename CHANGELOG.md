@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [0.2.0] - Unreleased
 
 ### Added
+- Memories that sleep removed can be brought back for 30 days: `ferro-memories sleep --restore ID`.
 - **Still correct** confirms a memory whose file changed. Saving an edit does the same.
 - The macOS app follows shared Ferro appearance and installed themes. Saved local choices stay in effect until you choose **Follow shared appearance** in Settings. The former Helms swatch uses Cobalt.
 - Separate `ferro-memories-knowledge` worker for Workshop discovery, lifecycle probes and scoped handoff. Reads require a qualified plugin identity and an independently authenticated ledger.
@@ -17,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Portable checks, independent review, source invalidation and replacement history for project knowledge. Existing records are preserved as observations.
 
 ### Changed
+- `sleep` no longer takes `--elapsed-days`.
 - The Search screen now answers one question: what does an agent get if it asks this? It searches as you type, underlines the words it found, says why each memory was found, and shows which ones don't fit in the token budget.
 - The Synapse screen is now **Sharing**. It shows the exact words that leave this Mac, puts copies with an email address, a server name, a long number or a changed file first, and underlines what to check. You approve each copy after you read it, so **Approve All** is gone.
 - **Keep on this Mac** changes who may read the memory, so the next sleep doesn't offer it again. **Take back approval** returns an approved copy to the review.
@@ -25,6 +27,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The app checks the open project against Git when it starts.
 
 ### Fixed
+- **Data loss:** sleep no longer deletes recent memories. Each sleep aged every memory by 30 days, and sleep can run every 30 minutes, so a memory whose file was deleted, or only missing on another branch, could be gone after three idle hours. Now a memory goes only when its files are gone and nobody used it for 180 days.
+- **Data loss:** sleep folds two memories only when they are exact copies in the same project and vault. Before, the same words in two projects left one project without its memory.
+- The switches for removing and sharing memories now work. Before, sleep did both with the switches off, and reported 0.
+- "Deterministic Only (Off)" no longer sleeps every minute while the Mac is idle. The app, the command line and agents now share the time of the last sleep.
 - **Security:** a copy of a memory that you forgot, edited, replaced or kept on this Mac is never sent. Before, its approved copy stayed in the queue.
 - **Security:** home folders are removed from shared text wherever they stand, for example in backticks, quotes or brackets. Before, only a path after a space was shortened.
 - Search no longer returns memories that only share words such as "the" or "is" with the question, or that only look similar letter by letter. An agent that asks about something you never saved now gets nothing, instead of unrelated memories.
