@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
 ### Added
 - The app follows the optional style file of a theme: corners, borders, text sizes and weights, headings, line heights, links, chosen, hovered and pressed rows, lists and sheets, focus ring, icon weight, motion, and the colours of a signed record. It updates while the app runs. Reduced motion always wins.
 - Settings says so when a theme's style file isn't used, and why. The theme itself keeps working.
