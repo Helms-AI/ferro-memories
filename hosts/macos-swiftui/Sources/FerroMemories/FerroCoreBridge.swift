@@ -241,9 +241,9 @@ final class FerroMemoriesAppModel {
     var stageAirlockEnabled: Bool = true {
         didSet { persistPreferencesIfReady() }
     }
-    var lastSleepReport: SleepReport?
+    private(set) var sleepLog = SleepLog()
+    var selectedRemovedId: String?
     var liveIngestEvents: [IngestEvent] = []
-    var powerState: PowerAndIdleState = SystemPowerMonitor.currentState()
 
     // Synapse Mesh, Pairing QR & 5 Transports
     var selectedAirlockHash: String?
@@ -282,7 +282,6 @@ final class FerroMemoriesAppModel {
     var harnessBackups: [URL] = []
     var harnessStatusMessage: String = ""
     var embedders: [EmbedderOption] = SmartAutoDetect.detectEmbedders()
-    var sleepLlms: [SleepLlmOption] = SmartAutoDetect.detectSleepLlms()
     var activeEmbedderId: String
     var selectedCoreMlModel: String = "bge-small-en-v1.5" {
         didSet { persistPreferencesIfReady() }
@@ -419,15 +418,6 @@ final class FerroMemoriesAppModel {
         return store.buildPrimingCue(context: workingContext, budgetTokens: 150)
     }
 
-    var noiseStrippedTotal: Int {
-        liveIngestEvents.reduce(0) { $0 + $1.noiseStripped }
-    }
-
-    var averageIngestLatencyMs: Double? {
-        guard !liveIngestEvents.isEmpty else { return nil }
-        return liveIngestEvents.reduce(0.0) { $0 + $1.latencyMs } / Double(liveIngestEvents.count)
-    }
-
     var repoDisplayName: String {
         let slug = workingContext.repoSlug.trimmingCharacters(in: .whitespacesAndNewlines)
         if slug.isEmpty || slug == "/" { return "No repo open" }
@@ -559,9 +549,9 @@ final class FerroMemoriesAppModel {
         store.reloadFromStore()
         dataRevision += 1
         liveIngestEvents = store.ingestEvents(limit: 200)
+        sleepLog = store.sleepLog
         liveAuditEvents = Array(auditLogStore.tail(limit: 100).reversed())
         storedPeers = store.peers()
-        powerState = SystemPowerMonitor.currentState()
         runSearch()
         syncCoreState()
         onTrayChanged?()
@@ -943,11 +933,29 @@ final class FerroMemoriesAppModel {
     }
 
     func triggerRemSleep() {
-        lastSleepReport = store.runRemSleep(options: SleepOptions(removesUnused: autoPruneEnabled, offersToShare: stageAirlockEnabled))
-        powerState = SystemPowerMonitor.currentState()
-        statusBanner = "REM Sleep finished in \(String(format: "%.1f", lastSleepReport?.durationMs ?? 0)) ms"
-        recordAudit(command: "memories_sleep", detail: "Deduped \(lastSleepReport?.duplicatesFolded ?? 0) · staged \(lastSleepReport?.airlockStaged ?? 0)", ok: true)
+        let report = store.runRemSleep(options: SleepOptions(removesUnused: autoPruneEnabled, offersToShare: stageAirlockEnabled))
+        statusBanner = "Sleep finished"
+        recordAudit(
+            command: "memories_sleep",
+            detail: "Removed \(report.atomsPruned), folded \(report.duplicatesFolded), offered \(report.airlockStaged)", ok: true
+        )
         sendCoreCommand(["op": "action", "id": "run_sleep"])
+        refreshFromStore()
+    }
+
+    func bringBack(_ removed: SleepPresentation.Removed) {
+        do {
+            guard try store.restoreRemoved(id: removed.id) != nil else {
+                statusBanner = "“\(removed.title)” can no longer be brought back"
+                return
+            }
+            selectedRemovedId = nil
+            statusBanner = "“\(removed.title)” is back"
+            recordAudit(command: "memories_sleep", atomId: removed.id, detail: "Restored", ok: true)
+        } catch {
+            statusBanner = "Couldn't bring back “\(removed.title)”: \(error.localizedDescription)"
+            recordAudit(command: "memories_sleep", atomId: removed.id, detail: "Restore failed", ok: false, errorCode: "E_RESTORE")
+        }
         refreshFromStore()
     }
 
@@ -1257,7 +1265,6 @@ final class FerroMemoriesAppModel {
     func rescanHarnesses() {
         detectedHarnesses = SmartAutoDetect.detectHarnesses()
         embedders = SmartAutoDetect.detectEmbedders()
-        sleepLlms = SmartAutoDetect.detectSleepLlms()
         refreshHarnessBackups()
         refreshRuntimeProbesAsync()
         statusBanner = "Scanned \(detectedHarnesses.count) harnesses & \(embedders.count) embedders"
@@ -1268,11 +1275,9 @@ final class FerroMemoriesAppModel {
         isProbingRuntimes = true
         Task.detached { [weak self] in
             let updatedEmbedders = await SmartAutoDetect.detectEmbeddersAsync()
-            let updatedLlms = SmartAutoDetect.detectSleepLlms()
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.embedders = updatedEmbedders
-                self.sleepLlms = updatedLlms
                 self.isProbingRuntimes = false
             }
         }
