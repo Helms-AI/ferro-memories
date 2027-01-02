@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Portable checks, independent review, source invalidation and replacement history for project knowledge. Existing records are preserved as observations.
 
 ### Changed
+- **The Assistant answers with your memories in their own words.** It also finds them by meaning, and warns when the files of a memory have changed. It no longer passes them to a local Ollama model, which could add things that no memory says.
 - **Settings is one page in plain words.** The log says who did what, joins equal entries, and asks before it deletes everything. The start screen can only be a tab that is visible.
 - **The Agents screen replaces Harnesses.** It shows which agents use your memory, every file that connecting one changes, and whether an older connection needs an update.
 - **The Vaults screen says in plain words how far each memory may travel.** It lists the rules in order, with the number of memories each one decides. If older memories go further than the rules allow, one button moves them closer. "Try a file" answers while you type.
@@ -49,6 +50,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Restoring a whole settings file, because it also undid later changes by other programs. The copies stay beside the files.
 
 ### Fixed
+- The Assistant took every question with a word like "remove", "clean" or "status" for a question about the memories themselves. "How do I remove a user" now searches.
 - Disconnecting an agent also clears its second settings file, leaves files without our entry untouched, and reports settings that it can't read.
 - **Claude Code and Codex can now read the briefing at the start of a session.** The hook printed a result whose fields neither agent reads, and Codex was given settings it ignores. Connect the agent again to get the new hook. Codex asks you to trust it once.
 - Cursor, OpenCode, Gemini CLI and other agents no longer get a start script that nothing runs. They still have the memory tools and the guide.
