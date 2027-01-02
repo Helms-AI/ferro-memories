@@ -380,8 +380,8 @@ public struct CoreMlMlxEmbedder: EmbedderProvider {
         modelsRootURL: URL? = nil
     ) {
         self.spec = Self.catalog.first(where: { $0.id == modelId }) ?? Self.catalog[0]
-        self.modelsRootURL = modelsRootURL ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".ferro-memories/models", isDirectory: true)
+        self.modelsRootURL = modelsRootURL ?? AppFolders.data()
+            .appendingPathComponent("models", isDirectory: true)
     }
 
     public var modelDirectoryURL: URL {

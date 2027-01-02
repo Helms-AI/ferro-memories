@@ -167,5 +167,5 @@ ferro-memories/
 │   └── linux-gtk4-wayland/          # GTK4 / Wayland parity host
 ├── plugin/                          # Universal harness plugin (5 manifests in 0.1.0 lockstep, 5 MCP configs, skill, runtime)
 └── scripts/
-    └── bundle-macos.sh              # Builds core + SwiftUI app + plugin runtime + ad-hoc signs FerroMemories.app
+    └── build-core.sh                # Builds the Ferro core. ferro-kit builds the app, plugin and release
 ```

@@ -30,9 +30,7 @@ public final class SQLiteBrainStore: @unchecked Sendable {
     private let postsNotifications: Bool
 
     public static func defaultDatabaseURL() -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".ferro-memories", isDirectory: true)
-            .appendingPathComponent("brain.db")
+        AppFolders.data().appendingPathComponent("brain.db")
     }
 
     public init(databaseURL: URL? = SQLiteBrainStore.defaultDatabaseURL(), postsNotifications: Bool = true) throws {

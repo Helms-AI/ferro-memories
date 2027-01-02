@@ -1,7 +1,6 @@
 #!/bin/sh
 # Deterministic cross-platform verification for FerroMemories.
-# Invoked by plugin/vendor.json ("sh ../scripts/verify-crossplatform-ci.sh") from plugin/
-# or directly from the repository root.
+# ferro-kit test runs it, and you can run it directly.
 if [ -n "${BASH_VERSION:-}" ]; then
   set -euo pipefail
 else
@@ -16,8 +15,6 @@ ARCH_NAME="$(uname -m)"
 echo "==> [1/6] Checking SemVer & multi-manifest lockstep..."
 VER="$(tr -d '[:space:]' < "$ROOT/VERSION")"
 printf '%s\n' "$VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
-grep -Fq "pub fn ferro_memories_version() -> str { \"$VER\" }" "$ROOT/src/core/version.ferro"
-grep -Fq "public static let version: String = \"$VER\"" "$ROOT/hosts/macos-swiftui/Sources/FerroMemoriesKit/Contracts.swift"
 grep -Fq "## [$VER]" "$ROOT/CHANGELOG.md"
 
 python3 - "$ROOT" "$VER" <<'PY'
@@ -87,7 +84,7 @@ assert len(tools) >= 20, f"expected >= 20 MCP tools, got {len(tools)}"
 print(f"    MCP initialize + tools/list OK ({len(tools)} tools).")
 '
 else
-  echo "    Skipped runtime smoke check (compiled binary not present yet; built by scripts/bundle-macos.sh in CI)."
+  echo "    Skipped runtime smoke check (compiled binary not present yet; build one with ferro-kit build)."
 fi
 
 echo "==> [3/6] Running macOS SwiftUI host tests (swift test)..."

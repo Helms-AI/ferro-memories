@@ -673,7 +673,7 @@ public final class CommandDispatcher: @unchecked Sendable {
                     return .error(code: "E_REFERENCE_REQUIRED", message: "Agent Bus requires an authenticated reference session.")
                 case .byoCloud:
                     let folder = args["cloud_dir"].map { URL(fileURLWithPath: $0) }
-                        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ferro-memories/cloud-sync", isDirectory: true)
+                        ?? AppFolders.cloudSync
                     let identity = try NodeIdentity.loadOrCreate()
                     let key = SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
                     let transport = ByoCloudSyncTransport(backend: .localFolder(folder), channel: channel, channelKey: key)
@@ -710,7 +710,7 @@ public final class CommandDispatcher: @unchecked Sendable {
                     return .error(code: "E_REFERENCE_REQUIRED", message: "Agent Bus requires an authenticated reference session.")
                 case .byoCloud:
                     let folder = args["cloud_dir"].map { URL(fileURLWithPath: $0) }
-                        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ferro-memories/cloud-sync", isDirectory: true)
+                        ?? AppFolders.cloudSync
                     let identity = try NodeIdentity.loadOrCreate()
                     let key = SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
                     let transport = ByoCloudSyncTransport(backend: .localFolder(folder), channel: channel, channelKey: key)

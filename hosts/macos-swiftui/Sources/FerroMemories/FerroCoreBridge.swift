@@ -1443,7 +1443,7 @@ final class FerroMemoriesAppModel {
                 map[.natsAgentBus] = await nats.healthCheck()
                 let p2p = DirectP2PTransport(identity: identity)
                 map[.directP2P] = await p2p.healthCheck()
-                let cloudDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ferro-memories/cloud-sync", isDirectory: true)
+                let cloudDir = AppFolders.cloudSync
                 let cloud = ByoCloudSyncTransport(backend: .localFolder(cloudDir), channel: channel, channelKey: key)
                 map[.byoCloud] = await cloud.healthCheck()
                 let fed = FederatedAskTransport(identity: identity, peers: [])
@@ -1486,7 +1486,7 @@ final class FerroMemoriesAppModel {
                 case .byoCloud:
                     let transport = (try? NodeIdentity.loadOrCreate(secretStore: secrets)).map { identity in
                         ByoCloudSyncTransport(
-                            backend: .localFolder(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ferro-memories/cloud-sync", isDirectory: true)),
+                            backend: .localFolder(AppFolders.cloudSync),
                             channel: channel,
                             channelKey: SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
                         )

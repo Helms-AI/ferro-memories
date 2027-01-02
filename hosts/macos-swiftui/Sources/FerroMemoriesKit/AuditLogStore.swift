@@ -11,9 +11,7 @@ public final class AuditLogStore: @unchecked Sendable {
     private let postsNotifications: Bool
 
     public static func defaultURL() -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".ferro-memories", isDirectory: true)
-            .appendingPathComponent("audit.jsonl")
+        AppFolders.data().appendingPathComponent("audit.jsonl")
     }
 
     public init(fileURL: URL = AuditLogStore.defaultURL(), postsNotifications: Bool = true) {
