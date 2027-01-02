@@ -114,10 +114,10 @@ if cmd == "watch"
     let sleepTask = Task {
         await scheduler.start(
             store: store,
-            modeProvider: { SleepScheduleMode(rawValue: prefs.current.sleepSchedule) ?? .idleOnAC },
-            llmIdProvider: { prefs.current.selectedSleepLlmId },
-            autoPruneProvider: { prefs.current.autoPruneEnabled },
-            stageAirlockProvider: { prefs.current.stageAirlockEnabled }
+            modeProvider: { SleepScheduleMode(rawValue: prefs.latest.sleepSchedule) ?? .idleOnAC },
+            llmIdProvider: { prefs.latest.selectedSleepLlmId },
+            autoPruneProvider: { prefs.latest.autoPruneEnabled },
+            stageAirlockProvider: { prefs.latest.stageAirlockEnabled }
         )
     }
 
