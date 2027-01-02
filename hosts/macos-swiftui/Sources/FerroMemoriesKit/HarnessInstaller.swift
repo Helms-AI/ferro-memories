@@ -47,18 +47,24 @@ public enum HarnessInstallerError: Error, Sendable, Equatable, LocalizedError {
     case unsupportedHarness(String)
     case malformedConfig(String)
     case backupNotFound(String)
+    case previewBuild
 
     public var errorDescription: String? {
         switch self {
         case .unsupportedHarness(let id): return "Unsupported harness id: \(id)"
         case .malformedConfig(let detail): return "Refusing to modify malformed config file: \(detail)"
         case .backupNotFound(let path): return "Backup file does not exist: \(path)"
+        case .previewBuild: return "A preview leaves agent settings alone. Use the normal FerroMemories to change them."
         }
     }
 }
 
 public enum HarnessInstaller {
     public static let serverKey = "ferro-memories"
+
+    static func refusePreview(isPreview: Bool = BuildIdentity.isPreview) throws {
+        if isPreview { throw HarnessInstallerError.previewBuild }
+    }
 
     /// Resolves the absolute path to the installed `ferro-memories` CLI/MCP binary so GUI harnesses
     /// without `~/.local/bin` in `PATH` can launch it reliably.
@@ -236,6 +242,7 @@ public enum HarnessInstaller {
         harnessId: String,
         options: HarnessInstallOptions = HarnessInstallOptions()
     ) throws -> HarnessInstallResult {
+        try refusePreview()
         let fm = FileManager.default
         let lay = layout(for: harnessId, homeDirectory: options.homeDirectory)
         try fm.createDirectory(at: lay.configURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -390,6 +397,7 @@ public enum HarnessInstaller {
         harnessId: String,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) throws -> HarnessInstallResult {
+        try refusePreview()
         let fm = FileManager.default
         let lay = layout(for: harnessId, homeDirectory: homeDirectory)
         var changed: [String] = []
@@ -464,6 +472,7 @@ public enum HarnessInstaller {
     }
 
     public static func rollback(backupURL: URL, to configURL: URL) throws {
+        try refusePreview()
         guard FileManager.default.fileExists(atPath: backupURL.path) else {
             throw HarnessInstallerError.backupNotFound(backupURL.path)
         }

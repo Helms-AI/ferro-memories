@@ -13,7 +13,7 @@ struct FerroMemoriesApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("FerroMemories") {
+        WindowGroup(BuildIdentity.name) {
             let style = model.appearance.style
             FerroMemoriesRootShell(model: model)
                 .environment(\.uiTheme, style)

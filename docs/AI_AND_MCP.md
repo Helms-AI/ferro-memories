@@ -31,7 +31,7 @@ FerroMemories never forces a giant download or proprietary API key. It probes th
 
 ## 3. Universal Harness Plugin (`ferro-memories@ferro`)
 
-All 5 plugin manifests stay in strict `0.2.0` SemVer lockstep with `VERSION` and `src/core/version.ferro`:
+All 5 plugin manifests stay in SemVer lockstep with `VERSION`. `ferro-kit` writes and checks them:
 
 ```text
 plugin/
@@ -39,7 +39,7 @@ plugin/
 ├── .claude-plugin/plugin.json
 ├── .codex-plugin/plugin.json
 ├── .cursor-plugin/{plugin.json, mcp.json}
-├── plugin.json / vendor.json
+├── plugin.json
 ├── .mcp.json / mcp.json / mcp_config.json / mcp.windows.json
 ├── runtime/
 │   ├── ferro-memories                     # Smart cross-platform launcher

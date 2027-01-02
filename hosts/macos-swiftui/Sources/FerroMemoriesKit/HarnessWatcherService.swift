@@ -1263,7 +1263,7 @@ public final class HarnessDirectoryWatcher: @unchecked Sendable {
 // MARK: - macOS LaunchAgent Plist Generator / Installer
 
 public enum LaunchAgentHelper {
-    public static let defaultLabel = "ai.helms.ferromemories.watch"
+    public static let defaultLabel = "\(BuildIdentity.bundleID).watch"
 
     public static var defaultPlistURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -1280,8 +1280,7 @@ public enum LaunchAgentHelper {
         let escapedLabel = xmlEscape(label)
         let throttle = max(5, min(60, intervalSeconds))
         let logPath = xmlEscape(
-            FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".ferro-memories/watch.log").path
+            AppFolders.data().appendingPathComponent("watch.log").path
         )
         return """
         <?xml version="1.0" encoding="UTF-8"?>

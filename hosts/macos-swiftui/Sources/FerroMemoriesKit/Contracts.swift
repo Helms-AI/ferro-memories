@@ -1,17 +1,17 @@
 import CryptoKit
 import Foundation
 
-// MARK: - Canonical Contracts & Version Lockstep (`0.2.0`)
+// MARK: - Canonical Contracts & Version
 
 public enum FerroMemoriesConstants {
-    public static let version: String = "0.2.0"
+    public static let version: String = BuildIdentity.version
     public static let contractId: String = "@ferro/memories@1"
     public static let embedderContractId: String = "@ferro/embedder@1"
     public static let synapseContractId: String = "@ferro/synapse-transport@1"
     public static let harnessDiscoveryContractId: String = "@ferro/harness-discovery@1"
-    public static let dbChangedNotification: String = "ai.helms.ferromemories.dbchanged"
-    public static let prefsChangedNotification: String = "ai.helms.ferromemories.prefschanged"
-    public static let auditChangedNotification: String = "ai.helms.ferromemories.auditchanged"
+    public static let dbChangedNotification: String = "\(BuildIdentity.bundleID).dbchanged"
+    public static let prefsChangedNotification: String = "\(BuildIdentity.bundleID).prefschanged"
+    public static let auditChangedNotification: String = "\(BuildIdentity.bundleID).auditchanged"
 }
 
 public enum AtomKind: String, Codable, Sendable, CaseIterable, Identifiable {

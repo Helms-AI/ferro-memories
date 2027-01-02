@@ -1,3 +1,4 @@
+import Foundation
 import FerroMemoriesKit
 
 /// Everything that waits to leave this Mac, as the people who receive it will read it.
@@ -133,7 +134,7 @@ extension SynapseTransportKind {
     var routeNote: String {
         switch self {
         case .gitRef: "Goes to this repository's server. Everyone who can read the repository can read it, also if the repository is public."
-        case .byoCloud: "Goes to ~/.ferro-memories/cloud-sync on this Mac, for your own sync service to copy."
+        case .byoCloud: "Goes to \((AppFolders.cloudSync.path as NSString).abbreviatingWithTildeInPath) on this Mac, for your own sync service to copy."
         case .natsAgentBus, .directP2P, .federatedAsk: "Runs from the command line."
         }
     }

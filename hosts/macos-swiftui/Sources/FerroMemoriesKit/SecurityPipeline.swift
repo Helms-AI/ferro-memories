@@ -241,7 +241,7 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         return NSClassFromString("XCTestCase") != nil
     }
 
-    public init(service: String = "ai.helms.ferromemories") {
+    public init(service: String = BuildIdentity.bundleID) {
         self.service = service
         self.useInMemory = Self.shouldUseInMemoryFallback
     }

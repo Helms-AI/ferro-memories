@@ -35,7 +35,7 @@ final class TrayBrainHudController: NSObject {
         if let img = isActive ? activeImage : idleImage {
             btn.image = img
             btn.title = ""
-        } else if let fallback = NSImage(systemSymbolName: "brain", accessibilityDescription: "FerroMemories") {
+        } else if let fallback = NSImage(systemSymbolName: "brain", accessibilityDescription: BuildIdentity.name) {
             fallback.isTemplate = true
             btn.image = fallback
             btn.title = ""

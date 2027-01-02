@@ -51,9 +51,11 @@ FERRO=/Users/ryan/GitHub/helms-ai/ferro/ferro/target/release/ferro
 
 ```sh
 swift test --package-path hosts/macos-swiftui
-sh scripts/bundle-macos.sh
+ferro-kit build                          # the app and the plugin, in dist/ferro-memories
+ferro-kit build --name "Memories Scan"   # a preview that runs beside your normal app
 
 # AI-native CLI discovery & stdio MCP
+cd dist/ferro-memories
 ./plugin/runtime/ferro-memories help --llms
 ./plugin/runtime/ferro-memories help --json
 ./plugin/runtime/ferro-memories briefing --budget-tokens 150

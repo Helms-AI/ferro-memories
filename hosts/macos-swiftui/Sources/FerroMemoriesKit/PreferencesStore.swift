@@ -146,9 +146,7 @@ public final class PreferencesStore: @unchecked Sendable {
     private let postsNotifications: Bool
 
     public static func defaultURL() -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".ferro-memories", isDirectory: true)
-            .appendingPathComponent("preferences.json")
+        AppFolders.data().appendingPathComponent("preferences.json")
     }
 
     public init(fileURL: URL = PreferencesStore.defaultURL(), postsNotifications: Bool = true) {

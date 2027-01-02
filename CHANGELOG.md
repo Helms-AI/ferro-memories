@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [0.2.0] - Unreleased
 
 ### Added
+- Previews with their own name, icon, memories, settings and keys. They run beside the normal app and leave agent settings alone.
 - **Quarantine:** sleep, tidying and "this is noise" set memories aside instead of deleting them. `ferro-memories hygiene --action list` shows them, and `hygiene --action restore --id ID` brings one back. Of two copies, the more trusted one stays: a memory you wrote never gives way to one read from a session.
 - **Assistant** tab on the Overview: ask your memories a question, and see what came in from your agents.
 - `ferro-memories feedback --id ID --rating helpful|noise` tells the search what helped. The app has the same under **More**.
