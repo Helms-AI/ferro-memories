@@ -29,6 +29,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - **Data loss:** sleep no longer deletes recent memories. Each sleep aged every memory by 30 days, and sleep can run every 30 minutes, so a memory whose file was deleted, or only missing on another branch, could be gone after three idle hours. Now a memory goes only when its files are gone and nobody used it for 180 days.
 - **Data loss:** sleep folds two memories only when they are exact copies in the same project and vault. Before, the same words in two projects left one project without its memory.
+- **Data loss:** sleep reads the saved memories again before it starts. Before, `ferro-memories watch` could remove a memory that you just pinned or used, undo an edit, or bring back a memory that you forgot.
+- `ferro-memories watch` follows a changed sleep setting without a restart.
 - The switches for removing and sharing memories now work. Before, sleep did both with the switches off, and reported 0.
 - "Deterministic Only (Off)" no longer sleeps every minute while the Mac is idle. The app, the command line and agents now share the time of the last sleep.
 - **Security:** a copy of a memory that you forgot, edited, replaced or kept on this Mac is never sent. Before, its approved copy stayed in the queue.

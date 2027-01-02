@@ -117,4 +117,37 @@ final class SleepTests: XCTestCase {
         let other = BrainStore(persistenceURL: folder.appendingPathComponent("brain.db"))
         XCTAssertEqual(other.sleepLog.lastRun?.timeIntervalSince1970 ?? 0, today.timeIntervalSince1970, accuracy: 1)
     }
+
+    /// `watch` runs for weeks beside the app and the agents, so its own copy of the memories is old when it sleeps.
+    func testSleepRespectsWhatAnotherProcessChanged() throws {
+        try save("pinned", "A", unused: 200)
+        try save("used", "B", unused: 200)
+        try save("edited", "C", freshness: .fresh)
+        try save("forgotten", "D", freshness: .fresh)
+        store.runRemSleep(options: SleepOptions(removesUnused: false), now: today)
+
+        let app = BrainStore(persistenceURL: folder.appendingPathComponent("brain.db"))
+        app.pin(id: "pinned", pinned: true)
+        XCTAssertNotNil(app.getAtom(id: "used"))
+        var edited = try XCTUnwrap(app.atom(id: "edited"))
+        edited.summary = "Use ninja."
+        try app.updateAtom(edited)
+        XCTAssertTrue(app.forget(id: "forgotten"))
+
+        store.runRemSleep(now: today.addingTimeInterval(2 * 86_400))
+
+        let saved = BrainStore(persistenceURL: folder.appendingPathComponent("brain.db"))
+        XCTAssertEqual(saved.atom(id: "pinned")?.pinned, true)
+        XCTAssertNotNil(saved.atom(id: "used"))
+        XCTAssertEqual(saved.atom(id: "edited")?.summary, "Use ninja.")
+        XCTAssertNil(saved.atom(id: "forgotten"), "a forgotten memory stays forgotten")
+    }
+
+    func testSettingsChangedByAnotherProcessAreRead() {
+        let file = folder.appendingPathComponent("preferences.json")
+        let watch = PreferencesStore(fileURL: file, postsNotifications: false)
+        XCTAssertTrue(watch.latest.autoPruneEnabled)
+        PreferencesStore(fileURL: file, postsNotifications: false).update { $0.autoPruneEnabled = false }
+        XCTAssertFalse(watch.latest.autoPruneEnabled)
+    }
 }
