@@ -103,10 +103,10 @@ struct FerroMemoriesRootShell: View {
                 HStack(spacing: 2) {
                     ForEach(AppPillar.allCases.filter { $0.isCoreWorkspacePillar && model.pinnedPillars.contains($0) }) { pillar in
                         let active = model.activePillar == pillar
-                        let corner = max(2, theme.radiusSm - 1)
+                        let corner = theme.insideRadius
                         Button { model.selectPillar(pillar) } label: {
                             Text(pillar.label)
-                                .font(.system(size: 12, weight: .medium))
+                                .font(theme.bodyFont(12, weight: .medium))
                                 .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
                                 .padding(.horizontal, 11)
                                 .frame(height: 26)
@@ -117,6 +117,7 @@ struct FerroMemoriesRootShell: View {
                                     }
                                 }
                                 .clipShape(RoundedRectangle(cornerRadius: corner))
+                                .animation(theme.fastMotion, value: active)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -125,6 +126,7 @@ struct FerroMemoriesRootShell: View {
                 .padding(3)
                 .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
                 .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
                 .fixedSize()
 
                 Spacer(minLength: 12)
@@ -155,8 +157,9 @@ struct FerroMemoriesRootShell: View {
                             .font(.system(size: 13))
                             .foregroundStyle(model.activePillar == .settings ? theme.textPrimary : theme.textSecondary)
                             .frame(width: 28, height: 28)
-                            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(model.activePillar == .settings ? theme.elevated : theme.surface))
-                            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(model.activePillar == .settings ? theme.borderStrong : theme.borderSubtle, lineWidth: 1))
+                            .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(model.activePillar == .settings ? theme.elevated : theme.surface))
+                            .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(model.activePillar == .settings ? theme.borderStrong : theme.borderSubtle, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Settings")

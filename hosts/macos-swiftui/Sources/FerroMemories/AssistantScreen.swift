@@ -11,7 +11,7 @@ struct AssistantScreen: View {
         HStack(spacing: 0) {
             Conversation(model: model)
             Rectangle().fill(theme.borderSubtle).frame(width: 1)
-            RecentList(model: model).frame(width: 400).background(theme.surface)
+            RecentList(model: model).frame(width: 400).background(theme.rail)
         }
     }
 }
@@ -42,7 +42,7 @@ private struct Conversation: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 ForEach(Self.questions, id: \.self) { question in
                     FerroSecondaryButton(question) { model.sendConsoleMessage(question) }
                 }
@@ -54,10 +54,9 @@ private struct Conversation: View {
                     .textFieldStyle(.plain)
                     .font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textPrimary)
                     .accessibilityLabel("Question")
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, theme.spaceMd)
                     .frame(height: 36)
-                    .background(theme.canvas)
-                    .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderStrong, lineWidth: 1))
+                    .inputFrame()
                     .onSubmit { model.sendConsoleMessage() }
                 FerroPrimaryButton(title: model.isConsoleStreaming ? "Answering…" : "Ask", height: 36, disabled: !canAsk) { model.sendConsoleMessage() }
             }
@@ -80,7 +79,7 @@ private struct MessageRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(name).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary)
-                Spacer(minLength: 8)
+                Spacer(minLength: theme.spaceSm)
                 Text(message.timestamp, style: .time).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary)
             }
             Text(message.body.isEmpty && message.isStreaming ? "Looking through your memories…" : message.body)
@@ -89,9 +88,9 @@ private struct MessageRow: View {
                 .textSelection(.enabled)
             ForEach(message.citations) { cited in
                 Button { model.selectCitedMemory(cited.atomId) } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: theme.spaceSm) {
                         Text(cited.title).foregroundStyle(theme.info).lineLimit(1)
-                        Spacer(minLength: 8)
+                        Spacer(minLength: theme.spaceSm)
                         Text(cited.kind.displayName).foregroundStyle(theme.textSecondary).fixedSize()
                     }
                     .font(theme.bodyFont(13, weight: .regular))
@@ -107,7 +106,7 @@ private struct MessageRow: View {
         }
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { HairLine() }
+        .overlay(alignment: .bottom) { HairLine(betweenRows: true) }
     }
 
     private static let actions = ["quarantine_noise": "Set aside noise", "run_tune": "Adapt the ranking now", "optimize_db": "Optimise the database"]
@@ -125,9 +124,9 @@ private struct RecentList: View {
     var body: some View {
         let recent = model.filteredHippocampusResult
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 Text("What came in").font(theme.displayFont(15)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
+                Spacer(minLength: theme.spaceSm)
                 FerroDropdown(selection: $model.hippocampusFilter, options: HippocampusFilterMode.allCases, label: Self.name, minWidth: 150, height: 28)
             }
             .padding(.vertical, 14)
@@ -141,7 +140,7 @@ private struct RecentList: View {
                     if recent.items.isEmpty || recent.hiddenNoiseCount > 0 {
                         Text(recent.hiddenNoiseCount > 0 ? "\(SleepPresentation.count(recent.hiddenNoiseCount, "entry", "entries")) hidden as noise." : "Nothing here yet.")
                             .font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
-                            .padding(.vertical, 12)
+                            .padding(.vertical, theme.spaceMd)
                     }
                 }
             }
@@ -152,16 +151,16 @@ private struct RecentList: View {
 
     private func row(_ item: HippocampusDisplayItem) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 Text(item.headline).font(theme.bodyFont(13, weight: .semibold)).foregroundStyle(theme.textPrimary).lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: theme.spaceSm)
                 Text(item.timestamp, style: .time).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
             }
             Text(item.detail).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).lineLimit(2)
         }
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .top) { HairLine() }
+        .overlay(alignment: .top) { HairLine(betweenRows: true) }
         .contentShape(Rectangle())
     }
 

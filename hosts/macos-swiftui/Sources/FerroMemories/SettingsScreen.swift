@@ -9,14 +9,14 @@ struct SettingsScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 16) {
+            HStack(spacing: theme.spaceLg) {
                 Text("Settings").font(theme.displayFont(20)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
                 FerroSegmentedControl(selection: $model.settingsTab, options: SettingsTab.allCases, label: \.rawValue)
-                Spacer(minLength: 8)
+                Spacer(minLength: theme.spaceSm)
                 Text("Version \(FerroMemoriesConstants.version)").font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 16)
+            .padding(.vertical, theme.spaceLg)
             .background(theme.surface)
             .overlay(alignment: .bottom) { HairLine() }
             switch model.settingsTab {
@@ -39,7 +39,7 @@ private struct GeneralSettings: View {
                     FerroDropdown(selection: $model.defaultLanding, options: StartScreen.choices(visible: model.pinnedPillars), label: { $0.label }, minWidth: 170, height: 30)
                         .accessibilityLabel("Start screen")
                 }
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: theme.spaceMd) {
                     SettingText("Tabs", "Hide the tabs you don't use. Overview always stays.")
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), alignment: .leading)], alignment: .leading, spacing: 10) {
                         ForEach(AppPillar.allCases.filter { $0.isCoreWorkspacePillar && $0 != .overview }) { tab in
@@ -72,17 +72,17 @@ private struct AppearanceSetting: View {
     var body: some View {
         let appearance = model.appearance
         let shared = appearance.selection == .shared
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 16) {
+        VStack(alignment: .leading, spacing: theme.spaceMd) {
+            HStack(alignment: .top, spacing: theme.spaceLg) {
                 SettingText("Appearance", description(shared: shared, failed: appearance.lastError != nil))
-                Spacer(minLength: 8)
+                Spacer(minLength: theme.spaceSm)
                 if !shared { FerroSecondaryButton("Use the same as other Ferro apps", height: 30) { model.selectTheme(.shared) } }
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
                 ForEach(AppAppearance.presets) { preset in
                     let active = appearance.selection.localPreferences?.theme == preset.id
                     Button { model.selectTheme(.init(preferenceID: preset.id)) } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: theme.spaceSm) {
                             HStack(spacing: 0) { preset.canvas; preset.surface; preset.accent }
                                 .frame(width: 42, height: 22)
                                 .overlay(Rectangle().strokeBorder(theme.borderStrong, lineWidth: 1))
@@ -92,6 +92,7 @@ private struct AppearanceSetting: View {
                         }
                         .padding(.horizontal, 10).frame(minHeight: 38)
                         .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(active ? theme.accent : theme.borderStrong, lineWidth: active ? 2 : 1))
+                        .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -122,7 +123,7 @@ private struct SettingText: View {
     init(_ title: String, _ detail: String) { self.title = title; self.detail = detail }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: theme.spaceXs) {
             Text(title).font(theme.bodyFont(14, weight: .semibold)).foregroundStyle(theme.textPrimary)
             Text(detail).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -130,6 +131,7 @@ private struct SettingText: View {
 }
 
 private struct SettingRow<Control: View>: View {
+    @Environment(\.uiTheme) private var theme
     let title: String
     let detail: String
     let control: Control
@@ -140,21 +142,28 @@ private struct SettingRow<Control: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 24) {
+        HStack(alignment: .center, spacing: theme.spaceXl) {
             SettingText(title, detail)
-            Spacer(minLength: 8)
+            Spacer(minLength: theme.spaceSm)
             control
         }
         .settingBand()
     }
 }
 
-private extension View {
-    func settingBand() -> some View {
-        padding(.horizontal, 20).padding(.vertical, 16)
+private struct SettingBand: ViewModifier {
+    @Environment(\.uiTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 20).padding(.vertical, theme.spaceLg)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottom) { HairLine() }
+            .overlay(alignment: .bottom) { HairLine(betweenRows: true) }
     }
+}
+
+private extension View {
+    func settingBand() -> some View { modifier(SettingBand()) }
 }
 
 // MARK: - The log
@@ -167,13 +176,13 @@ private struct ActivityLog: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 16) {
+            HStack(spacing: theme.spaceLg) {
                 Text(shown.entries.isEmpty ? "Nothing yet. What this app, your scripts and your agents do appears here." : "What this app, your scripts and your agents did, newest first.")
                     .font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
-                Spacer(minLength: 8)
+                Spacer(minLength: theme.spaceSm)
                 if !shown.entries.isEmpty { FerroSecondaryButton("Clear…") { isAsking = true } }
             }
-            .padding(.horizontal, 20).padding(.vertical, 12)
+            .padding(.horizontal, 20).padding(.vertical, theme.spaceMd)
             .overlay(alignment: .bottom) { HairLine() }
             ScrollView {
                 LazyVStack(spacing: 0) { ForEach(shown.entries) { row($0) } }
@@ -188,7 +197,7 @@ private struct ActivityLog: View {
     }
 
     private func row(_ entry: LogPresentation.Entry) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
+        HStack(alignment: .firstTextBaseline, spacing: theme.spaceLg) {
             Text(entry.time, format: .dateTime.month(.abbreviated).day().hour().minute())
                 .font(theme.bodyFont(12.5, weight: .regular)).monospacedDigit().foregroundStyle(theme.textSecondary).frame(width: 130, alignment: .leading)
             VStack(alignment: .leading, spacing: 3) {
@@ -197,11 +206,11 @@ private struct ActivityLog: View {
                     Text(entry.detail).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: theme.spaceSm)
             if let failure = entry.failure { Text(failure).font(theme.bodyFont(12.5, weight: .semibold)).foregroundStyle(theme.danger) }
         }
         .padding(.horizontal, 20).padding(.vertical, 10)
         .accessibilityElement(children: .combine)
-        .overlay(alignment: .bottom) { HairLine() }
+        .overlay(alignment: .bottom) { HairLine(betweenRows: true) }
     }
 }

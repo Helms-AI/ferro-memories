@@ -16,12 +16,12 @@ struct MapScreen: View {
             filter: model.mapFilter, selectedPath: model.mapSelectedPath
         )
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: theme.spaceLg) {
+                VStack(alignment: .leading, spacing: theme.spaceXs) {
                     Text(map.headline).font(theme.displayFont(20)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
                     Text(map.outdated).font(theme.bodyFont(13, weight: .regular)).foregroundStyle(theme.textSecondary)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: theme.spaceSm)
                 if projects.count > 1 {
                     FerroDropdown(
                         selection: Binding(get: { project }, set: { model.mapProject = $0; model.mapSelectedPath = nil }),
@@ -37,7 +37,7 @@ struct MapScreen: View {
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 16)
+            .padding(.vertical, theme.spaceLg)
             .background(theme.surface)
             .overlay(alignment: .bottom) { HairLine() }
             HStack(spacing: 0) {
@@ -77,7 +77,7 @@ private struct MapArea: View {
                         .padding(20)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                HStack(alignment: .top, spacing: 24) {
+                HStack(alignment: .top, spacing: theme.spaceXl) {
                     ForEach(columns.indices, id: \.self) { index in
                         LazyVStack(alignment: .leading, spacing: 28) {
                             ForEach(columns[index]) { region($0) }
@@ -101,7 +101,7 @@ private struct MapArea: View {
                 Spacer(minLength: 0)
                 Text(folder.coverage).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary).fixedSize()
             }
-            FlowLayout(spacing: 8) {
+            FlowLayout(spacing: theme.spaceSm) {
                 ForEach(folder.files) { file in
                     FileTile(file: file, selected: file.path == map.selected?.path) {
                         model.mapSelectedPath = file.path == map.selected?.path ? nil : file.path
@@ -125,7 +125,7 @@ private struct FileTile: View {
 
     var body: some View {
         Button(action: open) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: theme.spaceSm) {
                 Text(file.name).font(theme.monoFont(12.5)).foregroundStyle(theme.textPrimary).lineLimit(1).truncationMode(.middle)
                 HStack(spacing: 4) {
                     ForEach(file.memories.prefix(Self.marksShown)) { atom in mark(needsLook: atom.attentionReason != nil) }
@@ -136,10 +136,10 @@ private struct FileTile: View {
                 .frame(height: 12)
                 Text(file.caption).font(theme.bodyFont(12, weight: .regular)).foregroundStyle(file.needsLook > 0 ? theme.warning : theme.textSecondary)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, theme.spaceMd)
             .padding(.vertical, 10)
             .frame(minWidth: 158, maxWidth: 260, alignment: .leading)
-            .background(selected || hovering ? theme.elevated : theme.surface)
+            .background((selected || hovering ? theme.elevated : theme.surface).animation(theme.fastMotion, value: hovering))
             .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(selected ? theme.accent : theme.borderSubtle, lineWidth: selected ? 2 : 1))
             .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
             .contentShape(Rectangle())
@@ -154,9 +154,9 @@ private struct FileTile: View {
     /// One bar for each memory. An outdated one is hollow, so the difference doesn't depend on colour.
     @ViewBuilder private func mark(needsLook: Bool) -> some View {
         if needsLook {
-            RoundedRectangle(cornerRadius: 1).strokeBorder(theme.warning, lineWidth: 2).frame(width: 10, height: 12)
+            RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 1)).strokeBorder(theme.warning, lineWidth: 2).frame(width: 10, height: 12)
         } else {
-            RoundedRectangle(cornerRadius: 1).fill(theme.textSecondary).frame(width: 10, height: 12)
+            RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 1)).fill(theme.textSecondary).frame(width: 10, height: 12)
         }
     }
 }
@@ -242,7 +242,7 @@ private struct GapsPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxHeight: .infinity)
-        .background(theme.surface)
+        .background(theme.rail)
     }
 
     private func section(_ title: String, _ detail: String, @ViewBuilder rows: () -> some View) -> some View {
@@ -250,7 +250,7 @@ private struct GapsPanel: View {
             Text(title).font(theme.bodyFont(14, weight: .semibold)).foregroundStyle(theme.textPrimary).accessibilityAddTraits(.isHeader)
             Text(detail).font(theme.bodyFont(12.5, weight: .regular)).foregroundStyle(theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 3).padding(.bottom, 8)
+                .padding(.top, 3).padding(.bottom, theme.spaceSm)
             rows()
         }
     }
@@ -270,13 +270,13 @@ private struct FilePanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                         .accessibilityAddTraits(.isHeader)
-                        .padding(.bottom, 16)
+                        .padding(.bottom, theme.spaceLg)
                     ForEach(file.memories) { memory($0) }
                 }
                 .padding(22)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 if canOpen { FerroSecondaryButton("Open file") { model.openCitedFile(file.path) } }
                 FerroSecondaryButton("Close") { model.mapSelectedPath = nil }
                 Spacer(minLength: 0)
@@ -286,7 +286,7 @@ private struct FilePanel: View {
             .overlay(alignment: .top) { HairLine() }
         }
         .frame(maxHeight: .infinity)
-        .background(theme.surface)
+        .background(theme.rail)
     }
 
     private func memory(_ atom: MemoryAtom) -> some View {
@@ -299,15 +299,15 @@ private struct FilePanel: View {
             Text(atom.body.isEmpty ? atom.summary : atom.body)
                 .font(theme.bodyFont(13.5, weight: .regular)).foregroundStyle(theme.textPrimary).lineSpacing(3)
                 .textSelection(.enabled)
-            HStack(spacing: 8) {
+            HStack(spacing: theme.spaceSm) {
                 FerroSecondaryButton("Open memory") { model.openInOverview(atom) }
                 if atom.canConfirm { FerroSecondaryButton("Still correct") { model.confirmStillCorrect(atom) } }
             }
-            .padding(.top, 4)
+            .padding(.top, theme.spaceXs)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 16)
+        .padding(.vertical, theme.spaceLg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .top) { HairLine() }
+        .overlay(alignment: .top) { HairLine(betweenRows: true) }
     }
 }
