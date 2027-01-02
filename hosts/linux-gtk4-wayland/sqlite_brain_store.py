@@ -23,7 +23,7 @@ from typing import Optional
 
 CONTRACT_ID: str = "@ferro/memories@1"
 SYNAPSE_CONTRACT_ID: str = "@ferro/synapse-transport@1"
-VERSION: str = "0.1.0"
+VERSION: str = "0.2.0"
 
 
 class AtomKind(str, Enum):
@@ -682,7 +682,7 @@ def detect_live_working_context(repo_root: Path) -> WorkingContext:
     )
 
 
-# ---- 4-Layer EIP Content-Based MemoryRouter ----
+# ---- 4-Layer Content-Based MemoryRouter ----
 
 class MemoryRouter:
     def __init__(
@@ -1277,7 +1277,7 @@ class SQLiteBrainStore:
                 repo_slug=str(r["repo_slug"]),
                 title=str(r["title"]),
                 raw_output=str(r["raw_output"]),
-                verified_fix=bool(r["verified_fix"]),
+                verified_fix=False,  # Legacy booleans lack the check receipts required for replay.
                 error_sig=str(r["error_sig"]),
                 cited_path=str(r["cited_path"]),
                 byte_offset=int(r["byte_offset"]),

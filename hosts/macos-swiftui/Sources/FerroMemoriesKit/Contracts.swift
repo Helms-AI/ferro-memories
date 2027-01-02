@@ -1,16 +1,17 @@
 import CryptoKit
 import Foundation
 
-// MARK: - Canonical Contracts & Version Lockstep (`0.1.0`)
+// MARK: - Canonical Contracts & Version
 
 public enum FerroMemoriesConstants {
-    public static let version: String = "0.1.0"
+    public static let version: String = BuildIdentity.version
     public static let contractId: String = "@ferro/memories@1"
     public static let embedderContractId: String = "@ferro/embedder@1"
     public static let synapseContractId: String = "@ferro/synapse-transport@1"
     public static let harnessDiscoveryContractId: String = "@ferro/harness-discovery@1"
-    public static let dbChangedNotification: String = "ai.helms.ferromemories.dbchanged"
-    public static let prefsChangedNotification: String = "ai.helms.ferromemories.prefschanged"
+    public static let dbChangedNotification: String = "\(BuildIdentity.bundleID).dbchanged"
+    public static let prefsChangedNotification: String = "\(BuildIdentity.bundleID).prefschanged"
+    public static let auditChangedNotification: String = "\(BuildIdentity.bundleID).auditchanged"
 }
 
 public enum AtomKind: String, Codable, Sendable, CaseIterable, Identifiable {
@@ -79,6 +80,8 @@ public enum TrustTier: String, Codable, Sendable, CaseIterable {
     case codeowners = "codeowners"
     case corroborated = "corroborated"
     case singlePeer = "peer"
+    /// Read from a session log. Nobody confirmed it.
+    case observed = "observed"
     case externalPack = "external_pack"
 
     public var weight: Double {
@@ -87,8 +90,16 @@ public enum TrustTier: String, Codable, Sendable, CaseIterable {
         case .codeowners: return 0.90
         case .corroborated: return 0.82
         case .singlePeer: return 0.68
+        case .observed: return 0.60
         case .externalPack: return 0.55
         }
+    }
+
+    /// A newer version may have saved a level this one doesn't know. It must never count as written by the person.
+    public init(stored: String) { self = TrustTier(rawValue: stored) ?? .observed }
+
+    public init(from decoder: Decoder) throws {
+        self.init(stored: try decoder.singleValueContainer().decode(String.self))
     }
 }
 
@@ -103,11 +114,11 @@ public enum ContextLens: String, Codable, Sendable, CaseIterable, Identifiable {
 
     public var displayName: String {
         switch self {
-        case .auto: return "Auto: Repo + Global"
-        case .repoOnly: return "This Repo Only"
-        case .allWork: return "All Work Vaults"
-        case .isolated: return "Isolated Vault"
-        case .vault: return "Selected Vault"
+        case .auto: return "Everything"
+        case .repoOnly: return "This project"
+        case .allWork: return "All work"
+        case .isolated: return "Isolated vault"
+        case .vault: return "One vault"
         }
     }
 }
@@ -198,11 +209,51 @@ public struct MemoryAtom: Codable, Sendable, Equatable, Identifiable {
         freshness.label(driftedCount: driftedFileCount)
     }
 
+    /// Whether another Mac would read the same thing. A commit, a pin or a use count changes nothing for the reader.
+    func sharesSameContent(as other: MemoryAtom) -> Bool {
+        kind == other.kind && title == other.title && summary == other.summary && ring == other.ring
+            && vaultId == other.vaultId && citedPaths.first == other.citedPaths.first
+    }
+
     public static func computeHash(kind: AtomKind, title: String, summary: String) -> String {
         let payload = Data("\(kind.rawValue)|\(title)|\(summary)".utf8)
         let digest = SHA256.hash(data: payload)
         let hex = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
         return "blake3:\(hex)"
+    }
+}
+
+/// The trusted check adapter supplies receipts independently of transcript parsers.
+public struct FixEvidence: Codable, Sendable, Equatable {
+    public struct Receipt: Codable, Sendable, Equatable {
+        public let check: String
+        public let revision: String
+        public let passed: Bool
+        public let reference: String
+
+        public init(check: String, revision: String, passed: Bool, reference: String) {
+            self.check = check
+            self.revision = revision
+            self.passed = passed
+            self.reference = reference
+        }
+    }
+
+    public let failure: Receipt
+    public let success: Receipt
+
+    public init(failure: Receipt, success: Receipt) {
+        self.failure = failure
+        self.success = success
+    }
+
+    var matches: Bool {
+        guard !failure.passed, success.passed, failure.check == success.check,
+              failure.revision == success.revision, failure.reference != success.reference else { return false }
+        return [failure.check, failure.revision, failure.reference, success.reference].allSatisfy {
+            $0.wholeMatch(of: /[a-zA-Z0-9][a-zA-Z0-9._:\/-]{0,255}/) != nil &&
+                RedactorChain.shared.redact($0).text == $0
+        }
     }
 }
 
@@ -212,7 +263,10 @@ public struct EpisodicTurn: Codable, Sendable, Equatable, Identifiable {
     public let repoSlug: String
     public let title: String
     public let rawOutput: String
-    public let verifiedFix: Bool
+    public let evidence: FixEvidence?
+    public var verifiedFix: Bool { evidence?.matches == true }
+    /// A session log shows something worth remembering. This is an observation: it never counts as verified.
+    public let teaches: Bool
     public let errorSig: String
     public let citedPath: String
     public let byteOffset: UInt64
@@ -228,14 +282,17 @@ public struct EpisodicTurn: Codable, Sendable, Equatable, Identifiable {
         errorSig: String = "",
         citedPath: String = "",
         byteOffset: UInt64 = 0,
-        timestamp: Date = Date()
+        timestamp: Date = Date(),
+        evidence: FixEvidence? = nil,
+        teaches: Bool = false
     ) {
+        self.teaches = teaches
         self.id = id
         self.harnessId = harnessId
         self.repoSlug = repoSlug
         self.title = title
         self.rawOutput = rawOutput
-        self.verifiedFix = verifiedFix
+        self.evidence = verifiedFix && evidence?.matches == true ? evidence : nil
         self.errorSig = errorSig
         self.citedPath = citedPath
         self.byteOffset = byteOffset

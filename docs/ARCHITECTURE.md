@@ -9,7 +9,7 @@ FerroMemories uses the zero-GC, zero-vtable, zero-Electron architecture shared b
 │                           Native OS Host Shell                               │
 │  macOS: SwiftUI 6 (M2)   |   Windows: WinUI 3 (M3)   |   Linux: GTK4 (M3)    │
 │  - Persistent Menu-Bar / System-Tray Brain HUD + customizable landing view   │
-│  - Interactive 2D/3D Knowledge Graph, Search Debugger, Vault Rule Simulator  │
+│  - Project Map, Search, Vault Rule Simulator                                 │
 │  - OS AI Embedder bridges (NaturalLanguage / CoreML / Ollama / Keychain)     │
 │  - 1:1 AI-native CLI (`ferro-memories`) & stdio JSON-RPC 2.0 MCP server      │
 └────────────────────────────────────┬─────────────────────────────────────────┘
@@ -21,7 +21,7 @@ FerroMemories uses the zero-GC, zero-vtable, zero-Electron architecture shared b
 │   (External read-only compiler: `ferro` from Helms-AI/ferro)                 │
 │                                                                              │
 │  - 4-Strata Cognitive Engine: Working -> Hippocampus -> Neocortex -> Sleep   │
-│  - EIP 9-Stage GuardedPipeline + RedactorChain + DeadLetterSink              │
+│  - 9-Stage GuardedPipeline + RedactorChain + DeadLetterSink                  │
 │  - Unified MemoryRouter (4-layer precedence + deterministic RouteTrace)      │
 │  - Hybrid Retriever: Code-Aware BM25F + Int8 Dense + 1-Hop Graph + RRF       │
 │  - Bounded-Token Whole-Card Packer (`--budget-tokens`) + Priming (`<=150`)   │
@@ -66,7 +66,7 @@ All public contracts use explicit named structs and enums (zero vtables, zero un
 - `RouteRule` & `RouteTrace`: ordered rule matcher over `(git_org, remote_url, path_glob, branch, harness, atom_kind, tag)` emitting `(vault_id, ring, retention_ttl_days, airlock_mode, matched_layer, matched_rule_id, blocked_reason, steps[])`.
 - `ScoreBreakdown` & `SearchHit`: explicit `bm25_bp`, `vector_bp`, `graph_bp`, `freshness_bp`, `trust_bp`, `rrf_score_bp`, `freshness_label`, `source_attribution`.
 
-## 4. Unified Dynamic Compartmentalization (`MemoryRouter` — EIP Content-Based Router)
+## 4. Unified Dynamic Compartmentalization (`MemoryRouter` — Content-Based Router)
 
 Every ingest, query, and outbound Synapse candidate passes through one deterministic pure-Ferro `MemoryRouter` with strict 4-layer precedence:
 
@@ -79,6 +79,9 @@ Every ingest, query, and outbound Synapse candidate passes through one determini
    - Clamps maximum allowable ring (e.g., `max_ring = 0` locks a sensitive repo strictly local).
 3. **Layer 3 — Visual & Declarative User Routing Rules:**
    - Ordered first-match rules matching `(git_org, remote_url, path_glob, branch, harness, atom_kind, tag)` -> `(vault, ring, retention_ttl, airlock_mode)`.
+   - On macOS, `BrainStore.remember` applies them through `MemoryRouter.placement(of:)`. A rule with a condition is a limit. The rule for everything else gives defaults only, and a `default_vault` in Layer 2 comes before it.
+   - `retention_ttl` and `airlock_mode` are shown by `route-explain`, but nothing enforces them yet.
+   - The Linux and Windows hosts don't apply the rules on save yet.
 4. **Layer 4 — Retrieval-Time Context Lenses:**
    - Dynamic query scope (`Auto: Repo + Global`, `This Repo Only`, `All Work`, `Isolated Vault`, custom).
    - Hard isolation invariant: an `isolated` vault NEVER appears in `Auto` or cross-vault queries unless explicitly selected as the sole active lens.
@@ -164,5 +167,5 @@ ferro-memories/
 │   └── linux-gtk4-wayland/          # GTK4 / Wayland parity host
 ├── plugin/                          # Universal harness plugin (5 manifests in 0.1.0 lockstep, 5 MCP configs, skill, runtime)
 └── scripts/
-    └── bundle-macos.sh              # Builds core + SwiftUI app + plugin runtime + ad-hoc signs FerroMemories.app
+    └── build-core.sh                # Builds the Ferro core. ferro-kit builds the app, plugin and release
 ```

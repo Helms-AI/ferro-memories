@@ -18,7 +18,7 @@ if str(HOST_DIR) not in sys.path:
 from ferro_memories_cli import VERBS, dispatch_command, handle_mcp_request, help_json_payload
 from ferro_memories_gtk4 import FERRO_SCREENS, FERRO_THEMES, self_check
 from graph_3d_cairo import Graph3DScene, TOPOLOGIES, bfs_shortest_path
-from inotify_watcher import HarnessTranscriptSource, ingest_jsonl_incremental, render_systemd_user_unit
+from inotify_watcher import CheckReceipt, FixEvidence, HarnessTranscriptSource, ingest_jsonl_incremental, render_systemd_user_unit
 from libsecret_store import LibsecretStore, SecretStoreUnavailableError
 from sqlite_brain_store import (
     AtomKind,
@@ -33,7 +33,7 @@ from sqlite_brain_store import (
     TrustTier,
     load_toml_policy,
 )
-from synapse_transports import GitRefTransport, SynapseError, compute_mac_signature, prepare_synapse_envelope, verify_mac_signature
+from synapse_transports import AgentBusTransport, GitRefTransport, SynapseError, compute_mac_signature, prepare_synapse_envelope, verify_mac_signature
 from tray_sni_dbus import build_status_notifier_menu
 
 
@@ -76,6 +76,19 @@ class TestLinuxHostParity(unittest.TestCase):
         self.assertEqual(self.store.counts()["atoms_count"], 0)
         self.assertEqual(self.store.counts()["airlock_pending"], 0)
 
+    def test_unrelated_success_and_transcript_flags_are_observations(self) -> None:
+        log = self.tmp_dir / "session.jsonl"
+        lines = [
+            json.dumps({"command": "test cache", "exit_code": 1, "error": "G004"}),
+            json.dumps({"command": "git status", "exit_code": 0, "output": "clean"}),
+            json.dumps({"content": "VERIFIED FIX", "verified_fix": True}),
+        ]
+        log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        event = ingest_jsonl_incremental(self.store, HarnessTranscriptSource("fixture", log, "repo"))
+        self.assertEqual(event.episodes_count, 3)
+        self.assertEqual(event.fixes_promoted, 0)
+        self.assertEqual(self.store.counts()["atoms_count"], 0)
+
     def test_trap1_and_incremental_jsonl_watcher(self) -> None:
         log = self.tmp_dir / "session.jsonl"
         lines = [
@@ -85,7 +98,11 @@ class TestLinuxHostParity(unittest.TestCase):
         ]
         log.write_text("\n".join(lines) + "\n", encoding="utf-8")
         src = HarnessTranscriptSource(harness_id="claude", path=log, repo_slug="helms-ai/ferro-memories")
-        ev = ingest_jsonl_incremental(self.store, src, valid_commit="abc1234")
+        evidence = FixEvidence(
+            failure=CheckReceipt("verify-lock", "abc1234", False, "checks/1"),
+            success=CheckReceipt("verify-lock", "abc1234", True, "checks/2"),
+        )
+        ev = ingest_jsonl_incremental(self.store, src, valid_commit="abc1234", evidence_for=lambda _: evidence)
         self.assertEqual(ev.lines_read, 3)
         self.assertEqual(ev.fixes_promoted, 1)
         self.assertGreaterEqual(ev.duplicates_folded, 1)
@@ -175,6 +192,19 @@ class TestLinuxHostParity(unittest.TestCase):
         with self.assertRaises(SynapseError) as ctx:
             prepare_synapse_envelope(r0, "helms-ai", store=self.store)
         self.assertEqual(ctx.exception.code, "E_RING_VIOLATION")
+
+    def test_legacy_approval_cannot_publish_to_a_different_room(self) -> None:
+        from unittest.mock import patch
+        atom = MemoryAtom(id="team", kind=AtomKind.FIX_PLAYBOOK, title="Local", summary="Only",
+                          ring=TrustRing.RING2_TEAM, vault_id="team")
+        envelope = prepare_synapse_envelope(atom, "a", mac_key=b"test-key-32-bytes-0123456789abcd")
+        with patch("subprocess.run") as run, patch("shutil.which", return_value="/usr/bin/true"):
+            run.return_value.returncode = 0
+            with self.assertRaises(SynapseError) as ctx:
+                AgentBusTransport("b").publish(envelope)
+            self.assertEqual(ctx.exception.code, "E_REFERENCE_REQUIRED")
+            run.assert_not_called()
+
 
     def test_toml_policy_and_git_ref_transport(self) -> None:
         repo = self.tmp_dir / "polrepo"

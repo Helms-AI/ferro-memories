@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import FerroUIThemeKit
 import SwiftUI
 
 // MARK: - Bundled OFL Font Registration
@@ -18,6 +19,21 @@ enum ThemeFonts {
     }
 }
 
+/// Themes name their fonts as a web font list, such as `"Syne", -apple-system, sans-serif`.
+enum FontList {
+    private static let systemNames: Set<String> = ["-apple-system", "blinkmacsystemfont", "system-ui", "sans-serif", "ui-sans-serif"]
+
+    /// The first font in the list that this Mac has. Nil means the system font.
+    static func family(in list: String, isInstalled: (String) -> Bool = { NSFont(name: $0, size: 12) != nil || !(NSFontManager.shared.availableMembers(ofFontFamily: $0) ?? []).isEmpty }) -> String? {
+        for entry in list.split(separator: ",") {
+            let name = entry.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"'")))
+            if systemNames.contains(name.lowercased()) { return nil }
+            if !name.isEmpty, isInstalled(name) { return name }
+        }
+        return nil
+    }
+}
+
 func ferroMemoriesIconImage() -> NSImage? {
     if let url = Bundle.module.url(forResource: "ferro-memories-icon-512", withExtension: "png") {
         return NSImage(contentsOf: url)
@@ -25,44 +41,13 @@ func ferroMemoriesIconImage() -> NSImage? {
     return nil
 }
 
-// MARK: - Official @ferro/theme@1 Palettes (6 Swappable Themes)
+// MARK: - Resolved SwiftUI appearance
 
-struct FerroThemeTokensDTO: Decodable, Sendable, Equatable, Identifiable {
+struct UiThemeStyle: Sendable, Equatable, Identifiable {
     let id: String
     let name: String
-    let isDark: Bool
-    let bgCanvas: String
-    let bgSurface: String
-    let bgElevated: String
-    let borderSubtle: String
-    let borderStrong: String
-    let textPrimary: String
-    let textSecondary: String
-    let textMuted: String
-    let accent: String
-    let accentFg: String
-    let success: String
-    let warning: String
-    let danger: String
-
-    static let catalog: [FerroThemeTokensDTO] = [
-        FerroThemeTokensDTO(id: "ferro", name: "Ferro", isDark: true, bgCanvas: "#0b0d12", bgSurface: "#131720", bgElevated: "#1c212e", borderSubtle: "#272e3f", borderStrong: "#3e4860", textPrimary: "#f1f5f9", textSecondary: "#a1adbf", textMuted: "#7c879b", accent: "#dc2626", accentFg: "#ffffff", success: "#34d399", warning: "#fbbf24", danger: "#f87171"),
-        FerroThemeTokensDTO(id: "ferro-light", name: "Ferro Light", isDark: false, bgCanvas: "#f8fafc", bgSurface: "#ffffff", bgElevated: "#f1f5f9", borderSubtle: "#e2e8f0", borderStrong: "#94a3b8", textPrimary: "#0f172a", textSecondary: "#475569", textMuted: "#64748b", accent: "#b91c1c", accentFg: "#ffffff", success: "#15803d", warning: "#b45309", danger: "#b91c1c"),
-        FerroThemeTokensDTO(id: "obsidian", name: "Obsidian", isDark: true, bgCanvas: "#0b0f17", bgSurface: "#121826", bgElevated: "#1b2436", borderSubtle: "#243047", borderStrong: "#3b4c6e", textPrimary: "#e6edf3", textSecondary: "#9fb0c8", textMuted: "#7c8ea8", accent: "#38bdf8", accentFg: "#08121f", success: "#34d399", warning: "#fbbf24", danger: "#f87171"),
-        FerroThemeTokensDTO(id: "paper", name: "Paper", isDark: false, bgCanvas: "#f8fafc", bgSurface: "#ffffff", bgElevated: "#f1f5f9", borderSubtle: "#e2e8f0", borderStrong: "#94a3b8", textPrimary: "#0f172a", textSecondary: "#475569", textMuted: "#64748b", accent: "#1d4ed8", accentFg: "#ffffff", success: "#15803d", warning: "#b45309", danger: "#b91c1c"),
-        FerroThemeTokensDTO(id: "helms", name: "Helms", isDark: true, bgCanvas: "#090d16", bgSurface: "#111827", bgElevated: "#1c2538", borderSubtle: "#263248", borderStrong: "#3f5273", textPrimary: "#f1f5f9", textSecondary: "#a5b4cf", textMuted: "#7b8ba6", accent: "#60a5fa", accentFg: "#07101f", success: "#22c55e", warning: "#f59e0b", danger: "#ef4444"),
-        FerroThemeTokensDTO(id: "high-contrast", name: "High Contrast", isDark: true, bgCanvas: "#000000", bgSurface: "#0a0a0a", bgElevated: "#161616", borderSubtle: "#767676", borderStrong: "#ffffff", textPrimary: "#ffffff", textSecondary: "#e5e5e5", textMuted: "#cccccc", accent: "#ffd400", accentFg: "#000000", success: "#4ade80", warning: "#fde047", danger: "#ff6b6b"),
-    ]
-
-    static func resolve(_ id: String) -> FerroThemeTokensDTO {
-        catalog.first { $0.id == id } ?? catalog[0]
-    }
-}
-
-struct UiThemeStyle: Sendable, Equatable {
-    let id: String
-    let name: String
-    let isDark: Bool
+    let colorScheme: ColorScheme?
+    var isDark: Bool { colorScheme == .dark }
     let canvas: Color
     let surface: Color
     let elevated: Color
@@ -78,33 +63,129 @@ struct UiThemeStyle: Sendable, Equatable {
     let danger: Color
     let info: Color
     let radiusSm: CGFloat
-    let radiusMd: CGFloat
+    let buttonRadius: CGFloat
+    let badgeRadius: CGFloat
+    let inputRadius: CGFloat
+    let spaceXs: CGFloat
+    let spaceSm: CGFloat
+    let spaceMd: CGFloat
+    let spaceLg: CGFloat
+    let spaceXl: CGFloat
+    let rail: Color
+    let borderRow: Color
+    let accentSoft: Color
+    let warningSoft: Color
+    let dangerSoft: Color
+    let focusRing: Color
+    let terminalBg: Color
+    let terminalFg: Color
+    private let fontDisplay: String?
+    private let fontMono: String?
+    private let fontSans: String?
+    /// For hovering, choosing and switching. Nil means no animation.
+    let fastMotion: Animation?
+    /// For parts that open or close. Nil means no animation.
+    let medMotion: Animation?
 
-    init(from dto: FerroThemeTokensDTO) {
-        id = dto.id
-        name = dto.name
-        isDark = dto.isDark
-        canvas = Color(ferroHex: dto.bgCanvas)
-        surface = Color(ferroHex: dto.bgSurface)
-        elevated = Color(ferroHex: dto.bgElevated)
-        borderSubtle = Color(ferroHex: dto.borderSubtle)
-        borderStrong = Color(ferroHex: dto.borderStrong)
-        textPrimary = Color(ferroHex: dto.textPrimary)
-        textSecondary = Color(ferroHex: dto.textSecondary)
-        textMuted = Color(ferroHex: dto.textMuted)
-        accent = Color(ferroHex: dto.accent)
-        accentFg = Color(ferroHex: dto.accentFg)
-        success = Color(ferroHex: dto.success)
-        warning = Color(ferroHex: dto.warning)
-        danger = Color(ferroHex: dto.danger)
-        info = Color(ferroHex: dto.isDark ? "#60a5fa" : "#1d4ed8")
-        radiusSm = dto.id == "high-contrast" ? 2 : 4
-        radiusMd = dto.id == "high-contrast" ? 4 : 8
+    /// For a part that sits just inside a frame with `radiusSm`.
+    var insideRadius: CGFloat { max(0, radiusSm - 1) }
+    /// For parts of a few points, such as a tick box. A round theme must not turn them into circles.
+    func smallRadius(atMost limit: CGFloat) -> CGFloat { min(limit, radiusSm) }
+
+    // Native colors keep the window usable even if the engine cannot initialize.
+    init(from snapshot: FerroThemeSnapshot? = nil) {
+        ThemeFonts.registerBundledFonts()
+        let tokens = snapshot?.tokens
+        func color(_ key: KeyPath<FerroResolvedTokens, String>, _ fallback: Color) -> Color {
+            tokens.map { Color(ferroHex: $0[keyPath: key]) } ?? fallback
+        }
+
+        id = snapshot?.id ?? "system"
+        name = snapshot?.name ?? "macOS"
+        colorScheme = snapshot.map { $0.mode == .light ? .light : .dark }
+        canvas = color(\.bgCanvas, Color(nsColor: .windowBackgroundColor))
+        surface = color(\.bgSurface, Color(nsColor: .controlBackgroundColor))
+        elevated = color(\.bgElevated, Color(nsColor: .textBackgroundColor))
+        borderSubtle = color(\.borderSubtle, Color(nsColor: .separatorColor))
+        borderStrong = color(\.borderStrong, .secondary)
+        textPrimary = color(\.textPrimary, .primary)
+        textSecondary = color(\.textSecondary, .secondary)
+        textMuted = color(\.textMuted, .secondary)
+        accent = color(\.accent, .accentColor)
+        accentFg = color(\.accentFg, Color(nsColor: .selectedControlTextColor))
+        success = color(\.success, .green)
+        warning = color(\.warning, .orange)
+        danger = color(\.danger, .red)
+        info = color(\.info, .blue)
+        radiusSm = CGFloat(tokens?.radiusSm ?? 4)
+        buttonRadius = CGFloat(tokens?.atomButtonRadiusPx ?? 4)
+        badgeRadius = CGFloat(tokens?.atomBadgeRadiusPx ?? 4)
+        inputRadius = CGFloat(tokens?.atomInputRadiusPx ?? 4)
+        // A theme may ask for 128 points. Twice the default is the most that the smallest window can hold.
+        func space(_ key: KeyPath<FerroResolvedTokens, Int>, _ normal: CGFloat) -> CGFloat {
+            tokens.map { min(CGFloat($0[keyPath: key]), normal * 2) } ?? normal
+        }
+        spaceXs = space(\.spaceXs, 4)
+        spaceSm = space(\.spaceSm, 8)
+        spaceMd = space(\.spaceMd, 12)
+        spaceLg = space(\.spaceLg, 16)
+        spaceXl = space(\.spaceXl, 24)
+        // The engine doesn't compare every text with these backgrounds. One that hides its text gives way.
+        func ground(
+            _ key: KeyPath<FerroResolvedTokens, String>, under texts: [KeyPath<FerroResolvedTokens, String>], else fallback: Color
+        ) -> Color {
+            guard let snapshot else { return fallback }
+            let least = snapshot.mode == .highContrast ? 7 : 4.5
+            let hex = snapshot.tokens[keyPath: key]
+            return texts.allSatisfy { Contrast.ratio(snapshot.tokens[keyPath: $0], hex) >= least } ? Color(ferroHex: hex) : fallback
+        }
+        rail = ground(\.bgRail, under: [\.textPrimary, \.textSecondary, \.warning, \.info], else: surface)
+        accentSoft = ground(\.accentSoft, under: [\.textPrimary], else: elevated)
+        warningSoft = ground(\.warningSoft, under: [\.textPrimary, \.warning], else: canvas)
+        dangerSoft = ground(\.dangerSoft, under: [\.textPrimary], else: surface)
+        borderRow = color(\.borderRow, Color(nsColor: .separatorColor))
+        focusRing = color(\.focusRing, accent)
+        terminalBg = color(\.terminalBg, canvas)
+        terminalFg = color(\.terminalFg, textPrimary)
+        fontDisplay = FontList.family(in: tokens?.fontDisplay ?? "Syne")
+        fontMono = FontList.family(in: tokens?.fontMono ?? "IBM Plex Mono")
+        fontSans = tokens.flatMap { FontList.family(in: $0.fontSans) }
+        func motion(_ key: KeyPath<FerroResolvedTokens, Int>) -> Animation? {
+            guard let snapshot, !snapshot.reducedMotion, snapshot.tokens[keyPath: key] > 0 else { return nil }
+            return .easeOut(duration: Double(snapshot.tokens[keyPath: key]) / 1000)
+        }
+        fastMotion = motion(\.durFastMs)
+        medMotion = motion(\.durMedMs)
     }
 
-    func displayFont(_ size: CGFloat) -> Font { .custom("Syne", size: size) }
-    func monoFont(_ size: CGFloat) -> Font { .custom("IBM Plex Mono", size: size) }
+    func bodyFont(_ size: CGFloat, weight: Font.Weight) -> Font {
+        (fontSans.map { Font.custom($0, size: size) } ?? .system(size: size)).weight(weight)
+    }
+
+    func displayFont(_ size: CGFloat) -> Font {
+        (fontDisplay.map { Font.custom($0, size: size) } ?? .system(size: size)).weight(.bold)
+    }
+    func monoFont(_ size: CGFloat) -> Font {
+        fontMono.map { .custom($0, size: size) } ?? .system(size: size, design: .monospaced)
+    }
     func metricFont(_ size: CGFloat) -> Font { .system(size: size, weight: .bold).monospacedDigit() }
+}
+
+/// How well text can be read on a background, by the WCAG formula.
+enum Contrast {
+    static func ratio(_ first: String, _ second: String) -> Double {
+        let (a, b) = (luminance(first), luminance(second))
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    private static func luminance(_ hex: String) -> Double {
+        let value = UInt32(hex.dropFirst(), radix: 16) ?? 0
+        let parts = [16, 8, 0].map { (shift: UInt32) -> Double in
+            let part = Double((value >> shift) & 0xFF) / 255
+            return part <= 0.04045 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+    }
 }
 
 extension Color {
@@ -120,138 +201,13 @@ extension Color {
 }
 
 private struct UiThemeKey: EnvironmentKey {
-    static let defaultValue = UiThemeStyle(from: .resolve("ferro"))
+    static let defaultValue = UiThemeStyle()
 }
 
 extension EnvironmentValues {
     var uiTheme: UiThemeStyle {
         get { self[UiThemeKey.self] }
         set { self[UiThemeKey.self] = newValue }
-    }
-}
-
-// MARK: - Frameless Titlebar Alignment (Traffic Lights Centered at cy = 25pt inside 50pt Topbar)
-
-struct TitlebarChromeConfigurator: NSViewRepresentable {
-    let barHeight: CGFloat
-
-    func makeCoordinator() -> Coordinator { Coordinator(barHeight: barHeight) }
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        DispatchQueue.main.async {
-            if let window = view.window { context.coordinator.attach(to: window) }
-        }
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        context.coordinator.barHeight = barHeight
-        DispatchQueue.main.async {
-            if let window = nsView.window { context.coordinator.attach(to: window) }
-        }
-    }
-
-    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
-        coordinator.detachObservers()
-    }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        var barHeight: CGFloat
-        private weak var window: NSWindow?
-        private weak var observedTitlebarContainer: NSView?
-        private var observers: [NSObjectProtocol] = []
-        private var isUpdating = false
-
-        init(barHeight: CGFloat) {
-            self.barHeight = barHeight
-            super.init()
-        }
-
-        func attach(to window: NSWindow) {
-            if self.window !== window {
-                detachObservers()
-                self.window = window
-                window.styleMask.insert(.fullSizeContentView)
-                window.titlebarAppearsTransparent = true
-                window.titleVisibility = .hidden
-                window.isMovableByWindowBackground = false
-
-                let center = NotificationCenter.default
-                let names: [Notification.Name] = [
-                    NSWindow.didResizeNotification,
-                    NSWindow.didEndLiveResizeNotification,
-                    NSWindow.didBecomeKeyNotification,
-                    NSWindow.didResignKeyNotification,
-                    NSWindow.didExitFullScreenNotification,
-                ]
-                for name in names {
-                    let obs = center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                        Task { @MainActor in self?.applyLayout() }
-                    }
-                    observers.append(obs)
-                }
-            }
-
-            if let closeButton = window.standardWindowButton(.closeButton),
-               let titlebarContainer = closeButton.superview?.superview,
-               observedTitlebarContainer !== titlebarContainer {
-                observedTitlebarContainer = titlebarContainer
-                titlebarContainer.postsFrameChangedNotifications = true
-                let obs = NotificationCenter.default.addObserver(
-                    forName: NSView.frameDidChangeNotification,
-                    object: titlebarContainer,
-                    queue: .main
-                ) { [weak self] _ in
-                    Task { @MainActor in self?.applyLayout() }
-                }
-                observers.append(obs)
-            }
-            applyLayout()
-        }
-
-        func detachObservers() {
-            for observer in observers { NotificationCenter.default.removeObserver(observer) }
-            observers.removeAll()
-            observedTitlebarContainer = nil
-        }
-
-        private func applyLayout() {
-            guard !isUpdating, let window else { return }
-            guard let closeBtn = window.standardWindowButton(.closeButton),
-                  let minBtn = window.standardWindowButton(.miniaturizeButton),
-                  let zoomBtn = window.standardWindowButton(.zoomButton),
-                  let titlebarView = closeBtn.superview,
-                  let titlebarContainer = titlebarView.superview,
-                  let parent = titlebarContainer.superview else { return }
-
-            isUpdating = true
-            defer { isUpdating = false }
-
-            let targetY = parent.isFlipped ? 0 : (parent.bounds.height - barHeight)
-            let desiredContainerFrame = NSRect(x: 0, y: targetY, width: parent.bounds.width, height: barHeight)
-            if abs(titlebarContainer.frame.origin.y - desiredContainerFrame.origin.y) > 0.5 ||
-                abs(titlebarContainer.frame.size.height - desiredContainerFrame.size.height) > 0.5 ||
-                abs(titlebarContainer.frame.size.width - desiredContainerFrame.size.width) > 0.5 {
-                titlebarContainer.frame = desiredContainerFrame
-            }
-
-            let desiredTitlebarBounds = titlebarContainer.bounds
-            if abs(titlebarView.frame.size.width - desiredTitlebarBounds.width) > 0.5 ||
-                abs(titlebarView.frame.size.height - desiredTitlebarBounds.height) > 0.5 ||
-                abs(titlebarView.frame.origin.x) > 0.5 ||
-                abs(titlebarView.frame.origin.y) > 0.5 {
-                titlebarView.frame = desiredTitlebarBounds
-            }
-
-            for (btn, x) in [(closeBtn, CGFloat(14)), (minBtn, CGFloat(34)), (zoomBtn, CGFloat(54))] {
-                let y = round((titlebarView.bounds.height - btn.frame.height) / 2.0)
-                if abs(btn.frame.origin.x - x) > 0.5 || abs(btn.frame.origin.y - y) > 0.5 {
-                    btn.setFrameOrigin(NSPoint(x: x, y: y))
-                }
-            }
-        }
     }
 }
 
@@ -267,13 +223,13 @@ struct FerroPrimaryButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(theme.bodyFont(12, weight: .semibold))
                 .foregroundStyle(theme.accentFg)
                 .lineLimit(1)
                 .padding(.horizontal, 13)
                 .frame(minHeight: height, maxHeight: height)
                 .background(disabled ? theme.accent.opacity(0.45) : theme.accent)
-                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -298,17 +254,17 @@ struct FerroSecondaryButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: .medium))
+                .font(theme.bodyFont(12, weight: .medium))
                 .foregroundStyle(theme.textPrimary)
                 .lineLimit(1)
                 .padding(.horizontal, 11)
                 .frame(minHeight: height, maxHeight: height)
-                .background(theme.elevated)
+                .background(highlighted ? theme.accentSoft : theme.elevated)
                 .overlay(
-                    RoundedRectangle(cornerRadius: theme.radiusSm)
+                    RoundedRectangle(cornerRadius: theme.buttonRadius)
                         .strokeBorder(highlighted ? theme.accent : theme.borderStrong, lineWidth: 1)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -324,17 +280,17 @@ struct FerroQuietButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(theme.bodyFont(11.5, weight: .medium))
                 .foregroundStyle(highlighted ? theme.textPrimary : theme.textSecondary)
                 .lineLimit(1)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
                 .background(highlighted ? theme.elevated : Color.clear)
                 .overlay(
-                    RoundedRectangle(cornerRadius: theme.radiusSm)
+                    RoundedRectangle(cornerRadius: theme.buttonRadius)
                         .strokeBorder(highlighted ? theme.accent : theme.borderSubtle, lineWidth: 1)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+                .clipShape(RoundedRectangle(cornerRadius: theme.buttonRadius))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -350,7 +306,7 @@ struct FerroStatusDot: View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 7, height: 7)
             Text(label)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(theme.bodyFont(11.5, weight: .medium))
                 .foregroundStyle(theme.textSecondary)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -377,7 +333,7 @@ struct FerroCategoryTag: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background((tint ?? theme.borderStrong).opacity(0.14))
-            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+            .clipShape(RoundedRectangle(cornerRadius: theme.badgeRadius))
     }
 }
 
@@ -398,6 +354,7 @@ struct FerroToggleSwitch: View {
                     .frame(width: 12, height: 12)
                     .padding(.horizontal, 3)
             }
+            .animation(theme.fastMotion, value: isOn)
         }
         .buttonStyle(.plain)
     }
@@ -408,14 +365,15 @@ struct FerroCheckbox: View {
     let label: String
     let checked: Bool
     let action: () -> Void
+    private var box: CGFloat { theme.smallRadius(atMost: 3) }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 3)
+                    RoundedRectangle(cornerRadius: box)
                         .fill(checked ? theme.accent : theme.canvas)
-                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(checked ? theme.accent : theme.borderStrong, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: box).strokeBorder(checked ? theme.accent : theme.borderStrong, lineWidth: 1))
                         .frame(width: 15, height: 15)
                     if checked {
                         Image(systemName: "checkmark")
@@ -424,7 +382,7 @@ struct FerroCheckbox: View {
                     }
                 }
                 Text(label)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(theme.bodyFont(12, weight: .medium))
                     .foregroundStyle(theme.textPrimary)
                     .lineLimit(1)
             }
@@ -451,20 +409,23 @@ struct FerroDropdown<Option: Hashable>: View {
         } label: {
             HStack(spacing: 7) {
                 Text(displayText)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(theme.bodyFont(12, weight: .medium))
                     .foregroundStyle(theme.textPrimary)
                     .lineLimit(1)
                 if fullWidth { Spacer(minLength: 4) }
-                Text("▾")
-                    .font(.system(size: 10))
-                    .foregroundStyle(theme.textMuted)
+                if !fullWidth { Spacer(minLength: 0) }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, 10)
             .frame(minWidth: minWidth, maxWidth: fullWidth ? .infinity : nil, minHeight: height, maxHeight: height, alignment: .leading)
             .fixedSize(horizontal: !fullWidth, vertical: false)
-            .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
-            .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(isOpen ? theme.borderStrong : theme.borderSubtle, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(theme.canvas))
+            .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).strokeBorder(theme.borderStrong, lineWidth: 1))
             .contentShape(Rectangle())
+            .clipShape(RoundedRectangle(cornerRadius: theme.inputRadius))
         }
         .buttonStyle(.plain)
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
@@ -475,9 +436,9 @@ struct FerroDropdown<Option: Hashable>: View {
                         selection = option
                         isOpen = false
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: theme.spaceSm) {
                             Text(label(option))
-                                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                .font(theme.bodyFont(12, weight: selected ? .semibold : .regular))
                                 .foregroundStyle(selected ? theme.textPrimary : theme.textSecondary)
                                 .lineLimit(1)
                             Spacer(minLength: 10)
@@ -520,11 +481,12 @@ struct FerroSegmentedControl<Option: Hashable>: View {
                     selection = opt
                 } label: {
                     Text(label(opt))
-                        .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                        .font(theme.bodyFont(11.5, weight: active ? .semibold : .medium))
                         .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
                         .padding(.horizontal, 10)
                         .frame(height: 24)
-                        .background(RoundedRectangle(cornerRadius: max(2, theme.radiusSm - 1)).fill(active ? theme.elevated : .clear))
+                        .background(RoundedRectangle(cornerRadius: theme.insideRadius).fill(active ? theme.elevated : .clear))
+                        .animation(theme.fastMotion, value: active)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -533,6 +495,7 @@ struct FerroSegmentedControl<Option: Hashable>: View {
         .padding(2)
         .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.canvas))
         .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
     }
 }
 
@@ -550,11 +513,11 @@ struct FerroSlider: View {
             let thumbX = width * frac
 
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 2)
+                RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 2))
                     .fill(theme.elevated)
-                    .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(theme.borderSubtle, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 2)).strokeBorder(theme.borderSubtle, lineWidth: 1))
                     .frame(height: 4)
-                RoundedRectangle(cornerRadius: 2)
+                RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 2))
                     .fill(theme.accent)
                     .frame(width: max(0, thumbX), height: 4)
                 Circle()
@@ -589,17 +552,17 @@ struct FerroCard<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: theme.spaceSm) {
             content()
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.surface)
         .overlay(
-            RoundedRectangle(cornerRadius: theme.radiusMd)
+            RoundedRectangle(cornerRadius: theme.radiusSm)
                 .strokeBorder(highlighted ? theme.accent : theme.borderSubtle, lineWidth: 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: theme.radiusMd))
+        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
     }
 }
 
@@ -609,15 +572,52 @@ struct FerroSubbar<Leading: View, Trailing: View>: View {
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: theme.spaceMd) {
             leading()
-            Spacer(minLength: 8)
+            Spacer(minLength: theme.spaceSm)
             trailing()
         }
         .padding(.horizontal, 20)
         .frame(height: 44)
         .background(theme.canvas)
         .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
+    }
+}
+
+struct FerroSubbarTabs<T: Hashable & Identifiable>: View {
+    @Environment(\.uiTheme) private var theme
+    @Binding var selection: T
+    let options: [T]
+    let label: (T) -> String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { tab in
+                let active = selection == tab
+                let corner = theme.insideRadius
+                Button { selection = tab } label: {
+                    Text(label(tab))
+                        .font(theme.bodyFont(11.5, weight: .medium))
+                        .foregroundStyle(active ? theme.textPrimary : theme.textSecondary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(RoundedRectangle(cornerRadius: corner).fill(active ? theme.elevated : .clear))
+                        .overlay(alignment: .bottom) {
+                            if active {
+                                Rectangle().fill(theme.accent).frame(height: 2)
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: corner))
+                        .animation(theme.fastMotion, value: active)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: theme.radiusSm).fill(theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: theme.radiusSm).strokeBorder(theme.borderSubtle, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
     }
 }
 
@@ -636,8 +636,8 @@ struct FerroScoreBar: View {
                 .frame(width: 96, alignment: .leading)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3).fill(theme.canvas)
-                    RoundedRectangle(cornerRadius: 3)
+                    RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 3)).fill(theme.canvas)
+                    RoundedRectangle(cornerRadius: theme.smallRadius(atMost: 3))
                         .fill(color)
                         .frame(width: max(2, geo.size.width * min(1, max(0, value))))
                 }
@@ -673,4 +673,60 @@ struct FerroDotGridCanvas: View {
         }
         .allowsHitTesting(false)
     }
+}
+
+// MARK: - Shared looks of rows, fields and output
+
+private struct ChosenRow: ViewModifier {
+    @Environment(\.uiTheme) private var theme
+    let chosen: Bool
+    let hovering: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                (chosen ? theme.elevated : hovering ? theme.surface : .clear)
+                    .animation(theme.fastMotion, value: chosen)
+                    .animation(theme.fastMotion, value: hovering)
+            )
+            .overlay(alignment: .leading) { if chosen { Rectangle().fill(theme.accent).frame(width: 3) } }
+    }
+}
+
+private struct InputFrame: ViewModifier {
+    @Environment(\.uiTheme) private var theme
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(theme.canvas))
+            .overlay(
+                RoundedRectangle(cornerRadius: theme.inputRadius)
+                    .strokeBorder(focused ? theme.focusRing : theme.borderStrong, lineWidth: focused ? 2 : 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: theme.inputRadius))
+    }
+}
+
+private struct OutputBlock: ViewModifier {
+    @Environment(\.uiTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .font(theme.monoFont(11.5)).foregroundStyle(theme.terminalFg)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.terminalBg)
+            .clipShape(RoundedRectangle(cornerRadius: theme.radiusSm))
+    }
+}
+
+extension View {
+    /// A row in a list. The chosen one has a bar as well as a colour.
+    func chosenRow(_ chosen: Bool, hovering: Bool = false) -> some View { modifier(ChosenRow(chosen: chosen, hovering: hovering)) }
+    /// The frame around a text field. It shows where you type.
+    func inputFrame() -> some View { modifier(InputFrame()) }
+    /// Text that a program wrote or will read.
+    func outputBlock() -> some View { modifier(OutputBlock()) }
 }

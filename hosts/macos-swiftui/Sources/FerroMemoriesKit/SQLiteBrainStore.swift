@@ -30,9 +30,7 @@ public final class SQLiteBrainStore: @unchecked Sendable {
     private let postsNotifications: Bool
 
     public static func defaultDatabaseURL() -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".ferro-memories", isDirectory: true)
-            .appendingPathComponent("brain.db")
+        AppFolders.data().appendingPathComponent("brain.db")
     }
 
     public init(databaseURL: URL? = SQLiteBrainStore.defaultDatabaseURL(), postsNotifications: Bool = true) throws {
@@ -66,6 +64,7 @@ public final class SQLiteBrainStore: @unchecked Sendable {
             try exec("PRAGMA synchronous = NORMAL;")
         }
         try migrate()
+        try prepareReferenceJournal()
     }
 
     deinit {
@@ -234,6 +233,66 @@ public final class SQLiteBrainStore: @unchecked Sendable {
                 );
 
                 INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, \(Date().timeIntervalSince1970));
+                """)
+            }
+        }
+
+        // Two development lines used version 2 for different changes, so a store can have either half. This completes both.
+        if currentVersion < 3 {
+            let hasEvidence = scalarInt("SELECT COUNT(*) FROM pragma_table_info('episodes') WHERE name = 'check_evidence';") ?? 0
+            try withTransaction(notify: false) {
+                // Existing booleans carry no portable evidence.
+                if hasEvidence == 0 { try exec("ALTER TABLE episodes ADD COLUMN check_evidence TEXT;") }
+                try exec("""
+                CREATE TABLE IF NOT EXISTS usage_signals (
+                    id TEXT PRIMARY KEY,
+                    surface TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    query TEXT NOT NULL,
+                    query_class TEXT NOT NULL,
+                    atom_id TEXT NOT NULL,
+                    hit_ids_json TEXT NOT NULL,
+                    latency_ms REAL NOT NULL,
+                    used_tokens INTEGER NOT NULL,
+                    budget_tokens INTEGER NOT NULL,
+                    created_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_usage_signals_ts ON usage_signals(created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_usage_signals_atom ON usage_signals(atom_id);
+                CREATE INDEX IF NOT EXISTS idx_usage_signals_event ON usage_signals(event_type);
+
+                CREATE TABLE IF NOT EXISTS engine_policy_revisions (
+                    revision INTEGER PRIMARY KEY AUTOINCREMENT,
+                    policy_json TEXT NOT NULL,
+                    rationale TEXT NOT NULL,
+                    trigger TEXT NOT NULL,
+                    metrics_before_json TEXT NOT NULL,
+                    metrics_after_json TEXT NOT NULL,
+                    active INTEGER NOT NULL,
+                    frozen INTEGER NOT NULL,
+                    created_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS quarantined_atoms (
+                    atom_id TEXT PRIMARY KEY,
+                    atom_json TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    noise_score REAL NOT NULL,
+                    pattern_signature TEXT NOT NULL,
+                    quarantined_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_quarantined_ts ON quarantined_atoms(quarantined_at DESC);
+
+                CREATE TABLE IF NOT EXISTS learned_noise_patterns (
+                    signature TEXT PRIMARY KEY,
+                    pattern TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    hit_count INTEGER NOT NULL,
+                    active INTEGER NOT NULL,
+                    created_at REAL NOT NULL
+                );
+
+                INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, \(Date().timeIntervalSince1970)), (3, \(Date().timeIntervalSince1970));
                 """)
             }
         }
@@ -529,7 +588,7 @@ public final class SQLiteBrainStore: @unchecked Sendable {
             let recallCount = Int(sqlite3_column_int64(stmt, 15))
             let pinned = sqlite3_column_int(stmt, 16) != 0
             let corrob = Int(sqlite3_column_int64(stmt, 17))
-            let trust = TrustTier(rawValue: columnText(stmt, index: 18)) ?? .selfAuthored
+            let trust = TrustTier(stored: columnText(stmt, index: 18))
             let supersededBy = columnOptionalText(stmt, index: 19)
             let freshness = FreshnessState(rawValue: columnText(stmt, index: 20)) ?? .fresh
             let driftedCount = Int(sqlite3_column_int64(stmt, 21))
@@ -747,8 +806,8 @@ public final class SQLiteBrainStore: @unchecked Sendable {
         try withTransaction(notify: notify) {
             let sql = """
             INSERT OR REPLACE INTO episodes (
-                id, harness_id, repo_slug, title, raw_output, verified_fix, error_sig, cited_path, byte_offset, timestamp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                id, harness_id, repo_slug, title, raw_output, verified_fix, error_sig, cited_path, byte_offset, timestamp, check_evidence
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
             let stmt = try prepare(sql)
             defer { sqlite3_finalize(stmt) }
@@ -764,6 +823,12 @@ public final class SQLiteBrainStore: @unchecked Sendable {
                 bindText(stmt, index: 8, value: ep.citedPath)
                 sqlite3_bind_int64(stmt, 9, Int64(bitPattern: ep.byteOffset))
                 sqlite3_bind_double(stmt, 10, ep.timestamp.timeIntervalSince1970)
+                if let evidence = ep.evidence, ep.verifiedFix {
+                    let encoded = try JSONEncoder().encode(evidence)
+                    bindText(stmt, index: 11, value: String(decoding: encoded, as: UTF8.self))
+                } else {
+                    sqlite3_bind_null(stmt, 11)
+                }
                 try stepDone(stmt)
             }
         }
@@ -773,7 +838,7 @@ public final class SQLiteBrainStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let sql = """
-        SELECT id, harness_id, repo_slug, title, raw_output, verified_fix, error_sig, cited_path, byte_offset, timestamp
+        SELECT id, harness_id, repo_slug, title, raw_output, verified_fix, error_sig, cited_path, byte_offset, timestamp, check_evidence
         FROM episodes ORDER BY timestamp DESC LIMIT ?;
         """
         guard let stmt = try? prepare(sql) else { return [] }
@@ -791,7 +856,8 @@ public final class SQLiteBrainStore: @unchecked Sendable {
                 errorSig: columnText(stmt, index: 6),
                 citedPath: columnText(stmt, index: 7),
                 byteOffset: UInt64(bitPattern: sqlite3_column_int64(stmt, 8)),
-                timestamp: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 9))
+                timestamp: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 9)),
+                evidence: try? JSONDecoder().decode(FixEvidence.self, from: Data(columnText(stmt, index: 10).utf8))
             ))
         }
         return out
@@ -1105,5 +1171,490 @@ public final class SQLiteBrainStore: @unchecked Sendable {
         bindText(stmt, index: 1, value: key)
         guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
         return columnText(stmt, index: 0)
+    }
+
+    // MARK: - Schema v2: Usage Signals (Ring-0 Local Telemetry)
+
+    public func recordUsageSignal(_ signal: UsageSignalRecord, notify: Bool = false) throws {
+        let hitJson = (try? encoder.encode(signal.hitIds)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        try withTransaction(notify: notify) {
+            let stmt = try prepare("""
+            INSERT INTO usage_signals (
+                id, surface, event_type, query, query_class, atom_id, hit_ids_json,
+                latency_ms, used_tokens, budget_tokens, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO NOTHING;
+            """)
+            defer { sqlite3_finalize(stmt) }
+            bindText(stmt, index: 1, value: signal.id)
+            bindText(stmt, index: 2, value: signal.surface)
+            bindText(stmt, index: 3, value: signal.eventType)
+            bindText(stmt, index: 4, value: signal.query)
+            bindText(stmt, index: 5, value: signal.queryClass)
+            bindText(stmt, index: 6, value: signal.atomId)
+            bindText(stmt, index: 7, value: hitJson)
+            sqlite3_bind_double(stmt, 8, signal.latencyMs)
+            sqlite3_bind_int64(stmt, 9, Int64(signal.usedTokens))
+            sqlite3_bind_int64(stmt, 10, Int64(signal.budgetTokens))
+            sqlite3_bind_double(stmt, 11, signal.createdAt.timeIntervalSince1970)
+            try stepDone(stmt)
+        }
+    }
+
+    public func recentUsageSignals(limit: Int = 500) -> [UsageSignalRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        let cap = max(1, min(5000, limit))
+        guard let stmt = try? prepare("""
+        SELECT id, surface, event_type, query, query_class, atom_id, hit_ids_json,
+               latency_ms, used_tokens, budget_tokens, created_at
+        FROM usage_signals ORDER BY created_at DESC LIMIT ?;
+        """) else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int64(stmt, 1, Int64(cap))
+        var out: [UsageSignalRecord] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let hitJson = columnText(stmt, index: 6)
+            let hitIds = (try? decoder.decode([String].self, from: Data(hitJson.utf8))) ?? []
+            out.append(UsageSignalRecord(
+                id: columnText(stmt, index: 0),
+                surface: columnText(stmt, index: 1),
+                eventType: columnText(stmt, index: 2),
+                query: columnText(stmt, index: 3),
+                queryClass: columnText(stmt, index: 4),
+                atomId: columnText(stmt, index: 5),
+                hitIds: hitIds,
+                latencyMs: sqlite3_column_double(stmt, 7),
+                usedTokens: Int(sqlite3_column_int64(stmt, 8)),
+                budgetTokens: Int(sqlite3_column_int64(stmt, 9)),
+                createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 10))
+            ))
+        }
+        return out
+    }
+
+    // MARK: - Schema v2: Adaptive Engine Policy Revisions
+
+    @discardableResult
+    public func savePolicyRevision(_ record: PolicyRevisionRecord, notify: Bool = true) throws -> Int {
+        let clampedPolicy = record.policy.clamped()
+        let policyJson = (try? encoder.encode(clampedPolicy)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        var newRevision = 0
+        try withTransaction(notify: notify) {
+            try exec("UPDATE engine_policy_revisions SET active = 0 WHERE active = 1;")
+            let stmt = try prepare("""
+            INSERT INTO engine_policy_revisions (
+                policy_json, rationale, trigger, metrics_before_json, metrics_after_json,
+                active, frozen, created_at
+            ) VALUES (?, ?, ?, ?, ?, 1, ?, ?);
+            """)
+            defer { sqlite3_finalize(stmt) }
+            bindText(stmt, index: 1, value: policyJson)
+            bindText(stmt, index: 2, value: record.rationale)
+            bindText(stmt, index: 3, value: record.trigger)
+            bindText(stmt, index: 4, value: record.metricsBeforeJson)
+            bindText(stmt, index: 5, value: record.metricsAfterJson)
+            sqlite3_bind_int(stmt, 6, record.frozen ? 1 : 0)
+            sqlite3_bind_double(stmt, 7, record.createdAt.timeIntervalSince1970)
+            try stepDone(stmt)
+            if let db { newRevision = Int(sqlite3_last_insert_rowid(db)) }
+        }
+        return newRevision
+    }
+
+    public func activePolicyRevision() -> PolicyRevisionRecord? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let stmt = try? prepare("""
+        SELECT revision, policy_json, rationale, trigger, metrics_before_json, metrics_after_json,
+               active, frozen, created_at
+        FROM engine_policy_revisions WHERE active = 1 ORDER BY revision DESC LIMIT 1;
+        """) else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        return decodePolicyRevision(stmt)
+    }
+
+    public func policyRevisionHistory(limit: Int = 30) -> [PolicyRevisionRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        let cap = max(1, min(200, limit))
+        guard let stmt = try? prepare("""
+        SELECT revision, policy_json, rationale, trigger, metrics_before_json, metrics_after_json,
+               active, frozen, created_at
+        FROM engine_policy_revisions ORDER BY revision DESC LIMIT ?;
+        """) else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int64(stmt, 1, Int64(cap))
+        var out: [PolicyRevisionRecord] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let rec = decodePolicyRevision(stmt) { out.append(rec) }
+        }
+        return out
+    }
+
+    @discardableResult
+    public func activatePolicyRevision(revision: Int, notify: Bool = true) throws -> PolicyRevisionRecord? {
+        var found: PolicyRevisionRecord?
+        try withTransaction(notify: notify) {
+            let check = try prepare("""
+            SELECT revision, policy_json, rationale, trigger, metrics_before_json, metrics_after_json,
+                   active, frozen, created_at
+            FROM engine_policy_revisions WHERE revision = ? LIMIT 1;
+            """)
+            defer { sqlite3_finalize(check) }
+            sqlite3_bind_int64(check, 1, Int64(revision))
+            if sqlite3_step(check) == SQLITE_ROW {
+                found = decodePolicyRevision(check)
+            }
+            guard found != nil else { return }
+            try exec("UPDATE engine_policy_revisions SET active = 0 WHERE active = 1;")
+            let upd = try prepare("UPDATE engine_policy_revisions SET active = 1 WHERE revision = ?;")
+            defer { sqlite3_finalize(upd) }
+            sqlite3_bind_int64(upd, 1, Int64(revision))
+            try stepDone(upd)
+        }
+        return activePolicyRevision() ?? found
+    }
+
+    public func setPolicyFrozen(_ frozen: Bool, notify: Bool = true) throws {
+        try withTransaction(notify: notify) {
+            let stmt = try prepare("UPDATE engine_policy_revisions SET frozen = ? WHERE active = 1;")
+            defer { sqlite3_finalize(stmt) }
+            sqlite3_bind_int(stmt, 1, frozen ? 1 : 0)
+            try stepDone(stmt)
+        }
+    }
+
+    private func decodePolicyRevision(_ stmt: OpaquePointer) -> PolicyRevisionRecord? {
+        let rev = Int(sqlite3_column_int64(stmt, 0))
+        let json = columnText(stmt, index: 1)
+        let decoded = (try? decoder.decode(EngineTuningPolicy.self, from: Data(json.utf8))) ?? .baseline
+        let frozen = sqlite3_column_int(stmt, 7) != 0
+        var policy = decoded.clamped()
+        policy.frozen = frozen
+        return PolicyRevisionRecord(
+            revision: rev,
+            policy: policy,
+            rationale: columnText(stmt, index: 2),
+            trigger: columnText(stmt, index: 3),
+            metricsBeforeJson: columnText(stmt, index: 4),
+            metricsAfterJson: columnText(stmt, index: 5),
+            active: sqlite3_column_int(stmt, 6) != 0,
+            frozen: frozen,
+            createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 8))
+        )
+    }
+
+    // MARK: - Schema v2: Quarantined Atoms (Reversible Hygiene)
+
+    public func quarantineAtom(_ record: QuarantinedAtomRecord, notify: Bool = true) throws {
+        let json = (try? encoder.encode(record.atom)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        try withTransaction(notify: notify) {
+            let del = try prepare("DELETE FROM atoms WHERE id = ?;")
+            defer { sqlite3_finalize(del) }
+            bindText(del, index: 1, value: record.atom.id)
+            try stepDone(del)
+
+            let delFts = try prepare("DELETE FROM atoms_fts WHERE id = ?;")
+            defer { sqlite3_finalize(delFts) }
+            bindText(delFts, index: 1, value: record.atom.id)
+            try stepDone(delFts)
+
+            let ins = try prepare("""
+            INSERT INTO quarantined_atoms (
+                atom_id, atom_json, reason, noise_score, pattern_signature, quarantined_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(atom_id) DO UPDATE SET
+                atom_json=excluded.atom_json,
+                reason=excluded.reason,
+                noise_score=excluded.noise_score,
+                pattern_signature=excluded.pattern_signature,
+                quarantined_at=excluded.quarantined_at;
+            """)
+            defer { sqlite3_finalize(ins) }
+            bindText(ins, index: 1, value: record.atom.id)
+            bindText(ins, index: 2, value: json)
+            bindText(ins, index: 3, value: record.reason)
+            sqlite3_bind_double(ins, 4, record.noiseScore)
+            bindText(ins, index: 5, value: record.patternSignature)
+            sqlite3_bind_double(ins, 6, record.quarantinedAt.timeIntervalSince1970)
+            try stepDone(ins)
+        }
+    }
+
+    public func listQuarantinedAtoms(limit: Int = 200) -> [QuarantinedAtomRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        let cap = max(1, min(1000, limit))
+        guard let stmt = try? prepare("""
+        SELECT atom_json, reason, noise_score, pattern_signature, quarantined_at
+        FROM quarantined_atoms ORDER BY quarantined_at DESC LIMIT ?;
+        """) else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_int64(stmt, 1, Int64(cap))
+        var out: [QuarantinedAtomRecord] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let json = columnText(stmt, index: 0)
+            guard let atom = try? decoder.decode(MemoryAtom.self, from: Data(json.utf8)) else { continue }
+            out.append(QuarantinedAtomRecord(
+                atom: atom,
+                reason: columnText(stmt, index: 1),
+                noiseScore: sqlite3_column_double(stmt, 2),
+                patternSignature: columnText(stmt, index: 3),
+                quarantinedAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 4))
+            ))
+        }
+        return out
+    }
+
+    public func restoreQuarantinedAtom(atomId: String, notify: Bool = true) throws -> MemoryAtom? {
+        var restored: MemoryAtom?
+        try withTransaction(notify: notify) {
+            let sel = try prepare("SELECT atom_json FROM quarantined_atoms WHERE atom_id = ? LIMIT 1;")
+            defer { sqlite3_finalize(sel) }
+            bindText(sel, index: 1, value: atomId)
+            guard sqlite3_step(sel) == SQLITE_ROW else { return }
+            let json = columnText(sel, index: 0)
+            guard var atom = try? decoder.decode(MemoryAtom.self, from: Data(json.utf8)) else { return }
+            // It counts as used today, so the next sleep leaves it alone.
+            atom.lastRecalledAt = Date()
+            restored = atom
+
+            try upsertAtomUnwrapped(atom)
+            let del = try prepare("DELETE FROM quarantined_atoms WHERE atom_id = ?;")
+            defer { sqlite3_finalize(del) }
+            bindText(del, index: 1, value: atomId)
+            try stepDone(del)
+        }
+        return restored
+    }
+
+    public func pruneQuarantinedAtom(atomId: String, notify: Bool = true) throws -> Bool {
+        var deleted = false
+        try withTransaction(notify: notify) {
+            let del = try prepare("DELETE FROM quarantined_atoms WHERE atom_id = ?;")
+            defer { sqlite3_finalize(del) }
+            bindText(del, index: 1, value: atomId)
+            try stepDone(del)
+            if let db { deleted = sqlite3_changes(db) > 0 }
+        }
+        return deleted
+    }
+
+    public func pruneAllQuarantined(notify: Bool = true) throws -> Int {
+        var deleted = 0
+        try withTransaction(notify: notify) {
+            try exec("DELETE FROM quarantined_atoms;")
+            if let db { deleted = Int(sqlite3_changes(db)) }
+        }
+        return deleted
+    }
+
+    // MARK: - Schema v2: Learned Noise Patterns
+
+    public func upsertLearnedNoisePattern(_ pattern: LearnedNoisePattern, notify: Bool = false) throws {
+        try withTransaction(notify: notify) {
+            let stmt = try prepare("""
+            INSERT INTO learned_noise_patterns (signature, pattern, source, hit_count, active, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(signature) DO UPDATE SET
+                hit_count=learned_noise_patterns.hit_count + 1,
+                active=excluded.active;
+            """)
+            defer { sqlite3_finalize(stmt) }
+            bindText(stmt, index: 1, value: pattern.signature)
+            bindText(stmt, index: 2, value: pattern.pattern)
+            bindText(stmt, index: 3, value: pattern.source)
+            sqlite3_bind_int64(stmt, 4, Int64(pattern.hitCount))
+            sqlite3_bind_int(stmt, 5, pattern.active ? 1 : 0)
+            sqlite3_bind_double(stmt, 6, pattern.createdAt.timeIntervalSince1970)
+            try stepDone(stmt)
+        }
+    }
+
+    public func listLearnedNoisePatterns(activeOnly: Bool = true) -> [LearnedNoisePattern] {
+        lock.lock()
+        defer { lock.unlock() }
+        let sql = activeOnly
+            ? "SELECT signature, pattern, source, hit_count, active, created_at FROM learned_noise_patterns WHERE active = 1 ORDER BY hit_count DESC;"
+            : "SELECT signature, pattern, source, hit_count, active, created_at FROM learned_noise_patterns ORDER BY hit_count DESC;"
+        guard let stmt = try? prepare(sql) else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        var out: [LearnedNoisePattern] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            out.append(LearnedNoisePattern(
+                signature: columnText(stmt, index: 0),
+                pattern: columnText(stmt, index: 1),
+                source: columnText(stmt, index: 2),
+                hitCount: Int(sqlite3_column_int64(stmt, 3)),
+                active: sqlite3_column_int(stmt, 4) != 0,
+                createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 5))
+            ))
+        }
+        return out
+    }
+
+    // MARK: - Schema v2: Storage Telemetry & Adaptive Maintenance
+
+    public func storageTelemetry() -> StorageTelemetrySnapshot {
+        lock.lock()
+        defer { lock.unlock() }
+        let fm = FileManager.default
+        var dbBytes: Int64 = 0
+        var walBytes: Int64 = 0
+        if let url = databaseURL {
+            dbBytes = (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+            let walURL = URL(fileURLWithPath: url.path + "-wal")
+            walBytes = (try? fm.attributesOfItem(atPath: walURL.path)[.size] as? Int64) ?? 0
+        }
+        return StorageTelemetrySnapshot(
+            dbBytes: dbBytes,
+            walBytes: walBytes,
+            pageCount: scalarInt("PRAGMA page_count;") ?? 0,
+            freelistCount: scalarInt("PRAGMA freelist_count;") ?? 0,
+            atomsCount: scalarInt("SELECT COUNT(*) FROM atoms;") ?? 0,
+            episodesCount: scalarInt("SELECT COUNT(*) FROM episodes;") ?? 0,
+            vectorsCount: scalarInt("SELECT COUNT(*) FROM atom_vectors;") ?? 0,
+            quarantinedCount: scalarInt("SELECT COUNT(*) FROM quarantined_atoms;") ?? 0,
+            signalsCount: scalarInt("SELECT COUNT(*) FROM usage_signals;") ?? 0
+        )
+    }
+
+    public func runMaintenance(optimizeFts: Bool = true, checkpointWal: Bool = true) -> MaintenanceReport {
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        lock.lock()
+        defer { lock.unlock() }
+        var optOk = false
+        var ftsOk = false
+        var walOk = false
+        if (try? exec("PRAGMA optimize;")) != nil { optOk = true }
+        if optimizeFts, (try? exec("INSERT INTO atoms_fts(atoms_fts) VALUES('optimize');")) != nil { ftsOk = true }
+        if checkpointWal && databaseURL != nil, (try? exec("PRAGMA wal_checkpoint(PASSIVE);")) != nil { walOk = true }
+        let dtMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
+        return MaintenanceReport(optimizedSqlite: optOk, optimizedFts: ftsOk, walCheckpointed: walOk, durationMs: dtMs)
+    }
+}
+
+// Each committed receipt is the import or rejection itself. A crash cannot persist
+// a cursor without its corresponding decision. No content or access grants are stored.
+extension SQLiteBrainStore {
+    private func prepareReferenceJournal() throws {
+        try exec("""
+        CREATE TABLE IF NOT EXISTS synapse_receipts (
+            stream TEXT NOT NULL, sequence INTEGER NOT NULL,
+            source TEXT NOT NULL, revision TEXT NOT NULL, notice TEXT NOT NULL,
+            disposition TEXT NOT NULL, PRIMARY KEY(stream, sequence)
+        );
+        CREATE INDEX IF NOT EXISTS synapse_by_source
+        ON synapse_receipts(stream, source, revision, disposition);
+        """)
+    }
+
+    private func referenceKey<T: Encodable>(_ value: T) throws -> String {
+        let codec = JSONEncoder()
+        codec.outputFormatting = [.sortedKeys]
+        return try codec.encode(value).base64EncodedString()
+    }
+
+    public func referenceCursor(_ route: ReferenceRoute) throws -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        let stmt = try prepare("SELECT COALESCE(MAX(sequence), 0) FROM synapse_receipts WHERE stream = ?")
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, index: 1, value: try referenceKey(route))
+        guard sqlite3_step(stmt) == SQLITE_ROW else { throw SQLiteStoreError.stepFailed(lastErrorMessage()) }
+        return sqlite3_column_int64(stmt, 0)
+    }
+
+    private func history(_ notice: ReferenceNotice) throws -> ReferenceDisposition? {
+        let stmt = try prepare("""
+        SELECT disposition, notice FROM synapse_receipts
+        WHERE stream = ? AND source = ? AND revision = ? AND disposition IN ('imported','withdrawn')
+        ORDER BY sequence DESC LIMIT 1
+        """)
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, index: 1, value: try referenceKey(notice.route))
+        bindText(stmt, index: 2, value: notice.source.uuidString)
+        bindText(stmt, index: 3, value: notice.revision)
+        switch sqlite3_step(stmt) {
+        case SQLITE_DONE: return nil
+        case SQLITE_ROW:
+            if columnText(stmt, index: 0) == "withdrawn" { return .withdrawn }
+            return columnText(stmt, index: 1) == (try referenceKey(notice)) ? .imported : .duplicate
+        default: throw SQLiteStoreError.stepFailed(lastErrorMessage())
+        }
+    }
+
+    func recordReference(_ notice: ReferenceNotice, accepted: Bool) throws -> ReferenceDisposition {
+        var decision = ReferenceDisposition.rejected
+        try withTransaction(notify: false) {
+            let cursor = try referenceCursor(notice.route)
+            if notice.sequence <= cursor {
+                let prior = try prepare("SELECT notice FROM synapse_receipts WHERE stream = ? AND sequence = ?")
+                defer { sqlite3_finalize(prior) }
+                bindText(prior, index: 1, value: try referenceKey(notice.route))
+                sqlite3_bind_int64(prior, 2, notice.sequence)
+                guard sqlite3_step(prior) == SQLITE_ROW, columnText(prior, index: 0) == (try referenceKey(notice)) else {
+                    throw TransportError.invalidPayload("Conflicting receipt")
+                }
+                decision = .duplicate
+                return
+            }
+            guard notice.sequence == cursor + 1 else { decision = .gap; return }
+            if accepted {
+                if notice.action == .withdraw {
+                    decision = .withdrawn
+                } else if try history(notice) == nil {
+                    decision = .imported
+                }
+            }
+            let stmt = try prepare("""
+            INSERT INTO synapse_receipts(stream, sequence, source, revision, notice, disposition)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """)
+            defer { sqlite3_finalize(stmt) }
+            bindText(stmt, index: 1, value: try referenceKey(notice.route))
+            sqlite3_bind_int64(stmt, 2, notice.sequence)
+            bindText(stmt, index: 3, value: notice.source.uuidString)
+            bindText(stmt, index: 4, value: notice.revision)
+            bindText(stmt, index: 5, value: try referenceKey(notice))
+            bindText(stmt, index: 6, value: decision.rawValue)
+            try stepDone(stmt)
+        }
+        return decision
+    }
+
+    public func canResolve<A: SynapseReferenceAuthority>(_ notice: ReferenceNotice, authority: A) throws -> Bool {
+        guard notice.action == .share, authority.permits(notice, for: .resolve),
+              notice.expires > authority.now, notice.eligible(authority) else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        return try history(notice) == .imported
+    }
+}
+
+extension SQLiteBrainStore {
+    private func importedReference(at sequence: Int64, route: ReferenceRoute) throws -> ReferenceNotice? {
+        lock.lock()
+        defer { lock.unlock() }
+        let stmt = try prepare("""
+        SELECT notice FROM synapse_receipts WHERE stream = ? AND sequence = ? AND disposition = 'imported'
+        """)
+        defer { sqlite3_finalize(stmt) }
+        bindText(stmt, index: 1, value: try referenceKey(route))
+        sqlite3_bind_int64(stmt, 2, sequence)
+        guard sqlite3_step(stmt) == SQLITE_ROW,
+              let data = Data(base64Encoded: columnText(stmt, index: 0)) else { return nil }
+        return try JSONDecoder().decode(ReferenceNotice.self, from: data)
+    }
+
+    public func reference<A: SynapseReferenceAuthority>(
+        at sequence: Int64, route: ReferenceRoute, authority: A
+    ) throws -> ReferenceNotice? {
+        guard let notice = try importedReference(at: sequence, route: route),
+              notice.route == route, notice.sequence == sequence,
+              try canResolve(notice, authority: authority) else { return nil }
+        return notice
     }
 }

@@ -31,11 +31,11 @@ final class TrayBrainHudController: NSObject {
 
     func updateIcon(isActive: Bool) {
         guard let btn = statusItem.button else { return }
-        btn.toolTip = isActive ? "FerroMemories · Active / Airlock pending" : "FerroMemories Brain HUD"
+        btn.toolTip = BuildIdentity.name
         if let img = isActive ? activeImage : idleImage {
             btn.image = img
             btn.title = ""
-        } else if let fallback = NSImage(systemSymbolName: "brain", accessibilityDescription: "FerroMemories") {
+        } else if let fallback = NSImage(systemSymbolName: "brain", accessibilityDescription: BuildIdentity.name) {
             fallback.isTemplate = true
             btn.image = fallback
             btn.title = ""
@@ -49,20 +49,24 @@ final class TrayBrainHudController: NSObject {
         updateIcon(isActive: model.isTrayActive)
 
         let menu = NSMenu()
-        let st = model.status
+        let status = model.status
+        let shown = MenuBarPresentation(
+            memories: status.atomsCount, outdated: status.driftedCount + status.orphanedCount,
+            toReview: status.airlockPendingCount, isReading: model.isSyncing
+        )
 
         let openItem = NSMenuItem(title: "Open FerroMemories", action: #selector(handleOpenApp), keyEquivalent: "o")
         openItem.target = self
         menu.addItem(openItem)
 
         if NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeKey }) {
-            let hideItem = NSMenuItem(title: "Hide Window (Tray Mode)", action: #selector(handleHideApp), keyEquivalent: "h")
+            let hideItem = NSMenuItem(title: "Hide window", action: #selector(handleHideApp), keyEquivalent: "h")
             hideItem.target = self
             menu.addItem(hideItem)
         }
 
         let statusLine = NSMenuItem(
-            title: "Brain: \(st.atomsCount) atoms (\(st.freshCount) fresh) · \(st.activeEmbedder)",
+            title: shown.status,
             action: nil,
             keyEquivalent: ""
         )
@@ -70,8 +74,7 @@ final class TrayBrainHudController: NSObject {
         menu.addItem(statusLine)
         menu.addItem(.separator())
 
-        // 1-Click Context Lens Switcher
-        let lensHeader = NSMenuItem(title: "Retrieval Context Lens", action: nil, keyEquivalent: "")
+        let lensHeader = NSMenuItem(title: "Look in", action: nil, keyEquivalent: "")
         lensHeader.isEnabled = false
         menu.addItem(lensHeader)
 
@@ -84,20 +87,20 @@ final class TrayBrainHudController: NSObject {
         }
         menu.addItem(.separator())
 
-        let syncItem = NSMenuItem(title: model.isSyncing ? "Syncing Harnesses…" : "Sync Harnesses Now", action: #selector(handleSyncNow), keyEquivalent: "s")
+        let syncItem = NSMenuItem(title: shown.read, action: #selector(handleSyncNow), keyEquivalent: "s")
         syncItem.target = self
         syncItem.isEnabled = !model.isSyncing
         menu.addItem(syncItem)
 
-        let sleepItem = NSMenuItem(title: "Run REM Sleep Consolidation", action: #selector(handleSleep), keyEquivalent: "r")
+        let sleepItem = NSMenuItem(title: "Sleep now", action: #selector(handleSleep), keyEquivalent: "r")
         sleepItem.target = self
         menu.addItem(sleepItem)
 
-        let airlockItem = NSMenuItem(title: "Synapse Airlock (\(st.airlockPendingCount) awaiting review)", action: #selector(handleOpenSynapse), keyEquivalent: "")
+        let airlockItem = NSMenuItem(title: shown.review, action: #selector(handleOpenSynapse), keyEquivalent: "")
         airlockItem.target = self
         menu.addItem(airlockItem)
 
-        let searchItem = NSMenuItem(title: "Hybrid Search & Debugger", action: #selector(handleOpenSearch), keyEquivalent: "k")
+        let searchItem = NSMenuItem(title: "Search", action: #selector(handleOpenSearch), keyEquivalent: "k")
         searchItem.target = self
         menu.addItem(searchItem)
 

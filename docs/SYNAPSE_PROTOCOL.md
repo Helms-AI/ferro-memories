@@ -54,7 +54,7 @@ Every atom targeting Ring 1, Ring 2, or Ring 3 MUST clear three ordered fail-clo
    - Runs `GuardedPipeline` + `RedactorChain` across `title`, `summary`, `body`, `cited_paths`, and `error_sig`.
    - Any secret hit (`AKIA*`, `ghp_`, `sk-`, JWT, PEM, `.env` path) either hard-blocks egress (`E_SECRET_BLOCKED`) or quarantines to `DeadLetterSink`.
 2. **Gate 2 — Path & Username Generalizer:**
-   - Rewrites absolute machine paths (`/Users/ryan/GitHub/helms-ai/repo/src/a.ferro`, `C:\Users\alice\...`, `/home/dev/...`) to repo-relative canonical paths (`src/a.ferro`) and strips hostnames, local IPs, and OS usernames.
+   - Rewrites absolute machine paths (`/Users/alice/repo/src/a.ferro`, `C:\Users\alice\...`, `/home/dev/...`) to repo-relative canonical paths (`src/a.ferro`) and strips hostnames, local IPs, and OS usernames.
 3. **Gate 3 — Human Approval Policy (Daily Sleep Review Default):**
    - **Default (`DailyReview`):** Candidates wait in the **Synapse Outbound Airlock** queue until reviewed and approved in the **Daily Sleep Review** (Desktop UI, Tray HUD, or `ferro-memories synapse approve`).
    - **Opt-In Auto-Share (`AutoVerifiedFix`):** Explicitly enabled per-rule only for verified `FixPlaybook` atoms tied to an already-pushed Git commit hash (`valid_as_of_commit` present on remote).
@@ -87,3 +87,40 @@ $$\text{Trust Priority: } \text{self} \; (1.00) > \text{codeowners} \; (0.90) > 
 
 - **Disputed Atoms:** Any atom with an active `disputes` edge carries a visible `Disputed` status badge and never auto-suppresses the user's own local `self` atom.
 - **Corroboration Boost:** When `>= 2` distinct trusted peers independently confirm a `FixPlaybook` or `Gotcha`, it receives decay protection and elevated ranking in RRF fusion.
+
+## Private project references over Agent Bus
+
+Project references use a separate encrypted message domain, `ferro-references-v1`.
+The macOS host adapter accepts an injected `SynapseReferenceAuthority`. It must
+obtain the current operator, active project, sender, destination installation,
+exact room and single recipient from trusted session state. Require an approved
+recipient-specific pairing key. Never substitute a room key or infer a grant from
+a packet. Map a source UUID to one immutable local source in that project. Use
+an opaque lowercase alphanumeric revision (up to 64 bytes) with no credentials.
+
+1. Present one `ReferenceNotice` per recipient for human approval. The approved
+   fields include the entire route, source, revision, operator, expiry in UTC
+   epoch seconds, action and positive sequence. The host compares the whole
+   notice and active destination on each publish and checks current membership,
+   vault policy, source eligibility and revocation. Call `publishReference`.
+   A successful send does not confirm import. Retry with the original notice.
+2. Supply the exact body of a verified Agent Bus delivery to `receiveReference`.
+   Verify the authenticated sender, room, local identity and destination in the
+   session. Reject unverifiable or offline deliveries without advancing. Never
+   infer sender identity from encryption alone. Allow a withdrawal from the
+   authorized origin even after removing source read access.
+3. Each route starts at sequence 1. Resume at `referenceCursor + 1`. On a gap,
+   fetch the missing entry and redeliver later entries. The SQLite transaction
+   stores the accepted reference, terminal withdrawal or rejection. A duplicate
+   can be acknowledged again. A conflicting sequence requires reconciliation.
+   A withdrawn revision cannot be imported again on that route.
+4. Retrieve a reference by sequence via `reference(at:route:authority:)`.
+   Revalidate live access again at final delivery. Never cache a permission.
+   A withdrawal prevents future resolution. It cannot erase information a
+   recipient already saw, copied or independently recorded.
+
+The harness uses a private synthetic relay, disposable SQLite stores and
+ephemeral keys. It does not exercise a production room or provision identities.
+Existing whole-atom approvals no longer authorize Agent Bus sends on any host.
+The CLI and desktop skip legacy sharing until an authenticated session is wired.
+The Linux and Windows adapters currently deny this operation.

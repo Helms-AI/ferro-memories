@@ -3,6 +3,20 @@ import FerroMemoriesKit
 import Foundation
 import Observation
 
+public enum OverviewTab: String, CaseIterable, Identifiable, Sendable {
+    case memories = "Memories"
+    case assistant = "Assistant"
+
+    public var id: String { rawValue }
+}
+
+public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
+    case general = "General"
+    case log = "Log"
+
+    public var id: String { rawValue }
+}
+
 public enum AppPillar: String, CaseIterable, Identifiable, Sendable {
     case overview = "brain_overview"
     case graph = "knowledge_graph"
@@ -18,12 +32,12 @@ public enum AppPillar: String, CaseIterable, Identifiable, Sendable {
     public var label: String {
         switch self {
         case .overview: return "Overview"
-        case .graph: return "Graph"
+        case .graph: return "Map"
         case .search: return "Search"
         case .activitySleep: return "Activity & Sleep"
-        case .synapse: return "Synapse"
+        case .synapse: return "Sharing"
         case .vaults: return "Vaults"
-        case .harnesses: return "Harnesses"
+        case .harnesses: return "Agents"
         case .settings: return "Settings"
         }
     }
@@ -34,68 +48,16 @@ public enum AppPillar: String, CaseIterable, Identifiable, Sendable {
         if let exact = AppPillar(rawValue: raw) { return exact }
         switch raw.lowercased() {
         case "overview": return .overview
-        case "graph": return .graph
+        case "graph", "map": return .graph
         case "search": return .search
         case "activity", "sleep", "inbox", "activity_sleep": return .activitySleep
         case "synapse", "mesh": return .synapse
         case "vaults", "rules": return .vaults
-        case "harnesses", "embedders": return .harnesses
+        case "agents", "harnesses", "embedders": return .harnesses
         case "settings": return .settings
         default: return .overview
         }
     }
-}
-
-enum GraphNodeCategory: String, Sendable, CaseIterable {
-    case atom = "Atom"
-    case file = "File"
-    case errorSig = "ErrorSig"
-    case commit = "Commit"
-    case harness = "Harness"
-    case peer = "Peer"
-    case rule = "Rule"
-}
-
-enum GraphTopologyMode: String, CaseIterable, Identifiable, Sendable {
-    case neuralSphere = "Neural Sphere"
-    case fourStrata = "4-Strata Stack"
-    case gitTimeline = "Git Timeline"
-    case vaultIslands = "Vault Islands"
-
-    var id: String { rawValue }
-}
-
-struct Vec3D: Sendable, Equatable {
-    var x: Double
-    var y: Double
-    var z: Double
-}
-
-struct KnowledgeGraphNode: Identifiable, Sendable {
-    let id: String
-    let shortLabel: String
-    let title: String
-    let subtitle: String
-    let body: String
-    let category: GraphNodeCategory
-    let atomKind: AtomKind?
-    let atomId: String?
-    let filePath: String?
-    let vaultId: String
-    let ring: Int
-    let stratumLayer: Int // 0 = Hippocampus/Entity, 1 = Code/Git, 2 = Neocortex, 3 = Working/Primed
-    let commitOrder: Double // -1.0 (oldest) .. +1.0 (newest)
-    let freshness: String
-    let weight: Double
-    let tokenCost: Int
-    let spherePos: Vec3D
-}
-
-struct KnowledgeGraphEdge: Identifiable, Sendable {
-    var id: String { "\(fromId)->\(toId):\(relation)" }
-    let fromId: String
-    let toId: String
-    let relation: String
 }
 
 enum HelpCatalog {
@@ -109,9 +71,10 @@ enum HelpCatalog {
         2. `ferro-memories search --query "<q>" --budget-tokens 600` (whole compact cards, 0 truncated)
         3. `ferro-memories get --id <atom_id>` (expand full body + Hebbian reinforce)
 
-        ## All 20 Verbs (1:1 MCP tool = `memories_<verb>`)
+        ## All 23 Verbs (1:1 MCP tool = `memories_<verb>`)
         Read:   status | briefing | search | get | why | fix | route-explain | help --json | help --llms
         Write:  sync | watch | remember | supersede | pin | forget | graduate | sleep
+        Adapt:  tune | hygiene | feedback
         Mesh:   synapse (status|airlock|stage|approve|reject|pair|peers|push|pull|ask|transports)
         Modes:  tui | mcp
 
@@ -138,16 +101,16 @@ final class FerroMemoriesAppModel {
     private var sleepTask: Task<Void, Never>?
     private var watcherStartTask: Task<Void, Never>?
     private var dbReloadTask: Task<Void, Never>?
+    private var auditReloadTask: Task<Void, Never>?
     private var dbChangeToken: DarwinNotificationToken?
     private var prefsChangeToken: DarwinNotificationToken?
+    private var auditChangeToken: DarwinNotificationToken?
     private var servicesStarted = false
     private var applyingRemotePrefs = false
 
     // Version & revision counters so SwiftUI views react to live DB reloads
     var dataRevision: Int = 0
     var isSyncing: Bool = false
-    var isProbingRuntimes: Bool = false
-    var isDownloadingModel: Bool = false
     var isSyncingSynapse: Bool = false
 
     // Navigation, Theme & Workspace Customization
@@ -159,14 +122,22 @@ final class FerroMemoriesAppModel {
     var trayOnlyMode: Bool = false {
         didSet { persistPreferencesIfReady() }
     }
-    var theme: UiThemeStyle = UiThemeStyle(from: .resolve("ferro"))
-    var coreAuditOk: Bool = true
+    let appearance: AppAppearance
     var statusBanner: String = ""
 
     // Overview + Remember / Edit / Supersede / Forget Atom CRUD
+    var overviewTab: OverviewTab = .memories
+    var settingsTab: SettingsTab = .general
     var overviewKindFilter: String = "All"
     var selectedOverviewAtomId: String?
-    var showRememberSheet: Bool = false
+    /// The form open on the home screen. One value, so two forms can never be open at once.
+    enum HomeForm: Equatable {
+        case remember
+        case edit(String)
+        case replace(String)
+        case forget(String)
+    }
+    var homeForm: HomeForm?
     var rememberTitle: String = ""
     var rememberSummary: String = ""
     var rememberKind: AtomKind = .fixPlaybook
@@ -176,10 +147,8 @@ final class FerroMemoriesAppModel {
     var rememberErrorSig: String = ""
 
     // Edit Atom State
-    var editingAtomId: String?
     var editTitle: String = ""
     var editSummary: String = ""
-    var editBody: String = ""
     var editKind: AtomKind = .fixPlaybook
     var editRing: TrustRing = .ring2Team
     var editVault: String = "helms-ai"
@@ -187,46 +156,44 @@ final class FerroMemoriesAppModel {
     var editErrorSig: String = ""
 
     // Supersede Atom State
-    var supersedingAtomId: String?
     var supersedeTitle: String = ""
     var supersedeSummary: String = ""
     var supersedeKind: AtomKind = .architecture
 
     // Forget Confirmation State
-    var pendingForgetAtomId: String?
 
     // Rulebook Graduation Confirmation State
     var graduateResultSummary: String = ""
     var graduatePreviewAtomId: String?
 
-    // Interactive 3D Knowledge Graph Explorer
-    var selectedGraphNodeId: String = ""
-    var graphSearchQuery: String = ""
-    var graphTopology: GraphTopologyMode = .neuralSphere
-    var graphHopDepth: Int = 1
-    var graphFilter: String = "All"
-    var graphPathTargetId: String = ""
-    var graphYaw: Double = -0.38
-    var graphPitch: Double = 0.28
-    var graphZoom: Double = 1.04
-    var graphAutoOrbit: Bool = false
-    var graphBlastRadiusMode: Bool = false
-    var graphContextPackNotice: String = ""
+    // The project map
+    var mapProject: String = ""
+    var mapFilter: ProjectMap.Filter = .all
+    var mapSelectedPath: String?
+    private(set) var trackedFiles: [String] = []
 
-    // Working Context & Search Debugger
+    // Working Context & Search
     var workingContext: WorkingContext
     var activeLens: ContextLens = .auto
     var searchQuery: String = ""
     var budgetTokensDouble: Double = 600
     var searchResponse: SearchResponse
     var selectedHitId: String?
-    var searchInspectorTab: String = "Breakdown"
+    /// Every memory that matches the question, without a token budget.
+    private(set) var searchMatches: [SearchHit] = []
+    /// How many more memories match outside the chosen lens.
+    private(set) var searchElsewhere = 0
+    /// Whether Apple's model still looks for memories with the same meaning.
+    private(set) var isLookingForMeaning = false
+    private let meaningSearch = MeaningSearch.onThisMac()
+    private var meaningTask: Task<Void, Never>?
+    private var meaningAnswer: (asked: MeaningQuestion, response: SearchResponse)?
 
     // Activity & REM Sleep (Live from SQLite `ingest_events`)
     var sleepSchedule: String = "Idle on AC (Recommended)" {
         didSet { persistPreferencesIfReady() }
     }
-    var selectedSleepLlmId: String = "apple-foundation-models" {
+    var selectedSleepLlmId: String = "deterministic-only" {
         didSet { persistPreferencesIfReady() }
     }
     var autoPruneEnabled: Bool = true {
@@ -235,9 +202,30 @@ final class FerroMemoriesAppModel {
     var stageAirlockEnabled: Bool = true {
         didSet { persistPreferencesIfReady() }
     }
-    var lastSleepReport: SleepReport?
+    private(set) var sleepClock = SleepClock()
+    @ObservationIgnored private var lastRecordedQuery = ""
+    var selectedRemovedId: String?
     var liveIngestEvents: [IngestEvent] = []
-    var powerState: PowerAndIdleState = SystemPowerMonitor.currentState()
+
+    // Adaptive Engine & Memory Hygiene (Pillar A–D)
+    var hygieneReport: HygieneAuditReport
+    var quarantinedAtoms: [QuarantinedAtomRecord] = []
+    var adaptiveTelemetry: AdaptiveTelemetrySummary = AdaptiveTelemetrySummary()
+    var activePolicyRevision: PolicyRevisionRecord?
+    var policyHistory: [PolicyRevisionRecord] = []
+    var lastTuningEvaluation: AdaptiveTuningEvaluation?
+
+    // Front-and-Center Streaming Intelligence Console & Filtered Live Hippocampus
+    var consoleMessages: [IntelligenceConsoleMessage] = []
+    var consoleInput: String = ""
+    var isConsoleStreaming: Bool = false
+    var consoleAutoScrollTick: Int = 0
+    var hippocampusFilter: HippocampusFilterMode = .importantOnly
+    private var knownAtomIds: Set<String> = []
+    private var knownIngestIds: Set<String> = []
+    private var knownQuarantineCount: Int = 0
+    private var knownPolicyRevision: Int = 0
+    private var consoleStreamTask: Task<Void, Never>?
 
     // Synapse Mesh, Pairing QR & 5 Transports
     var selectedAirlockHash: String?
@@ -246,53 +234,37 @@ final class FerroMemoriesAppModel {
     var showAcceptInviteSheet: Bool = false
     var acceptInviteInput: String = ""
     var pairingStatusMessage: String = ""
-    var ring0TestFeedback: String = ""
     var enabledTransports: Set<SynapseTransportKind> = [.gitRef] {
         didSet { persistPreferencesIfReady() }
     }
     var transportHealth: [SynapseTransportKind: TransportHealthStatus] = [:]
-    var synapseSyncFeedback: String = ""
+    var sharingOutcomes: [SharingOutcome] = []
+    var showConnections = false
     var storedPeers: [StoredPeerRecord] = []
 
     // Vaults & Rule Simulator + Layer 3 Rule CRUD + Layer 2 Disk Readout
-    var simulatorPath: String = ""
-    var simulatorOrg: String = ""
-    var simulatorTrace: RouteTrace
     var repoPolicyFile: RepoPolicyFile?
-    var showNewRuleForm: Bool = false
-    var editingRuleId: String?
-    var newRulePath: String = ""
-    var newRuleGlob: String = ""
-    var newRuleVault: String = "personal"
-    var newRuleRing: TrustRing = .ring1Personal
-    var newRuleIsolated: Bool = false
+    var ruleDraft: RuleDraft?
+    var ruleToDelete: VaultsPresentation.Rule?
+    private(set) var vaultsPresentation = VaultsPresentation(router: .default, atoms: [], outsideRules: 0)
+    /// The vault that the "one vault" and "isolated" lenses show.
+    private var chosenVault: String?
 
-    // Harnesses, Smart Auto-Detect Embedders, CoreML & Keychain BYO Keys
-    var detectedHarnesses: [DetectedHarnessItem] = SmartAutoDetect.detectHarnesses()
-    var selectedHarnessId: String = ""
-    var harnessInstallMcp: Bool = true
-    var harnessInstallSkill: Bool = true
-    var harnessInstallHook: Bool = true
-    var harnessBackups: [URL] = []
-    var harnessStatusMessage: String = ""
-    var embedders: [EmbedderOption] = SmartAutoDetect.detectEmbedders()
-    var sleepLlms: [SleepLlmOption] = SmartAutoDetect.detectSleepLlms()
-    var activeEmbedderId: String
-    var selectedCoreMlModel: String = "bge-small-en-v1.5" {
-        didSet { persistPreferencesIfReady() }
+    // Agents
+    private var foundAgents: [AgentsPresentation.Found] = []
+    var selectedHarnessId: String = "" {
+        didSet { if selectedHarnessId != oldValue { agentMessage = "" } }
     }
-    var coreMlStatusText: String = ""
-    var showByoKeySheet: Bool = false
-    var selectedByoVendor: ByoApiVendor = .openAI
-    var byoKeyDraft: String = ""
-    var byoKeyStatusMessage: String = ""
+    private(set) var agentMessage = ""
+    /// Keys from earlier versions. Nothing uses them.
+    private(set) var savedKeys: [ByoApiVendor] = []
+    /// Kept so that the preferences file stays readable for earlier versions.
+    private var activeEmbedderId: String
+    private var selectedCoreMlModel: String
 
     // Settings, Plugin Manifest Lockstep, CLI/MCP Help & Live Audit Log
     var graduatedPreview: String = ""
-    var cliViewTab: String = "help --llms"
-    var gateVerificationSummary: String = ""
     var liveAuditEvents: [AuditEvent] = []
-    var pluginLockstepLabel: String = "Standalone build"
     var cachedHelpLlms: String = HelpCatalog.helpLlmsString()
 
     // Pure-Ferro MVU core subprocess (`ferro-memories-core --stdio`)
@@ -314,8 +286,7 @@ final class FerroMemoriesAppModel {
         self.watcher = HarnessDirectoryWatcher(store: brainStore)
 
         // Apply persisted preferences
-        let mappedThemeId = prefs.themeId == "system" ? "ferro" : prefs.themeId
-        self.theme = UiThemeStyle(from: .resolve(mappedThemeId))
+        self.appearance = AppAppearance(selection: .init(preferenceID: prefs.themeId))
         let landingRaw = AppPillar.resolve(prefs.defaultLanding)
         let resolvedLanding = landingRaw.isCoreWorkspacePillar ? landingRaw : .overview
         self.defaultLanding = resolvedLanding
@@ -337,8 +308,7 @@ final class FerroMemoriesAppModel {
         self.stageAirlockEnabled = prefs.stageAirlockEnabled
         let parsedTransports = Set(prefs.enabledTransports.compactMap { SynapseTransportKind(rawValue: $0) })
         self.enabledTransports = parsedTransports.isEmpty ? [.gitRef] : parsedTransports
-        let coreMlModel = prefs.selectedCoreMlModel.components(separatedBy: " ").first ?? "bge-small-en-v1.5"
-        self.selectedCoreMlModel = coreMlModel
+        self.selectedCoreMlModel = prefs.selectedCoreMlModel
 
         self.activeLens = prefs.activeLens
         brainStore.activeLens = prefs.activeLens
@@ -355,33 +325,28 @@ final class FerroMemoriesAppModel {
             if let firstPolicy = mergedRouter.repoPolicies.first {
                 self.rememberVault = firstPolicy.defaultVault
             }
-            let simPath = repo.appendingPathComponent(".ferro-memories.toml").path
-            let simOrg = liveCtx.repoSlug.split(separator: "/").first.map(String.init) ?? ""
-            self.simulatorPath = simPath
-            self.simulatorOrg = simOrg
-            self.simulatorTrace = mergedRouter.routeExplain(path: simPath, gitOrg: simOrg, branch: liveCtx.branch, harness: "desktop")
-        } else {
-            self.simulatorTrace = brainStore.router.routeExplain(path: "", gitOrg: "", branch: "", harness: "desktop")
         }
 
         // Initial live queries (zero seeded data!)
         let initialSearch = brainStore.search(query: "", context: liveCtx, lens: brainStore.activeLens, budgetTokens: 600)
         self.searchResponse = initialSearch
         self.selectedHitId = initialSearch.hits.first?.id
-        self.selectedOverviewAtomId = brainStore.atoms.first?.id
-        self.selectedAirlockHash = brainStore.airlockQueue.first?.atomHash
         self.liveIngestEvents = brainStore.ingestEvents(limit: 200)
         self.liveAuditEvents = Array(self.auditLogStore.tail(limit: 100).reversed())
         self.storedPeers = brainStore.peers()
+        self.hygieneReport = brainStore.auditHygiene()
+        self.quarantinedAtoms = brainStore.listQuarantinedAtoms(limit: 200)
+        self.adaptiveTelemetry = AdaptiveEngineController.analyzeTelemetry(store: brainStore)
+        self.activePolicyRevision = brainStore.activePolicyRevision()
+        self.policyHistory = brainStore.policyRevisionHistory(limit: 20)
+        self.knownAtomIds = Set(brainStore.atoms.map(\.id))
+        self.knownIngestIds = Set(self.liveIngestEvents.map(\.id))
+        self.knownQuarantineCount = self.quarantinedAtoms.count
+        self.knownPolicyRevision = self.activePolicyRevision?.revision ?? 0
+        self.consoleMessages = MemoryDialogueEngine.buildInitialBriefing(store: brainStore)
 
-        self.coreMlStatusText = Self.describeCoreMlStatus(modelId: coreMlModel)
-        self.pluginLockstepLabel = Self.detectPluginLockstepLabel(repoRoot: resolvedRepo)
         self.cachedHelpLlms = HelpCatalog.helpLlmsString()
 
-        if let firstHarness = detectedHarnesses.first {
-            self.selectedHarnessId = firstHarness.id
-            self.refreshHarnessBackups()
-        }
 
         launchCoreBridge()
         syncCoreState()
@@ -406,32 +371,49 @@ final class FerroMemoriesAppModel {
         return store.airlockQueue
     }
 
+    var sentCopies: Set<String> {
+        _ = dataRevision
+        return store.sentCopies
+    }
+
     var primingCue: PrimingCue {
         _ = dataRevision
-        return store.buildPrimingCue(context: workingContext, budgetTokens: 150)
-    }
-
-    var noiseStrippedTotal: Int {
-        liveIngestEvents.reduce(0) { $0 + $1.noiseStripped }
-    }
-
-    var averageIngestLatencyMs: Double? {
-        guard !liveIngestEvents.isEmpty else { return nil }
-        return liveIngestEvents.reduce(0.0) { $0 + $1.latencyMs } / Double(liveIngestEvents.count)
+        var ctx = workingContext
+        if ctx.repoSlug.isEmpty || ctx.repoSlug == "/" {
+            let fallback = repoDisplayName
+            if fallback != "No repo open" { ctx.repoSlug = fallback }
+        }
+        return store.buildPrimingCue(context: ctx, budgetTokens: 150)
     }
 
     var repoDisplayName: String {
         let slug = workingContext.repoSlug.trimmingCharacters(in: .whitespacesAndNewlines)
-        if slug.isEmpty || slug == "/" { return "No repo open" }
-        return slug
+        if !slug.isEmpty && slug != "/" { return slug }
+        if let recentIngest = liveIngestEvents.first(where: { !$0.repoSlug.isEmpty && $0.repoSlug != "/" })?.repoSlug {
+            return recentIngest
+        }
+        if let recentAtom = atoms.first(where: { !$0.repoSlug.isEmpty && $0.repoSlug != "/" })?.repoSlug {
+            return recentAtom
+        }
+        return "No repo open"
     }
 
     var isTrayActive: Bool {
         isSyncing || status.airlockPendingCount > 0
     }
 
+    var filteredHippocampusResult: (items: [HippocampusDisplayItem], hiddenNoiseCount: Int) {
+        _ = dataRevision
+        return MemoryDialogueEngine.filterHippocampusItems(
+            store: store,
+            ingestEvents: liveIngestEvents,
+            filter: hippocampusFilter,
+            limit: 25
+        )
+    }
+
     var visibleOverviewAtoms: [MemoryAtom] {
-        let activeVault = activeLens == .isolated ? "isolated-client" : rememberVault
+        let activeVault = lensVault
         let visible = atoms.filter {
             MemoryRouter.isAtomVisible($0, lens: activeLens, activeVault: activeVault, activeRepo: workingContext.repoSlug)
         }
@@ -448,10 +430,24 @@ final class FerroMemoriesAppModel {
 
         // Start live JSONL directory watcher asynchronously so the main window paints immediately
         let activeWatcher = watcher
+        activeWatcher.setOnSyncComplete { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.scheduleDebouncedReload()
+            }
+        }
         watcherStartTask = Task.detached(priority: .utility) {
             try? await Task.sleep(nanoseconds: 400_000_000)
             guard !Task.isCancelled else { return }
             activeWatcher.startWatching()
+        }
+
+        // A memory whose file changed while the app was closed must not show as up to date
+        if let root = repoRootURL {
+            let brain = store
+            Task.detached(priority: .utility) { [weak self] in
+                guard GitFreshnessEngine.refreshGitFreshness(store: brain, repoRoot: root) != nil else { return }
+                await MainActor.run { [weak self] in self?.refreshFromStore() }
+            }
         }
 
         // Load help --llms from compiled CLI binary off the main thread
@@ -467,18 +463,23 @@ final class FerroMemoriesAppModel {
         let brain = store
         let scheduler = sleepScheduler
         let prefsStore = preferencesStore
-        sleepTask = Task {
+        sleepTask = Task { [weak self] in
             await scheduler.start(
                 store: brain,
                 modeProvider: { SleepScheduleMode(rawValue: prefsStore.current.sleepSchedule) ?? .idleOnAC },
                 llmIdProvider: { prefsStore.current.selectedSleepLlmId },
                 autoPruneProvider: { prefsStore.current.autoPruneEnabled },
-                stageAirlockProvider: { prefsStore.current.stageAirlockEnabled }
+                stageAirlockProvider: { prefsStore.current.stageAirlockEnabled },
+                onRunComplete: { [weak self] record in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.scheduleDebouncedReload()
+                    }
+                }
             )
         }
 
         // Background async probe of local LLM/embedding runtimes (Ollama/LM Studio/Magnitude)
-        refreshRuntimeProbesAsync()
         // Initial non-blocking transport health refresh
         refreshTransportHealth()
     }
@@ -488,6 +489,11 @@ final class FerroMemoriesAppModel {
         watcherStartTask = nil
         dbReloadTask?.cancel()
         dbReloadTask = nil
+        auditReloadTask?.cancel()
+        auditReloadTask = nil
+        consoleStreamTask?.cancel()
+        consoleStreamTask = nil
+        watcher.setOnSyncComplete(nil)
         watcher.stopWatching()
         sleepTask?.cancel()
         sleepTask = nil
@@ -497,6 +503,8 @@ final class FerroMemoriesAppModel {
         dbChangeToken = nil
         prefsChangeToken?.cancel()
         prefsChangeToken = nil
+        auditChangeToken?.cancel()
+        auditChangeToken = nil
         sendCoreCommand(["op": "quit"])
         coreProcess?.terminate()
         coreProcess = nil
@@ -527,6 +535,11 @@ final class FerroMemoriesAppModel {
                 self?.applyExternalPreferences()
             }
         }
+        auditChangeToken = auditLogStore.observeChanges { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.scheduleDebouncedAuditReload()
+            }
+        }
     }
 
     private func scheduleDebouncedReload() {
@@ -538,15 +551,49 @@ final class FerroMemoriesAppModel {
         }
     }
 
+    private func scheduleDebouncedAuditReload() {
+        auditReloadTask?.cancel()
+        auditReloadTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled, let self else { return }
+            let fresh = Array(self.auditLogStore.tail(limit: 100).reversed())
+            if fresh != self.liveAuditEvents {
+                self.liveAuditEvents = fresh
+            }
+        }
+    }
+
     func refreshFromStore() {
         store.reloadFromStore()
         dataRevision += 1
         liveIngestEvents = store.ingestEvents(limit: 200)
+        sleepClock = store.sleepClock
         liveAuditEvents = Array(auditLogStore.tail(limit: 100).reversed())
         storedPeers = store.peers()
-        powerState = SystemPowerMonitor.currentState()
-        if selectedOverviewAtomId == nil { selectedOverviewAtomId = store.atoms.first?.id }
-        if selectedAirlockHash == nil { selectedAirlockHash = store.airlockQueue.first?.atomHash }
+        hygieneReport = store.auditHygiene()
+        quarantinedAtoms = store.listQuarantinedAtoms(limit: 200)
+        adaptiveTelemetry = AdaptiveEngineController.analyzeTelemetry(store: store)
+        activePolicyRevision = store.activePolicyRevision()
+        policyHistory = store.policyRevisionHistory(limit: 20)
+        let deltas = MemoryDialogueEngine.narrateLiveDelta(
+            previousAtomIds: knownAtomIds,
+            previousIngestIds: knownIngestIds,
+            previousQuarantineCount: knownQuarantineCount,
+            previousPolicyRevision: knownPolicyRevision,
+            store: store
+        )
+        if !deltas.isEmpty {
+            consoleMessages.append(contentsOf: deltas)
+            if consoleMessages.count > 80 {
+                consoleMessages.removeFirst(consoleMessages.count - 80)
+            }
+            consoleAutoScrollTick += 1
+        }
+        knownAtomIds = Set(store.atoms.map(\.id))
+        knownIngestIds = Set(liveIngestEvents.map(\.id))
+        knownQuarantineCount = quarantinedAtoms.count
+        knownPolicyRevision = activePolicyRevision?.revision ?? 0
+        if activePillar == .vaults { refreshVaults() }
         runSearch()
         syncCoreState()
         onTrayChanged?()
@@ -556,8 +603,7 @@ final class FerroMemoriesAppModel {
         applyingRemotePrefs = true
         defer { applyingRemotePrefs = false }
         let p = preferencesStore.current
-        let mappedThemeId = p.themeId == "system" ? "ferro" : p.themeId
-        theme = UiThemeStyle(from: .resolve(mappedThemeId))
+        appearance.select(.init(preferenceID: p.themeId))
         defaultLanding = AppPillar.resolve(p.defaultLanding)
         var pinned = Set(p.pinnedPillars.map { AppPillar.resolve($0) })
         pinned.insert(.overview)
@@ -569,17 +615,16 @@ final class FerroMemoriesAppModel {
         autoPruneEnabled = p.autoPruneEnabled
         stageAirlockEnabled = p.stageAirlockEnabled
         enabledTransports = Set(p.enabledTransports.compactMap { SynapseTransportKind(rawValue: $0) })
-        selectedCoreMlModel = p.selectedCoreMlModel.components(separatedBy: " ").first ?? "bge-small-en-v1.5"
+        selectedCoreMlModel = p.selectedCoreMlModel
         activeLens = p.activeLens
         activeEmbedderId = p.activeEmbedderId
-        coreMlStatusText = Self.describeCoreMlStatus(modelId: selectedCoreMlModel)
         onTrayChanged?()
     }
 
     private func persistPreferencesIfReady() {
         guard servicesStarted, !applyingRemotePrefs else { return }
         let snap = AppPreferences(
-            themeId: theme.id,
+            themeId: appearance.selection.preferenceID,
             defaultLanding: defaultLanding.rawValue,
             pinnedPillars: pinnedPillars.map(\.rawValue).sorted(),
             trayOnlyMode: trayOnlyMode,
@@ -602,10 +647,13 @@ final class FerroMemoriesAppModel {
         sendCoreCommand(["op": "nav", "screen": pillar.rawValue])
     }
 
-    func selectTheme(_ themeId: String) {
-        theme = UiThemeStyle(from: .resolve(themeId))
+    func selectTheme(_ selection: ThemeSelection) {
+        appearance.select(selection)
         persistPreferencesIfReady()
-        sendCoreCommand(["op": "theme", "theme_id": themeId])
+    }
+
+    func syncThemeToCore() {
+        sendCoreCommand(["op": "theme", "theme_id": appearance.style.id])
     }
 
     func selectLens(_ lens: ContextLens) {
@@ -622,22 +670,51 @@ final class FerroMemoriesAppModel {
         if pinnedPillars.contains(pillar) {
             pinnedPillars.remove(pillar)
             if activePillar == pillar { activePillar = .overview }
+            defaultLanding = StartScreen.valid(defaultLanding, visible: pinnedPillars)
         } else {
             pinnedPillars.insert(pillar)
         }
         persistPreferencesIfReady()
     }
 
-    func updateCoreMlModel(_ modelId: String) {
-        selectedCoreMlModel = modelId
-        coreMlStatusText = Self.describeCoreMlStatus(modelId: modelId)
-        persistPreferencesIfReady()
-    }
-
     // MARK: - Search & Priming Cue
 
+    private struct MeaningQuestion: Equatable {
+        let query: String
+        let lens: ContextLens
+        let vault: String
+        let budget: Int
+        let atoms: [MemoryAtom]
+    }
+
+    /// Shows the word matches at once. The memories with the same meaning follow when the person stops typing.
+    private func addMeaning(vault: String) {
+        meaningTask?.cancel()
+        isLookingForMeaning = false
+        guard let meaningSearch, MeaningSearch.isQuestion(searchQuery) else { return }
+        let asked = MeaningQuestion(query: searchQuery, lens: activeLens, vault: vault, budget: Int(budgetTokensDouble), atoms: atoms)
+        if let meaningAnswer, meaningAnswer.asked == asked {
+            searchResponse = meaningAnswer.response
+            return
+        }
+        isLookingForMeaning = true
+        let store = store, context = workingContext
+        meaningTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            let response = await meaningSearch.search(
+                store, query: asked.query, context: context, lens: asked.lens, activeVault: asked.vault, budgetTokens: asked.budget
+            )
+            guard let self, !Task.isCancelled else { return }
+            self.meaningAnswer = (asked, response)
+            self.searchResponse = response
+            self.isLookingForMeaning = false
+        }
+    }
+
     func runSearch() {
-        let vault = activeLens == .isolated ? "isolated-client" : rememberVault
+        let vault = lensVault
+        let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         searchResponse = store.search(
             query: searchQuery,
             context: workingContext,
@@ -645,11 +722,39 @@ final class FerroMemoriesAppModel {
             activeVault: vault,
             budgetTokens: Int(budgetTokensDouble)
         )
-        if let cur = selectedHitId, !searchResponse.hits.contains(where: { $0.id == cur }) {
-            selectedHitId = searchResponse.hits.first?.id
-        } else if selectedHitId == nil {
-            selectedHitId = searchResponse.hits.first?.id
+        func matches(_ lens: ContextLens) -> [SearchHit] {
+            store.search(query: searchQuery, context: workingContext, lens: lens, activeVault: vault, budgetTokens: .max).hits
         }
+        searchMatches = matches(activeLens)
+        // Every refresh repeats the search, but the person asked only once.
+        if servicesStarted && !trimmedQuery.isEmpty && trimmedQuery != lastRecordedQuery {
+            lastRecordedQuery = trimmedQuery
+            store.recordUsageSignal(UsageSignalRecord(
+                surface: "ui",
+                eventType: "search",
+                query: trimmedQuery,
+                queryClass: QueryIntentClassifier.classify(trimmedQuery).rawValue,
+                hitIds: searchResponse.hits.map(\.id),
+                latencyMs: searchResponse.latencyMs,
+                usedTokens: searchResponse.usedTokens,
+                budgetTokens: searchResponse.budgetTokens
+            ))
+        }
+        // An isolated vault stays apart, so nothing outside it is counted or offered.
+        searchElsewhere = searchMatches.isEmpty && activeLens != .isolated ? matches(.auto).count : 0
+        addMeaning(vault: vault)
+    }
+
+    func openInOverview(_ atom: MemoryAtom) {
+        overviewKindFilter = "All"
+        selectedOverviewAtomId = atom.id
+        selectPillar(.overview)
+    }
+
+    func copyText(_ text: String, done: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        statusBanner = done
     }
 
     func applySearchPreset(query: String, lens: ContextLens? = nil) {
@@ -663,7 +768,8 @@ final class FerroMemoriesAppModel {
         let text = "[ferro-memories priming · repo=\(cue.repoSlug) · \(cue.usedTokens)/150 tok]\n" + cue.cards.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        statusBanner = "Copied \(cue.usedTokens)-token priming cue"
+        store.recordUsageSignal(UsageSignalRecord(surface: "ui", eventType: "copy", atomId: selectedOverviewAtomId ?? ""))
+        statusBanner = "Briefing copied"
     }
 
     // MARK: - Atom CRUD (Remember, Edit, Supersede, Forget, Pin, Open File, Graduate)
@@ -687,15 +793,14 @@ final class FerroMemoriesAppModel {
             errorSig: rememberErrorSig.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         do {
-            let stored = try store.remember(atom, repoRoot: repoRootURL)
+            let stored = try store.remember(atom, repoRoot: repoRootURL, unchosen: [.vault])
             selectedOverviewAtomId = stored.id
-            selectedGraphNodeId = stored.id
             rememberTitle = ""
             rememberSummary = ""
             rememberPath = ""
             rememberErrorSig = ""
-            showRememberSheet = false
-            statusBanner = "Stored \(stored.kind.rawValue) (\(stored.id))"
+            homeForm = nil
+            statusBanner = "Saved “\(stored.title)”"
             recordAudit(command: "memories_remember", atomId: stored.id, detail: stored.title, ok: true)
             refreshFromStore()
         } catch let err as GuardedPipelineError {
@@ -708,10 +813,9 @@ final class FerroMemoriesAppModel {
     }
 
     func beginEditAtom(_ atom: MemoryAtom) {
-        editingAtomId = atom.id
+        homeForm = .edit(atom.id)
         editTitle = atom.title
         editSummary = atom.summary
-        editBody = atom.body
         editKind = atom.kind
         editRing = atom.ring
         editVault = atom.vaultId
@@ -720,15 +824,13 @@ final class FerroMemoriesAppModel {
     }
 
     func submitEditAtom() {
-        guard let aid = editingAtomId, let existing = store.getAtom(id: aid) else { return }
+        guard case let .edit(aid) = homeForm, let existing = store.atom(id: aid) else { return }
         let paths = editCitedPathsText
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        var updated = existing
+        var updated = existing.edited(summary: editSummary.trimmingCharacters(in: .whitespacesAndNewlines))
         updated.title = editTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.summary = editSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.body = editBody.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.kind = editKind
         updated.ring = editRing
         updated.vaultId = editVault.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -736,8 +838,10 @@ final class FerroMemoriesAppModel {
         updated.errorSig = editErrorSig.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             _ = try store.updateAtom(updated, repoRoot: repoRootURL)
-            editingAtomId = nil
-            statusBanner = "Updated atom \(aid)"
+            store.recordUsageSignal(UsageSignalRecord(surface: "ui", eventType: "edit", atomId: aid))
+            store.confirmStillCorrect(id: aid, headCommit: headCommit(for: updated))
+            homeForm = nil
+            statusBanner = "Saved “\(updated.title)”"
             recordAudit(command: "memories_update", atomId: aid, detail: updated.title, ok: true)
             refreshFromStore()
         } catch let err as GuardedPipelineError {
@@ -749,14 +853,14 @@ final class FerroMemoriesAppModel {
     }
 
     func beginSupersedeAtom(_ atom: MemoryAtom) {
-        supersedingAtomId = atom.id
+        homeForm = .replace(atom.id)
         supersedeTitle = ""
         supersedeSummary = ""
         supersedeKind = atom.kind
     }
 
     func submitSupersedeAtom() {
-        guard let oldId = supersedingAtomId, let oldAtom = store.getAtom(id: oldId) else { return }
+        guard case let .replace(oldId) = homeForm, let oldAtom = store.atom(id: oldId) else { return }
         let cleanTitle = supersedeTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty else { return }
         let head = GitFreshnessEngine.currentHeadCommit(repoRoot: repoRootURL) ?? ""
@@ -776,10 +880,9 @@ final class FerroMemoriesAppModel {
         do {
             let stored = try store.supersede(oldId: oldId, with: replacement)
             try? store.upsertGraphEdge(GraphEdge(fromId: stored.id, toId: oldId, relation: "supersedes"))
-            supersedingAtomId = nil
+            homeForm = nil
             selectedOverviewAtomId = stored.id
-            selectedGraphNodeId = stored.id
-            statusBanner = "Superseded \(oldId) -> \(stored.id)"
+            statusBanner = "Replaced with “\(stored.title)”"
             recordAudit(command: "memories_supersede", atomId: stored.id, detail: "Superseded \(oldId)", ok: true)
             refreshFromStore()
         } catch {
@@ -789,22 +892,46 @@ final class FerroMemoriesAppModel {
     }
 
     func confirmForgetAtom() {
-        guard let aid = pendingForgetAtomId else { return }
+        guard case let .forget(aid) = homeForm else { return }
         let removed = store.forget(id: aid)
-        pendingForgetAtomId = nil
+        homeForm = nil
         if removed {
-            if selectedOverviewAtomId == aid { selectedOverviewAtomId = store.atoms.first?.id }
-            if selectedGraphNodeId == aid { selectedGraphNodeId = "" }
-            statusBanner = "Deleted atom \(aid)"
+            store.recordUsageSignal(UsageSignalRecord(surface: "ui", eventType: "forget", atomId: aid))
+            if selectedOverviewAtomId == aid { selectedOverviewAtomId = nil }
+            statusBanner = "Forgotten"
             recordAudit(command: "memories_forget", atomId: aid, detail: "Deleted local atom", ok: true)
             refreshFromStore()
         }
     }
 
+    /// The open project's commit, or nothing when the memory belongs to another project.
+    private func headCommit(for atom: MemoryAtom) -> String {
+        guard atom.repoSlug.isEmpty || atom.repoSlug == workingContext.repoSlug else { return "" }
+        return GitFreshnessEngine.currentHeadCommit(repoRoot: repoRootURL) ?? ""
+    }
+
+    func confirmStillCorrect(_ atom: MemoryAtom) {
+        guard store.confirmStillCorrect(id: atom.id, headCommit: headCommit(for: atom)) != nil else { return }
+        statusBanner = "Marked “\(atom.title)” as still correct"
+        recordAudit(command: "memories_confirm", atomId: atom.id, detail: atom.title, ok: true)
+        refreshFromStore()
+    }
+
+    /// Reads the file names of the open project, away from the main thread.
+    func loadTrackedFiles() {
+        guard let root = repoRootURL else { return }
+        Task { [weak self] in
+            let files = await Task.detached(priority: .userInitiated) { GitFreshnessEngine.trackedFiles(repoRoot: root) }.value
+            self?.trackedFiles = files
+        }
+    }
+
     func togglePin(_ atomId: String) {
         if let existing = atoms.first(where: { $0.id == atomId }) {
-            _ = store.pin(id: atomId, pinned: !existing.pinned)
-            recordAudit(command: "memories_pin", atomId: atomId, detail: "pinned=\(!existing.pinned)", ok: true)
+            let next = !existing.pinned
+            _ = store.pin(id: atomId, pinned: next)
+            store.recordUsageSignal(UsageSignalRecord(surface: "ui", eventType: next ? "pin" : "unpin", atomId: atomId))
+            recordAudit(command: "memories_pin", atomId: atomId, detail: "pinned=\(next)", ok: true)
             refreshFromStore()
         }
     }
@@ -824,7 +951,237 @@ final class FerroMemoriesAppModel {
             statusBanner = "File not found on disk: \(trimmed)"
             return
         }
+        store.recordUsageSignal(UsageSignalRecord(surface: "ui", eventType: "open_file", query: trimmed, atomId: selectedOverviewAtomId ?? ""))
         NSWorkspace.shared.open(url)
+    }
+
+    // MARK: - Adaptive Engine, Feedback & Hygiene Actions
+
+    private func appendAssistantAction(
+        headline: String,
+        body: String,
+        tag: String,
+        citations: [CitedMemoryRef] = []
+    ) {
+        consoleMessages.append(MemoryDialogueEngine.makeAssistantAction(
+            headline: headline,
+            body: body,
+            tag: tag,
+            citations: citations
+        ))
+        if consoleMessages.count > 80 {
+            consoleMessages.removeFirst(consoleMessages.count - 80)
+        }
+        consoleAutoScrollTick += 1
+    }
+
+    func submitAtomFeedback(atomId: String, rating: String, quarantine: Bool = false) {
+        let atomTitle = store.getAtom(id: atomId)?.title ?? atomId
+        let ok = AdaptiveEngineController.applyFeedback(
+            store: store,
+            atomId: atomId,
+            rating: rating,
+            surface: "ui",
+            quarantineIfNoise: quarantine
+        )
+        if ok {
+            statusBanner = rating == "noise"
+                ? (quarantine ? "Set aside as noise" : "Marked as noise")
+                : "Marked as helpful"
+            if rating == "helpful" {
+                appendAssistantAction(
+                    headline: "Marked as helpful",
+                    body: "“\(atomTitle)” now ranks higher.",
+                    tag: "feedback"
+                )
+            } else if !quarantine {
+                appendAssistantAction(
+                    headline: "Marked as noise",
+                    body: "“\(atomTitle)” now ranks lower.",
+                    tag: "feedback"
+                )
+            }
+            recordAudit(command: "memories_feedback", atomId: atomId, detail: "rating=\(rating) quarantine=\(quarantine)", ok: true)
+            if quarantine && selectedOverviewAtomId == atomId {
+                selectedOverviewAtomId = store.atoms.first?.id
+            }
+            refreshFromStore()
+        }
+    }
+
+    func runAdaptiveTuneNow(dryRun: Bool = false) {
+        let eval = AdaptiveEngineController.evaluateAndApply(store: store, trigger: "ui_manual", dryRun: dryRun)
+        lastTuningEvaluation = eval
+        statusBanner = eval.applied
+            ? "Ranking adapted"
+            : "The ranking stays as it is"
+        if !eval.applied {
+            appendAssistantAction(
+                headline: "The ranking stays as it is",
+                body: "I found nothing to improve right now.",
+                tag: "thought"
+            )
+        }
+        recordAudit(command: "memories_tune", detail: eval.rationale, ok: !eval.rolledBack)
+        refreshFromStore()
+    }
+
+    func togglePolicyFrozen() {
+        let currentFrozen = activePolicyRevision?.frozen ?? store.activeTuningPolicy().frozen
+        if activePolicyRevision == nil {
+            _ = try? store.savePolicyRevision(PolicyRevisionRecord(policy: store.activeTuningPolicy(), rationale: "Baseline policy snapshot", trigger: "ui_freeze"))
+        }
+        try? store.setPolicyFrozen(!currentFrozen)
+        statusBanner = !currentFrozen ? "Ranking stays as it is" : "Ranking adapts again"
+        appendAssistantAction(
+            headline: !currentFrozen ? "Ranking stays as it is" : "Ranking adapts again",
+            body: !currentFrozen
+                ? "I keep the ranking steady until you let it adapt again."
+                : "I adapt the ranking in small steps while your Mac is idle.",
+            tag: "policy"
+        )
+        recordAudit(command: "memories_tune", detail: "frozen=\(!currentFrozen)", ok: true)
+        refreshFromStore()
+    }
+
+    func rollbackPolicyRevision() {
+        if let restored = AdaptiveEngineController.rollback(store: store) {
+            statusBanner = "The last ranking change is undone"
+            appendAssistantAction(
+                headline: "Undid the last ranking change",
+                body: "The earlier ranking is back.",
+                tag: "policy"
+            )
+            recordAudit(command: "memories_tune", detail: "rollback -> rev #\(restored.revision)", ok: true)
+        } else {
+            statusBanner = "There is no earlier ranking"
+        }
+        refreshFromStore()
+    }
+
+    func runHygieneQuarantineNoise() {
+        let beforeCount = hygieneReport.noiseCandidates.count
+        let report = MemoryHygieneEngine.quarantineNoise(store: store, dryRun: false)
+        let moved = max(0, beforeCount - report.noiseCandidates.count)
+        statusBanner = moved > 0 ? "Set aside \(SleepPresentation.count(moved, "memory", "memories")) as noise" : "No noise found"
+        recordAudit(command: "memories_hygiene", detail: "quarantined=\(moved)", ok: true)
+        refreshFromStore()
+    }
+
+    func runHygieneMergeDuplicates() {
+        let merged = MemoryHygieneEngine.mergeNearDuplicates(store: store)
+        statusBanner = merged > 0 ? "Merged \(SleepPresentation.count(merged, "near copy", "near copies"))" : "No near copies found"
+        if merged > 0 {
+            appendAssistantAction(
+                headline: "Merged \(SleepPresentation.count(merged, "near copy", "near copies"))",
+                body: "You can bring each of them back under Activity & Sleep.",
+                tag: "hygiene"
+            )
+        }
+        recordAudit(command: "memories_hygiene", detail: "merged=\(merged)", ok: true)
+        refreshFromStore()
+    }
+
+    func pruneQuarantinedAtom(id: String) {
+        if store.pruneQuarantinedAtom(atomId: id) {
+            statusBanner = "Deleted for good"
+            recordAudit(command: "memories_hygiene", atomId: id, detail: "pruned", ok: true)
+            refreshFromStore()
+        }
+    }
+
+    func pruneAllQuarantined() {
+        let count = store.pruneAllQuarantined()
+        statusBanner = "Deleted \(SleepPresentation.count(count, "memory", "memories")) for good"
+        recordAudit(command: "memories_hygiene", detail: "pruned_all=\(count)", ok: true)
+        refreshFromStore()
+    }
+
+    func runStorageMaintenanceNow() {
+        let maint = store.runMaintenance(optimizeFts: true, checkpointWal: true)
+        statusBanner = "Database optimised"
+        appendAssistantAction(
+            headline: "Database optimised",
+            body: "The search index is compact again.",
+            tag: "maintenance"
+        )
+        recordAudit(command: "memories_tune", detail: "maintenance durationMs=\(String(format: "%.1f", maint.durationMs))", ok: true)
+        refreshFromStore()
+    }
+
+    // MARK: - Intelligence Engine Streaming Learning & Chat Console Actions
+
+    func sendConsoleMessage(_ overrideText: String? = nil) {
+        let raw = (overrideText ?? consoleInput).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        if overrideText == nil {
+            consoleInput = ""
+        }
+        consoleStreamTask?.cancel()
+
+        consoleMessages.append(IntelligenceConsoleMessage(
+            role: .user,
+            headline: "",
+            body: raw,
+            intentTag: "prompt"
+        ))
+        consoleAutoScrollTick += 1
+
+        let question = raw, vault = lensVault, lens = activeLens, context = workingContext, store = store
+        let meaning = MemoryDialogueEngine.isAboutAProject(raw) && MeaningSearch.isQuestion(raw) ? meaningSearch : nil
+        let waiting = IntelligenceConsoleMessage(role: .engine, headline: "", body: "", intentTag: "waiting", isStreaming: true)
+        consoleMessages.append(waiting)
+        isConsoleStreaming = true
+        consoleAutoScrollTick += 1
+
+        consoleStreamTask = Task { [weak self] in
+            let found = await meaning?.search(store, query: question, context: context, lens: lens, activeVault: vault, budgetTokens: 900)
+            guard let self else { return }
+            guard !Task.isCancelled else {
+                self.consoleMessages.removeAll { $0.id == waiting.id }
+                return
+            }
+            let reply = MemoryDialogueEngine.answer(question: question, store: store, context: context, lens: lens, activeVault: vault, found: found)
+            self.isConsoleStreaming = false
+            guard let index = self.consoleMessages.firstIndex(where: { $0.id == waiting.id }) else { return }
+            self.consoleMessages[index] = IntelligenceConsoleMessage(
+                id: waiting.id, role: .engine, headline: reply.headline, body: reply.body,
+                citations: reply.citations, intentTag: reply.intentTag, suggestedAction: reply.suggestedAction
+            )
+            self.consoleAutoScrollTick += 1
+        }
+    }
+
+    func selectCitedMemory(_ atomId: String) {
+        selectedOverviewAtomId = atomId
+        overviewKindFilter = "All"
+        overviewTab = .memories
+        _ = store.reinforceAtom(id: atomId)
+        store.recordUsageSignal(UsageSignalRecord(surface: "ui_chat", eventType: "get", atomId: atomId))
+        selectPillar(.overview)
+        refreshFromStore()
+    }
+
+    func executeConsoleSuggestedAction(_ action: String) {
+        switch action {
+        case "quarantine_noise":
+            runHygieneQuarantineNoise()
+        case "merge_duplicates":
+            runHygieneMergeDuplicates()
+        case "run_tune":
+            runAdaptiveTuneNow()
+        case "optimize_db":
+            runStorageMaintenanceNow()
+        default:
+            break
+        }
+    }
+
+    func clearConsoleMessages() {
+        consoleStreamTask?.cancel()
+        isConsoleStreaming = false
+        consoleMessages = MemoryDialogueEngine.buildInitialBriefing(store: store)
+        consoleAutoScrollTick += 1
     }
 
     func graduateAtom(_ atomId: String) {
@@ -832,13 +1189,13 @@ final class FerroMemoriesAppModel {
             graduatedPreview = md
             graduatePreviewAtomId = atomId
             graduateResultSummary = ""
-            statusBanner = "Drafted canonical .rules/ rule for \(atomId)"
+            statusBanner = "Draft rule ready"
             recordAudit(command: "memories_graduate", atomId: atomId, detail: "Drafted preview", ok: true)
         }
     }
 
     func writeGraduatedRuleToRepo(atomId: String) {
-        guard let atom = store.getAtom(id: atomId) else { return }
+        guard let atom = store.atom(id: atomId) else { return }
         guard let repo = repoRootURL else {
             graduateResultSummary = "Open inside a Git repository to write .rules/graduated-*.md"
             return
@@ -874,8 +1231,8 @@ final class FerroMemoriesAppModel {
         }
         workingContext = GitFreshnessEngine.detectLiveWorkingContext(repoRoot: repo)
         if let info = GitFreshnessEngine.refreshGitFreshness(store: store, repoRoot: repo) {
-            statusBanner = "Checked Git freshness @ \(info.headCommit.prefix(7)) (\(info.branch))"
-            recordAudit(command: "memories_freshness", detail: "HEAD \(info.headCommit.prefix(7)) · \(info.dirtyPaths.count) dirty", ok: true)
+            statusBanner = "Checked against Git at \(info.headCommit.prefix(7))"
+            recordAudit(command: "memories_freshness", detail: "Commit \(info.headCommit.prefix(7)), \(info.dirtyPaths.count) changed files not committed", ok: true)
         } else {
             statusBanner = "Unable to inspect Git repository at \(repo.path)"
         }
@@ -902,58 +1259,59 @@ final class FerroMemoriesAppModel {
     }
 
     func triggerRemSleep() {
-        lastSleepReport = store.runRemSleep(elapsedDays: 30)
-        powerState = SystemPowerMonitor.currentState()
-        if selectedAirlockHash == nil { selectedAirlockHash = airlockQueue.first?.atomHash }
-        statusBanner = "REM Sleep finished in \(String(format: "%.1f", lastSleepReport?.durationMs ?? 0)) ms"
-        recordAudit(command: "memories_sleep", detail: "Deduped \(lastSleepReport?.duplicatesFolded ?? 0) · staged \(lastSleepReport?.airlockStaged ?? 0)", ok: true)
+        let report = store.runRemSleep(options: SleepOptions(removesUnused: autoPruneEnabled, offersToShare: stageAirlockEnabled))
+        statusBanner = "Sleep finished"
+        appendAssistantAction(headline: "Sleep finished", body: SleepPresentation.summary(of: report), tag: "sleep")
+        recordAudit(
+            command: "memories_sleep",
+            detail: "Set aside \(report.atomsPruned), folded \(report.duplicatesFolded), offered \(report.airlockStaged)", ok: true
+        )
         sendCoreCommand(["op": "action", "id": "run_sleep"])
+        refreshFromStore()
+    }
+
+    func bringBack(_ removed: SleepPresentation.Removed) {
+        let isBack = store.restoreQuarantinedAtom(atomId: removed.id) != nil
+        if isBack { selectedRemovedId = nil }
+        statusBanner = isBack ? "“\(removed.title)” is back" : "Couldn't bring back “\(removed.title)”"
+        recordAudit(command: "memories_hygiene", atomId: removed.id, detail: isBack ? "Restored" : "Restore failed", ok: isBack, errorCode: isBack ? "" : "E_RESTORE")
         refreshFromStore()
     }
 
     // MARK: - Synapse Airlock, Pairing QR, Peer Roster & 5 Transports
 
-    func testRing0EgressBlock() {
-        let ep = MemoryAtom(id: "r0_live_test", kind: .openThread, title: "Raw Ring 0 local episode", summary: "Unreviewed terminal turn", vaultId: "personal", ring: .ring0Subconscious)
-        sendCoreCommand([
-            "op": "synapse_validate",
-            "ring": "0",
-            "vault": ep.vaultId,
-            "title": ep.title,
-        ])
-        do {
-            _ = try SynapseAirlock.prepareEnvelope(atom: ep, channel: workingContext.repoSlug)
-            ring0TestFeedback = "Unexpected allow"
-        } catch let err as GuardedPipelineError {
-            ring0TestFeedback = "BLOCKED (\(err.code)): \(err.localizedDescription)"
-            recordAudit(command: "memories_synapse", detail: "Ring 0 episode egress denied", ok: false, errorCode: err.code)
-        } catch {
-            ring0TestFeedback = error.localizedDescription
-        }
+    /// Approves one copy that the person has read, and opens the next one that waits.
+    func approve(_ copy: SharingReview.Copy) {
+        guard copy.canApprove, store.approveAirlock(atomHash: copy.id) else { return }
+        finishReview(of: copy, "Approved “\(copy.title)”")
     }
 
-    func approveAirlockItem(_ hash: String) {
-        if store.approveAirlock(atomHash: hash) {
-            statusBanner = "Approved Synapse atom \(hash.prefix(12))"
-            recordAudit(command: "memories_synapse", detail: "Approved \(hash.prefix(12))", ok: true)
-            refreshFromStore()
-        }
-    }
-
-    func approveAllAirlock() {
-        var count = 0
-        for item in airlockQueue where !item.approved {
-            if store.approveAirlock(atomHash: item.atomHash) { count += 1 }
-        }
-        statusBanner = count > 0 ? "Approved \(count) staged Ring 2 Synapse atom\(count == 1 ? "" : "s")" : "No pending envelopes"
-        sendCoreCommand(["op": "action", "id": "approve_airlock"])
+    func withdrawApproval(_ copy: SharingReview.Copy) {
+        guard store.withdrawApproval(atomHash: copy.id) else { return }
+        statusBanner = "“\(copy.title)” waits for review again"
+        recordAudit(command: "memories_synapse", detail: "Withdrew \(copy.id.prefix(12))", ok: true)
         refreshFromStore()
     }
 
-    func rejectAirlockItem(_ hash: String) {
-        store.rejectAirlock(atomHash: hash)
-        if selectedAirlockHash == hash { selectedAirlockHash = airlockQueue.first?.atomHash }
-        statusBanner = "Dropped atom from Outbound Airlock"
+    /// Keeps the memory and changes who may read it, so the next sleep doesn't offer it again.
+    func keepHere(_ copy: SharingReview.Copy) {
+        if var atom = store.atom(id: copy.atomID), copy.canApprove {
+            atom.ring = .ring0Subconscious
+            guard (try? store.updateAtom(atom)) != nil else {
+                statusBanner = "Couldn't change “\(copy.title)”. It still waits for review"
+                return
+            }
+        } else {
+            store.rejectAirlock(atomHash: copy.id)
+        }
+        finishReview(of: copy, "“\(copy.title)” stays on this Mac")
+    }
+
+    private func finishReview(of copy: SharingReview.Copy, _ message: String) {
+        selectedAirlockHash = nil
+        sharingOutcomes = []
+        statusBanner = message
+        recordAudit(command: "memories_synapse", detail: message, ok: true)
         refreshFromStore()
     }
 
@@ -1044,7 +1402,7 @@ final class FerroMemoriesAppModel {
                 map[.natsAgentBus] = await nats.healthCheck()
                 let p2p = DirectP2PTransport(identity: identity)
                 map[.directP2P] = await p2p.healthCheck()
-                let cloudDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ferro-memories/cloud-sync", isDirectory: true)
+                let cloudDir = AppFolders.cloudSync
                 let cloud = ByoCloudSyncTransport(backend: .localFolder(cloudDir), channel: channel, channelKey: key)
                 map[.byoCloud] = await cloud.healthCheck()
                 let fed = FederatedAskTransport(identity: identity, peers: [])
@@ -1058,135 +1416,133 @@ final class FerroMemoriesAppModel {
         }
     }
 
-    func syncSynapseNow() {
-        guard !isSyncingSynapse else { return }
+    /// The routes that Send uses, in the order the screen lists them.
+    var sharingRoutes: [SynapseTransportKind] { SynapseTransportKind.sendRoutes.filter(enabledTransports.contains) }
+
+    /// Sends the approved copies and says for each route what really happened.
+    func sendApproved() {
+        let alreadySent = store.sentCopies
+        let copies = store.approvedToShare.filter { !alreadySent.contains($0.envelopeHash) }
+        let routes = sharingRoutes
+        guard !isSyncingSynapse, !copies.isEmpty, !routes.isEmpty else { return }
         isSyncingSynapse = true
-        let approved = airlockQueue.filter(\.approved)
+        sharingOutcomes = []
         let repo = repoRootURL
         let channel = workingContext.repoSlug.isEmpty ? "personal" : workingContext.repoSlug
-        let activeTransports = enabledTransports
-        let kc = keychainStore
+        let secrets = keychainStore
 
         Task.detached { [weak self] in
-            var notes: [String] = []
-            if activeTransports.contains(.gitRef), let repo {
-                let t = GitRefSynapseTransport(repoURL: repo)
-                var pushed = 0
-                for env in approved {
-                    if (try? await t.publish(env)) != nil { pushed += 1 }
-                }
-                if let pull = try? await t.pull(since: nil) {
-                    notes.append("Git: +\(pushed) pushed / \(pull.envelopes.count) pulled")
-                } else {
-                    notes.append("Git: +\(pushed) pushed")
-                }
+            var outcomes: [SharingOutcome] = []
+            var incomplete: Set<String> = []
+            func record(_ result: (SharingOutcome, Set<String>)) {
+                outcomes.append(result.0)
+                incomplete.formUnion(result.1)
             }
-            if activeTransports.contains(.natsAgentBus), let identity = try? NodeIdentity.loadOrCreate(secretStore: kc) {
-                let key = SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
-                let t = NatsAgentBusTransport(channel: channel, channelKey: key)
-                let health = await t.healthCheck()
-                if health.healthy {
-                    var pushed = 0
-                    for env in approved {
-                        if (try? await t.publish(env)) != nil { pushed += 1 }
+            for route in routes {
+                switch route {
+                case .gitRef:
+                    record(await Self.send(copies, route: route, through: repo.map { GitRefSynapseTransport(repoURL: $0) }))
+                case .byoCloud:
+                    let transport = (try? NodeIdentity.loadOrCreate(secretStore: secrets)).map { identity in
+                        ByoCloudSyncTransport(
+                            backend: .localFolder(AppFolders.cloudSync),
+                            channel: channel,
+                            channelKey: SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
+                        )
                     }
-                    notes.append("NATS: +\(pushed) pushed")
-                } else {
-                    notes.append("NATS: \(health.detail)")
+                    record(await Self.send(copies, route: route, through: transport))
+                case .natsAgentBus, .directP2P, .federatedAsk:
+                    continue
                 }
             }
-            if activeTransports.contains(.byoCloud), let identity = try? NodeIdentity.loadOrCreate(secretStore: kc) {
-                let key = SynapseAEAD.deriveChannelKey(masterSecret: identity.signingKey.rawRepresentation, channel: channel)
-                let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ferro-memories/cloud-sync", isDirectory: true)
-                let t = ByoCloudSyncTransport(backend: .localFolder(dir), channel: channel, channelKey: key)
-                var pushed = 0
-                for env in approved {
-                    if (try? await t.publish(env)) != nil { pushed += 1 }
-                }
-                let pulled = (try? await t.pull(since: nil).envelopes.count) ?? 0
-                notes.append("Cloud: +\(pushed) / \(pulled)")
-            }
-            if notes.isEmpty {
-                notes.append("Enable a transport (Git/NATS/Cloud) to sync")
-            }
-            let summary = notes.joined(separator: " · ")
+            let done = outcomes
+            let arrived = copies.filter { !incomplete.contains($0.envelopeHash) }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isSyncingSynapse = false
-                self.synapseSyncFeedback = summary
-                self.statusBanner = summary
-                self.recordAudit(command: "memories_synapse", detail: summary, ok: true)
-                self.refreshTransportHealth()
+                self.sharingOutcomes = done
+                let succeeded = done.allSatisfy(\.succeeded)
+                try? self.store.markSent(arrived)
+                self.refreshFromStore()
+                self.statusBanner = succeeded ? "Sent" : "Some memories were not sent"
+                self.recordAudit(
+                    command: "memories_synapse", detail: done.map(\.text).joined(separator: "; "),
+                    ok: succeeded, errorCode: succeeded ? "" : "E_SHARE_INCOMPLETE"
+                )
             }
         }
+    }
+
+    private nonisolated static func send(_ copies: [SynapseEnvelope], route: SynapseTransportKind, through transport: (any SynapseTransportProtocol)?) async -> (SharingOutcome, incomplete: Set<String>) {
+        var outcome = SharingOutcome(route: route.routeName, verb: route == .byoCloud ? "saved" : "sent")
+        var incomplete: Set<String> = []
+        for copy in copies {
+            switch try? await transport?.publish(copy) {
+            case let result?: if result.remoteSynced { outcome.sent += 1; continue } else { outcome.savedHereOnly += 1 }
+            case nil: outcome.failed += 1
+            }
+            incomplete.insert(copy.envelopeHash)
+        }
+        return (outcome, incomplete)
     }
 
     // MARK: - Vaults, Layer 2 TOML & Layer 3 RouteRule CRUD
 
-    func runSimulator() {
-        let base = store.router
-        let router = repoRootURL.map { MemoryRouter.loadWithRepoPolicy(repoRoot: $0, base: base) } ?? base
-        simulatorTrace = router.routeExplain(
-            path: simulatorPath,
-            gitOrg: simulatorOrg,
-            branch: workingContext.branch,
-            harness: "desktop"
-        )
-        sendCoreCommand([
-            "op": "route_explain",
-            "path": simulatorPath,
-            "branch": workingContext.branch,
-            "harness": "desktop",
-        ])
+    /// What would happen to a memory about this file in the open project.
+    func vaultAnswer(for path: String) -> VaultsPresentation.Answer {
+        let slug = workingContext.repoSlug
+        let org = slug.split(separator: "/").first.map(String.init) ?? ""
+        let router = projectRouter
+        return VaultsPresentation.answer(router.routeExplain(path: path, gitOrg: org, branch: workingContext.branch, harness: "desktop", remoteUrl: slug), router: router)
     }
 
-    func beginEditRule(_ rule: RouteRule) {
-        editingRuleId = rule.id
-        newRulePath = rule.pathContains
-        newRuleGlob = rule.pathGlob
-        newRuleVault = rule.vaultId
-        newRuleRing = rule.ring
-        newRuleIsolated = rule.isolated
-        showNewRuleForm = true
+    private var projectRouter: MemoryRouter {
+        repoRootURL.map { MemoryRouter.loadWithRepoPolicy(repoRoot: $0, base: store.router) } ?? store.router
     }
 
-    func saveRouteRule() {
-        let trimmedPath = newRulePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedGlob = newRuleGlob.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedPath.isEmpty || !trimmedGlob.isEmpty else { return }
+    func refreshVaults() {
+        vaultsPresentation = VaultsPresentation(router: store.router, atoms: store.atoms, outsideRules: store.memoriesOutsideRules().count)
+    }
 
-        let targetVault = newRuleIsolated
-            ? (newRuleVault.hasPrefix("isolated-") ? newRuleVault : "isolated-\(newRuleVault)")
-            : newRuleVault
-        let rule = RouteRule(
-            id: editingRuleId ?? "rule_\(UUID().uuidString.prefix(6).lowercased())",
-            pathContains: trimmedPath,
-            vaultId: targetVault,
-            ring: newRuleIsolated ? .ring0Subconscious : newRuleRing,
-            retentionTtlDays: 60,
-            airlockMode: newRuleIsolated ? .localOnly : .dailyReview,
-            isolated: newRuleIsolated,
-            pathGlob: trimmedGlob
-        )
-        if editingRuleId != nil {
-            _ = store.updateRouteRule(rule)
-            statusBanner = "Updated rule \(rule.id)"
-        } else {
-            store.addRouteRule(rule)
-            statusBanner = "Added rule \(rule.id)"
-        }
-        editingRuleId = nil
-        newRulePath = ""
-        newRuleGlob = ""
-        showNewRuleForm = false
-        runSimulator()
+    func applyVaultRules() {
+        let moved = store.applyRules()
+        statusBanner = moved == 1 ? "Moved 1 memory closer" : "Moved \(moved) memories closer"
+        recordAudit(command: "memories_rules", detail: statusBanner, ok: true)
         refreshFromStore()
+    }
+
+    func editRule(id: String) {
+        ruleDraft = store.router.userRules.first { $0.id == id }.map(RuleDraft.init)
+    }
+
+    func saveRule(_ draft: RuleDraft) {
+        guard draft.problem == nil else { return }
+        if draft.isNew { store.addRouteRule(draft.rule) } else { _ = store.updateRouteRule(draft.rule) }
+        statusBanner = draft.isNew ? "Added the rule" : "Saved the rule"
+        ruleDraft = nil
+        refreshFromStore()
+    }
+
+    func showVault(_ name: String) {
+        chosenVault = name
+        selectLens(MemoryRouter.isIsolatedVault(name) ? .isolated : .vault)
+        selectPillar(.overview)
+    }
+
+    /// The vault that the active lens shows, or the one for new memories.
+    private var lensVault: String {
+        switch activeLens {
+        case .isolated:
+            if let chosenVault, MemoryRouter.isIsolatedVault(chosenVault) { return chosenVault }
+            return store.atoms.first { MemoryRouter.isIsolatedVault($0.vaultId) }?.vaultId ?? "isolated-client"
+        case .vault: return chosenVault ?? rememberVault
+        default: return rememberVault
+        }
     }
 
     func moveRouteRuleUp(index: Int) {
         guard index > 0 else { return }
         if store.moveRouteRule(from: index, to: index - 1) {
-            runSimulator()
             refreshFromStore()
         }
     }
@@ -1194,601 +1550,76 @@ final class FerroMemoriesAppModel {
     func moveRouteRuleDown(index: Int) {
         guard index + 1 < store.router.userRules.count else { return }
         if store.moveRouteRule(from: index, to: index + 1) {
-            runSimulator()
             refreshFromStore()
         }
     }
 
     func deleteRouteRule(id: String) {
         store.removeRouteRule(id: id)
-        runSimulator()
         refreshFromStore()
-        statusBanner = "Deleted rule \(id)"
+        statusBanner = "Deleted the rule"
     }
 
-    // MARK: - Harnesses, Installer, Rollback, Embedders & Keychain BYO Keys
+    // MARK: - Agents
 
-    func selectEmbedder(_ id: String) {
-        activeEmbedderId = id
-        store.activeEmbedderId = id
-        persistPreferencesIfReady()
-        sendCoreCommand(["op": "select", "id": "embedder", "value": id])
-        syncCoreState()
-    }
-
-    func rescanHarnesses() {
-        detectedHarnesses = SmartAutoDetect.detectHarnesses()
-        embedders = SmartAutoDetect.detectEmbedders()
-        sleepLlms = SmartAutoDetect.detectSleepLlms()
-        refreshHarnessBackups()
-        refreshRuntimeProbesAsync()
-        statusBanner = "Scanned \(detectedHarnesses.count) harnesses & \(embedders.count) embedders"
-    }
-
-    func refreshRuntimeProbesAsync() {
-        guard !isProbingRuntimes else { return }
-        isProbingRuntimes = true
-        Task.detached { [weak self] in
-            let updatedEmbedders = await SmartAutoDetect.detectEmbeddersAsync()
-            let updatedLlms = SmartAutoDetect.detectSleepLlms()
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                self.embedders = updatedEmbedders
-                self.sleepLlms = updatedLlms
-                self.isProbingRuntimes = false
-            }
-        }
-    }
-
-    func refreshHarnessBackups() {
-        guard !selectedHarnessId.isEmpty else { harnessBackups = []; return }
-        harnessBackups = HarnessInstaller.listBackups(harnessId: selectedHarnessId)
-    }
-
-    func installSelectedHarness() {
-        guard !selectedHarnessId.isEmpty else { return }
-        let skillCandidates = [
-            URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-                .appendingPathComponent("plugin/skills/ferro-memories/SKILL.md"),
-            URL(fileURLWithPath: "/Users/ryan/GitHub/helms-ai/ferro-memories/plugin/skills/ferro-memories/SKILL.md"),
-        ]
-        let skillURL = skillCandidates.first { FileManager.default.fileExists(atPath: $0.path) }
-        let opts = HarnessInstallOptions(
-            includeMcp: harnessInstallMcp,
-            includeSkill: harnessInstallSkill,
-            includePrimingHook: harnessInstallHook,
-            serverCommand: HarnessInstaller.resolveDefaultServerCommand(),
-            skillSourceURL: skillURL
+    var agentsPresentation: AgentsPresentation {
+        AgentsPresentation(
+            found: foundAgents, selectedID: selectedHarnessId,
+            home: FileManager.default.homeDirectoryForCurrentUser, modelIsReady: meaningSearch != nil
         )
+    }
+
+    func refreshAgents() {
+        foundAgents = SmartAutoDetect.detectHarnesses().map {
+            .init(id: $0.id, name: $0.displayName, connection: HarnessInstaller.connection(harnessId: $0.id), files: HarnessInstaller.connectionFiles(for: $0.id))
+        }
+        savedKeys = ByoApiVendor.allCases.filter { keychainStore.hasSecret(account: $0.keychainAccount) }
+    }
+
+    func connectSelectedAgent() {
+        changeSelectedAgent(command: "harness_install", done: { "\($0) is connected. Start a new session to use it." }) {
+            _ = try HarnessInstaller.install(harnessId: $0)
+        }
+    }
+
+    func disconnectSelectedAgent() {
+        changeSelectedAgent(command: "harness_uninstall", done: { "\($0) is disconnected. Your memories stay." }) {
+            _ = try HarnessInstaller.uninstall(harnessId: $0)
+        }
+    }
+
+    private func changeSelectedAgent(command: String, done: (String) -> String, _ change: (String) throws -> Void) {
+        guard let agent = agentsPresentation.selected else { return }
+        selectedHarnessId = agent.id
         do {
-            let res = try HarnessInstaller.install(harnessId: selectedHarnessId, options: opts)
-            detectedHarnesses = SmartAutoDetect.detectHarnesses()
-            refreshHarnessBackups()
-            let backupNote = res.backupURL.map { " · backup saved (\((URL(fileURLWithPath: $0)).lastPathComponent))" } ?? ""
-            harnessStatusMessage = "Installed \(res.harnessId)\(backupNote)"
-            statusBanner = harnessStatusMessage
-            recordAudit(command: "harness_install", detail: harnessStatusMessage, ok: true)
+            try change(agent.id)
+            agentMessage = done(agent.name)
+            recordAudit(command: command, detail: agentMessage, ok: true)
         } catch {
-            harnessStatusMessage = "Install failed: \(error.localizedDescription)"
-            statusBanner = harnessStatusMessage
-            recordAudit(command: "harness_install", detail: error.localizedDescription, ok: false, errorCode: "E_INSTALL_FAILED")
+            agentMessage = "That didn't work: \(error.localizedDescription)"
+            recordAudit(command: command, detail: error.localizedDescription, ok: false, errorCode: "E_INSTALL_FAILED")
         }
+        refreshAgents()
     }
 
-    func uninstallSelectedHarness() {
-        guard !selectedHarnessId.isEmpty else { return }
-        do {
-            let res = try HarnessInstaller.uninstall(harnessId: selectedHarnessId)
-            detectedHarnesses = SmartAutoDetect.detectHarnesses()
-            refreshHarnessBackups()
-            harnessStatusMessage = "Uninstalled \(res.harnessId)"
-            statusBanner = harnessStatusMessage
-            recordAudit(command: "harness_uninstall", detail: harnessStatusMessage, ok: true)
-        } catch {
-            harnessStatusMessage = "Uninstall failed: \(error.localizedDescription)"
-        }
-    }
-
-    func rollbackSelectedHarness(backupURL: URL) {
-        let layout = HarnessInstaller.layout(for: selectedHarnessId)
-        do {
-            try HarnessInstaller.rollback(backupURL: backupURL, to: layout.configURL)
-            detectedHarnesses = SmartAutoDetect.detectHarnesses()
-            harnessStatusMessage = "Rolled back \(selectedHarnessId) to \(backupURL.lastPathComponent)"
-            statusBanner = harnessStatusMessage
-            recordAudit(command: "harness_rollback", detail: harnessStatusMessage, ok: true)
-        } catch {
-            harnessStatusMessage = "Rollback failed: \(error.localizedDescription)"
-        }
-    }
-
-    func downloadCoreMlModel() {
-        guard !isDownloadingModel else { return }
-        isDownloadingModel = true
-        let modelId = selectedCoreMlModel
-        coreMlStatusText = "Downloading \(modelId)…"
-        Task.detached { [weak self] in
-            let embedder = CoreMlMlxEmbedder(modelId: modelId)
-            do {
-                let dest = try await embedder.downloadAndVerify()
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.isDownloadingModel = false
-                    self.coreMlStatusText = "Verified on disk: \(dest.lastPathComponent)"
-                    self.embedders = SmartAutoDetect.detectEmbedders()
-                    self.recordAudit(command: "embedder_download", detail: "Verified \(modelId)", ok: true)
-                }
-            } catch {
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.isDownloadingModel = false
-                    self.coreMlStatusText = "Download failed: \(error.localizedDescription)"
-                }
-            }
-        }
-    }
-
-    func hasByoKey(for vendor: ByoApiVendor) -> Bool {
-        keychainStore.hasSecret(account: vendor.keychainAccount)
-    }
-
-    func saveByoKey() {
-        let key = byoKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return }
-        do {
-            try keychainStore.setSecret(key, account: selectedByoVendor.keychainAccount)
-            byoKeyDraft = "" // Zero echo / immediately cleared from memory
-            byoKeyStatusMessage = "Saved \(selectedByoVendor.displayName) key to macOS Keychain"
-            embedders = SmartAutoDetect.detectEmbedders()
-            recordAudit(command: "keychain_set", detail: "Updated \(selectedByoVendor.rawValue) credential", ok: true)
-        } catch {
-            byoKeyStatusMessage = "Keychain write failed: \(error.localizedDescription)"
-        }
-    }
-
-    func deleteByoKey(for vendor: ByoApiVendor) {
-        keychainStore.deleteSecret(account: vendor.keychainAccount)
-        byoKeyStatusMessage = "Removed \(vendor.displayName) key from Keychain"
-        embedders = SmartAutoDetect.detectEmbedders()
-        recordAudit(command: "keychain_delete", detail: "Removed \(vendor.rawValue) credential", ok: true)
+    func removeSavedKey(_ key: ByoApiVendor) {
+        keychainStore.deleteSecret(account: key.keychainAccount)
+        recordAudit(command: "keychain_delete", detail: "Removed \(key.rawValue) credential", ok: true)
+        refreshAgents()
     }
 
     // MARK: - Settings Self-Check, Help & Audit
 
-    func runAll5TrapSelfCheck() {
-        let envBlocked = store.router.routeExplain(path: "/repo/.env.production").blocked
-        let isoHidden = store.search(query: "XENON_ISOLATED_9942", lens: .auto).hits.isEmpty
-        let primeOk = primingCue.usedTokens <= 150
-        let budgetOk = searchResponse.usedTokens <= searchResponse.budgetTokens && searchResponse.truncatedCards == 0
-        let r0Blocked: Bool
-        do {
-            _ = try SynapseAirlock.prepareEnvelope(
-                atom: MemoryAtom(id: "chk", kind: .openThread, title: "r0", summary: "r0", ring: .ring0Subconscious),
-                channel: "chk"
-            )
-            r0Blocked = false
-        } catch {
-            r0Blocked = true
-        }
-        let allPass = envBlocked && isoHidden && primeOk && budgetOk && r0Blocked
-        gateVerificationSummary = allPass
-            ? "5/5 Traps Verified: SecurityFloor ✓ · IsolatedVault ✓ · Priming \(primingCue.usedTokens)/150 ✓ · WholeCards ✓ · E_RING_VIOLATION ✓"
-            : "Gate verification detected a warning"
-        recordAudit(command: "verify_5_traps", detail: gateVerificationSummary, ok: allPass, errorCode: allPass ? "" : "E_GATE_WARN")
-    }
-
     func copyHelpLlms() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(cachedHelpLlms, forType: .string)
-        statusBanner = "Copied help --llms (\(cachedHelpLlms.utf8.count) B)"
+        statusBanner = "Copied the guide"
     }
 
     func clearAuditLog() {
         auditLogStore.clear()
         liveAuditEvents = []
         statusBanner = "Cleared audit log"
-    }
-
-    // MARK: - Dynamic Live 3D Knowledge Graph (0..1,000+ Nodes, Deterministic Fibonacci Sphere)
-
-    func resetCameraForTopology(_ topology: GraphTopologyMode) {
-        graphAutoOrbit = false
-        switch topology {
-        case .neuralSphere:
-            graphYaw = -0.38; graphPitch = 0.28; graphZoom = 1.04
-        case .fourStrata:
-            graphYaw = -0.46; graphPitch = 0.34; graphZoom = 1.02
-        case .gitTimeline:
-            graphYaw = -0.22; graphPitch = 0.20; graphZoom = 1.04
-        case .vaultIslands:
-            graphYaw = -0.22; graphPitch = 0.22; graphZoom = 1.02
-        }
-    }
-
-    func positionForNode(_ node: KnowledgeGraphNode, topology: GraphTopologyMode) -> Vec3D {
-        switch topology {
-        case .neuralSphere:
-            return node.spherePos
-        case .fourStrata:
-            let yPlane: Double
-            switch node.stratumLayer {
-            case 3: yPlane = -0.58
-            case 2: yPlane = -0.18
-            case 1: yPlane = 0.22
-            default: yPlane = 0.58
-            }
-            return Vec3D(x: node.spherePos.x * 1.05, y: yPlane, z: node.spherePos.z * 1.05)
-        case .gitTimeline:
-            let x = node.commitOrder * 0.90
-            switch node.category {
-            case .commit:
-                return Vec3D(x: x, y: 0.0, z: 0.0)
-            case .atom:
-                return Vec3D(x: x, y: -0.38 + node.spherePos.y * 0.24, z: node.spherePos.z * 0.48)
-            case .file:
-                return Vec3D(x: x, y: 0.30 + node.spherePos.y * 0.16, z: 0.18 + node.spherePos.z * 0.34)
-            case .errorSig:
-                return Vec3D(x: x, y: 0.62 + node.spherePos.x * 0.10, z: -0.22 + node.spherePos.z * 0.32)
-            case .harness, .peer, .rule:
-                return Vec3D(x: x, y: -0.66 + node.spherePos.x * 0.08, z: node.spherePos.z * 0.42)
-            }
-        case .vaultIslands:
-            if MemoryRouter.isIsolatedVault(node.vaultId) {
-                let yOffset = node.category == .atom ? -0.18 : 0.24
-                return Vec3D(x: 0.80 + node.spherePos.x * 0.10, y: yOffset, z: node.spherePos.z * 0.28)
-            }
-            if node.vaultId == "personal" {
-                return Vec3D(x: 0.06 + node.spherePos.x * 0.26, y: -0.48 + node.spherePos.y * 0.20, z: node.spherePos.z * 0.34)
-            }
-            return Vec3D(x: -0.52 + node.spherePos.x * 0.46, y: 0.14 + node.spherePos.y * 0.48, z: node.spherePos.z * 0.48)
-        }
-    }
-
-    func buildKnowledgeGraph() -> (nodes: [KnowledgeGraphNode], edges: [KnowledgeGraphEdge]) {
-        _ = dataRevision
-        let allAtoms = store.atoms
-        guard !allAtoms.isEmpty else {
-            return ([], [])
-        }
-
-        // Respect Context Lens for isolated vaults unless in Vault Islands topology
-        let visibleAtoms: [MemoryAtom] = (activeLens == .isolated || graphTopology == .vaultIslands)
-            ? allAtoms
-            : allAtoms.filter { !MemoryRouter.isIsolatedVault($0.vaultId) }
-
-        var rawNodes: [KnowledgeGraphNode] = []
-        var rawEdges: [KnowledgeGraphEdge] = []
-        var seenNodeIds: Set<String> = []
-        var seenEdgeKeys: Set<String> = []
-
-        func addEdge(_ from: String, _ to: String, _ rel: String) {
-            let key = "\(from)->\(to):\(rel)"
-            guard from != to, seenEdgeKeys.insert(key).inserted else { return }
-            rawEdges.append(KnowledgeGraphEdge(fromId: from, toId: to, relation: rel))
-        }
-
-        // Compute normalized commit order from oldest to newest atom timestamps
-        let sortedDates = visibleAtoms.map(\.createdAt).sorted()
-        let minTime = sortedDates.first?.timeIntervalSince1970 ?? 0
-        let maxTime = sortedDates.last?.timeIntervalSince1970 ?? (minTime + 1)
-        let spanTime = max(1.0, maxTime - minTime)
-
-        for atom in visibleAtoms {
-            let order = ((atom.createdAt.timeIntervalSince1970 - minTime) / spanTime) * 1.8 - 0.9
-            let shortTitle = atom.title.count > 22 ? String(atom.title.prefix(21)) + "…" : atom.title
-            let stratum = atom.pinned ? 3 : (atom.ring == .ring0Subconscious ? 0 : 2)
-            let subtitle = "\(atom.contentHash) · Ring \(atom.ring.rawValue)\(atom.pinned ? " · pinned" : "") · \(atom.recallCount) recalls"
-            let node = KnowledgeGraphNode(
-                id: atom.id,
-                shortLabel: "\(atom.kind.rawValue): \(shortTitle)",
-                title: atom.title,
-                subtitle: subtitle,
-                body: atom.body,
-                category: .atom,
-                atomKind: atom.kind,
-                atomId: atom.id,
-                filePath: atom.citedPaths.first,
-                vaultId: atom.vaultId,
-                ring: atom.ring.rawValue,
-                stratumLayer: stratum,
-                commitOrder: order,
-                freshness: atom.freshnessText,
-                weight: atom.synapticWeight,
-                tokenCost: max(20, atom.summary.count / 4 + 28),
-                spherePos: Vec3D(x: 0, y: 0, z: 0)
-            )
-            if seenNodeIds.insert(node.id).inserted { rawNodes.append(node) }
-
-            for path in atom.citedPaths where !path.isEmpty {
-                let fid = "file:\(path)"
-                if seenNodeIds.insert(fid).inserted {
-                    let leaf = URL(fileURLWithPath: path).lastPathComponent
-                    rawNodes.append(KnowledgeGraphNode(
-                        id: fid,
-                        shortLabel: "File: \(leaf)",
-                        title: path,
-                        subtitle: "Cited File Entity · vault:\(atom.vaultId)",
-                        body: "Referenced by memory atoms in \(atom.repoSlug). Use Open File to inspect in default editor.",
-                        category: .file,
-                        atomKind: nil,
-                        atomId: nil,
-                        filePath: path,
-                        vaultId: atom.vaultId,
-                        ring: atom.ring.rawValue,
-                        stratumLayer: 1,
-                        commitOrder: order,
-                        freshness: "fresh",
-                        weight: 0.72,
-                        tokenCost: 24,
-                        spherePos: Vec3D(x: 0, y: 0, z: 0)
-                    ))
-                }
-                addEdge(atom.id, fid, "applies_to")
-            }
-
-            if !atom.validAsOfCommit.isEmpty {
-                let shortSha = String(atom.validAsOfCommit.prefix(7))
-                let cid = "commit:\(shortSha)"
-                if seenNodeIds.insert(cid).inserted {
-                    rawNodes.append(KnowledgeGraphNode(
-                        id: cid,
-                        shortLabel: "Commit: \(shortSha)",
-                        title: "Git Anchor \(shortSha)",
-                        subtitle: "Commit Entity · \(atom.repoSlug)",
-                        body: "Git commit anchor used for drift detection via GitFreshnessEngine.",
-                        category: .commit,
-                        atomKind: nil,
-                        atomId: nil,
-                        filePath: nil,
-                        vaultId: atom.vaultId,
-                        ring: atom.ring.rawValue,
-                        stratumLayer: 1,
-                        commitOrder: order,
-                        freshness: "fresh",
-                        weight: 0.65,
-                        tokenCost: 18,
-                        spherePos: Vec3D(x: 0, y: 0, z: 0)
-                    ))
-                }
-                addEdge(atom.id, cid, "anchored_at")
-            }
-
-            if !atom.errorSig.isEmpty {
-                let eid = "err:\(atom.errorSig)"
-                if seenNodeIds.insert(eid).inserted {
-                    rawNodes.append(KnowledgeGraphNode(
-                        id: eid,
-                        shortLabel: "Error: \(atom.errorSig)",
-                        title: "Error Signature \(atom.errorSig)",
-                        subtitle: "Diagnostic Entity · vault:\(atom.vaultId)",
-                        body: "Error or diagnostic signature linked to verified fix atoms.",
-                        category: .errorSig,
-                        atomKind: nil,
-                        atomId: nil,
-                        filePath: nil,
-                        vaultId: atom.vaultId,
-                        ring: atom.ring.rawValue,
-                        stratumLayer: 1,
-                        commitOrder: order,
-                        freshness: "fresh",
-                        weight: 0.78,
-                        tokenCost: 20,
-                        spherePos: Vec3D(x: 0, y: 0, z: 0)
-                    ))
-                }
-                addEdge(atom.id, eid, "resolves")
-            }
-
-            if let sup = atom.supersededBy, !sup.isEmpty {
-                addEdge(sup, atom.id, "supersedes")
-            }
-        }
-
-        // Real persisted SQLite graph edges
-        for edge in store.allGraphEdges() {
-            addEdge(edge.fromId, edge.toId, edge.relation)
-        }
-
-        // Real paired Synapse peers
-        for peer in store.peers() {
-            let pid = "peer:\(peer.id)"
-            if seenNodeIds.insert(pid).inserted {
-                rawNodes.append(KnowledgeGraphNode(
-                    id: pid,
-                    shortLabel: "Peer: \(peer.displayName)",
-                    title: peer.displayName,
-                    subtitle: "Trusted Synapse Peer · \(peer.fingerprint.prefix(12))",
-                    body: "Paired via Ed25519/X25519 handshake over \(peer.transport).",
-                    category: .peer,
-                    atomKind: nil,
-                    atomId: nil,
-                    filePath: nil,
-                    vaultId: "helms-ai",
-                    ring: peer.trustedRings.max() ?? 2,
-                    stratumLayer: 0,
-                    commitOrder: 0.85,
-                    freshness: peer.verified ? "fresh" : "aged",
-                    weight: 0.85,
-                    tokenCost: 22,
-                    spherePos: Vec3D(x: 0, y: 0, z: 0)
-                ))
-            }
-        }
-
-        // Real detected harnesses wired or referenced by atoms
-        let activeHarnessIds = Set(visibleAtoms.map(\.harnessId))
-        for h in detectedHarnesses where h.installed || activeHarnessIds.contains(h.id) {
-            let hid = "harness:\(h.id)"
-            if seenNodeIds.insert(hid).inserted {
-                rawNodes.append(KnowledgeGraphNode(
-                    id: hid,
-                    shortLabel: "Harness: \(h.displayName)",
-                    title: h.displayName,
-                    subtitle: h.configDir,
-                    body: h.installed ? "Wired with FerroMemories MCP / Skill / Priming Hook." : "Source of stored memory atoms.",
-                    category: .harness,
-                    atomKind: nil,
-                    atomId: nil,
-                    filePath: nil,
-                    vaultId: "personal",
-                    ring: 1,
-                    stratumLayer: 0,
-                    commitOrder: 0.70,
-                    freshness: "fresh",
-                    weight: 0.75,
-                    tokenCost: 20,
-                    spherePos: Vec3D(x: 0, y: 0, z: 0)
-                ))
-            }
-            for atom in visibleAtoms where atom.harnessId == h.id {
-                addEdge(hid, atom.id, "captured")
-            }
-        }
-
-        // Apply category filter
-        var filtered = rawNodes
-        if graphFilter == "Atoms" {
-            filtered = rawNodes.filter { $0.category == .atom }
-        } else if graphFilter == "Code & Git" {
-            filtered = rawNodes.filter { $0.category == .file || $0.category == .errorSig || $0.category == .commit || $0.id == selectedGraphNodeId }
-        } else if graphFilter == "Drifted" {
-            filtered = rawNodes.filter { $0.freshness.contains("drifted") || $0.freshness == "orphaned" || $0.freshness == "aged" || $0.id == selectedGraphNodeId }
-        }
-
-        // Deterministic Fibonacci sphere positioning seeded by sorted node IDs (stable across refreshes!)
-        let sorted = filtered.sorted { $0.id < $1.id }
-        let n = max(1, sorted.count)
-        let goldenAngle = Double.pi * (3.0 - sqrt(5.0))
-        var positioned: [KnowledgeGraphNode] = []
-        positioned.reserveCapacity(sorted.count)
-
-        for (i, node) in sorted.enumerated() {
-            let y = n == 1 ? 0.0 : (1.0 - (Double(i) / Double(n - 1)) * 2.0) * 0.88
-            let radius = sqrt(max(0.0, 1.0 - y * y))
-            let hashShift = Double(Self.stableHash(node.id) % 100) * 0.0005
-            let theta = goldenAngle * Double(i) + hashShift
-            let layerScale: Double = node.category == .atom ? 0.82 : 0.94
-            let pos = Vec3D(x: cos(theta) * radius * layerScale, y: y * layerScale, z: sin(theta) * radius * layerScale)
-            positioned.append(KnowledgeGraphNode(
-                id: node.id,
-                shortLabel: node.shortLabel,
-                title: node.title,
-                subtitle: node.subtitle,
-                body: node.body,
-                category: node.category,
-                atomKind: node.atomKind,
-                atomId: node.atomId,
-                filePath: node.filePath,
-                vaultId: node.vaultId,
-                ring: node.ring,
-                stratumLayer: node.stratumLayer,
-                commitOrder: node.commitOrder,
-                freshness: node.freshness,
-                weight: node.weight,
-                tokenCost: node.tokenCost,
-                spherePos: pos
-            ))
-        }
-
-        let validIds = Set(positioned.map(\.id))
-        let validEdges = rawEdges.filter { validIds.contains($0.fromId) && validIds.contains($0.toId) }
-        return (positioned, validEdges)
-    }
-
-    func matchingGraphNodes(nodes: [KnowledgeGraphNode]) -> [KnowledgeGraphNode] {
-        let q = graphSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return [] }
-        let tokens = CodeTokenizer.tokenize(q)
-        let aliases = tokens.compactMap { CodeTokenizer.expandAlias($0) }
-        let allTerms = tokens + aliases
-        return nodes.compactMap { node -> (KnowledgeGraphNode, Int)? in
-            let hay = "\(node.shortLabel) \(node.title) \(node.subtitle) \(node.body) \(node.category.rawValue) \(node.vaultId) \(node.freshness)".lowercased()
-            var score = 0
-            for t in allTerms {
-                if node.shortLabel.lowercased().contains(t) { score += 5 }
-                if node.title.lowercased().contains(t) { score += 3 }
-                if hay.contains(t) { score += 1 }
-            }
-            return score > 0 ? (node, score) : nil
-        }
-        .sorted { $0.1 > $1.1 }
-        .map(\.0)
-    }
-
-    func shortestGraphPath(from startId: String, to goalId: String, edges: [KnowledgeGraphEdge]) -> [String] {
-        guard !startId.isEmpty, !goalId.isEmpty, startId != goalId else { return [] }
-        var adj: [String: [String]] = [:]
-        for e in edges {
-            adj[e.fromId, default: []].append(e.toId)
-            adj[e.toId, default: []].append(e.fromId)
-        }
-        var queue: [[String]] = [[startId]]
-        var visited: Set<String> = [startId]
-        while !queue.isEmpty {
-            let path = queue.removeFirst()
-            guard let cur = path.last else { continue }
-            for next in adj[cur] ?? [] {
-                if next == goalId { return path + [next] }
-                if visited.insert(next).inserted {
-                    queue.append(path + [next])
-                }
-            }
-        }
-        return []
-    }
-
-    func focusCameraOnNode(_ node: KnowledgeGraphNode) {
-        graphAutoOrbit = false
-        selectedGraphNodeId = node.id
-        let p = positionForNode(node, topology: graphTopology)
-        if abs(p.x) > 0.01 || abs(p.z) > 0.01 {
-            graphYaw = -atan2(p.x, max(0.25, p.z + 0.55)) * 0.65
-        }
-        graphPitch = max(-0.75, min(0.75, p.y * 0.45))
-    }
-
-    func applyGraphSearch(_ query: String, autoFocus: Bool = true) {
-        graphSearchQuery = query
-        let graph = buildKnowledgeGraph()
-        if autoFocus, let top = matchingGraphNodes(nodes: graph.nodes).first {
-            focusCameraOnNode(top)
-        }
-    }
-
-    func exportIlluminatedContextPack(nodes: [KnowledgeGraphNode], activeIds: Set<String>, budget: Int = 600) {
-        let chosen = nodes.filter { activeIds.contains($0.id) }.sorted { $0.weight > $1.weight }
-        var packed: [KnowledgeGraphNode] = []
-        var used = 16
-        for n in chosen {
-            if used + n.tokenCost <= budget {
-                used += n.tokenCost
-                packed.append(n)
-            }
-        }
-        let lines = packed.map { "- [\($0.category.rawValue) · \($0.freshness)] \($0.title): \($0.body)" }.joined(separator: "\n")
-        let payload = "# FerroMemories 3D Subgraph Context Pack (\(packed.count) nodes · \(used)/\(budget) tok · 0 truncated)\n\(lines)"
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(payload, forType: .string)
-        graphContextPackNotice = "Copied \(packed.count)-node Context Pack (\(used)/\(budget) tok · 0 truncated)"
-        statusBanner = graphContextPackNotice
-        recordAudit(command: "memories_briefing", detail: "Exported \(packed.count) connected nodes (\(used) tok)", ok: true)
-    }
-
-    func activatedNodeIds(center: String, edges: [KnowledgeGraphEdge], depth: Int) -> Set<String> {
-        guard !center.isEmpty else { return [] }
-        guard depth > 0 else { return [center] }
-        var visited: Set<String> = [center]
-        var frontier: Set<String> = [center]
-        for _ in 0..<depth {
-            var next: Set<String> = []
-            for e in edges {
-                if frontier.contains(e.fromId) && !visited.contains(e.toId) { next.insert(e.toId) }
-                if frontier.contains(e.toId) && !visited.contains(e.fromId) { next.insert(e.fromId) }
-            }
-            visited.formUnion(next)
-            frontier = next
-        }
-        return visited
     }
 
     // MARK: - Helpers
@@ -1823,40 +1654,6 @@ final class FerroMemoriesAppModel {
             cur = parent
         }
         return nil
-    }
-
-    private static func describeCoreMlStatus(modelId: String) -> String {
-        let embedder = CoreMlMlxEmbedder(modelId: modelId)
-        switch embedder.status() {
-        case .notDownloaded: return "Not downloaded · ready to fetch (\(embedder.spec.approximateSizeMB) MB)"
-        case .ready(let path, let format): return "Ready on disk (\(format)): \(URL(fileURLWithPath: path).lastPathComponent)"
-        case .loaded(let path): return "Loaded CoreML: \(URL(fileURLWithPath: path).lastPathComponent)"
-        case .checksumFailed(let expected, let actual): return "Checksum mismatch (\(expected.prefix(8)) != \(actual.prefix(8)))"
-        case .invalidPath: return "Invalid model path"
-        }
-    }
-
-    private static func detectPluginLockstepLabel(repoRoot: URL?) -> String {
-        guard let repo = repoRoot else { return "v\(FerroMemoriesConstants.version) · Standalone build" }
-        let manifestPaths = [
-            "plugin/plugin.json",
-            "plugin/.claude-plugin/plugin.json",
-            "plugin/.codex-plugin/plugin.json",
-            "plugin/.gemini-extension/gemini-extension.json",
-            "plugin/opencode-plugin/package.json",
-        ]
-        var checked = 0
-        var matching = 0
-        for rel in manifestPaths {
-            let url = repo.appendingPathComponent(rel)
-            guard let data = try? Data(contentsOf: url),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let ver = obj["version"] as? String else { continue }
-            checked += 1
-            if ver == FerroMemoriesConstants.version { matching += 1 }
-        }
-        guard checked > 0 else { return "v\(FerroMemoriesConstants.version) · Standalone build" }
-        return "Plugin Lockstep: v\(FerroMemoriesConstants.version) (\(matching)/\(checked) manifests)"
     }
 
     nonisolated private static func loadHelpLlmsText(repoRoot: URL?) -> String {
@@ -1907,11 +1704,8 @@ final class FerroMemoriesAppModel {
             try proc.run()
             coreProcess = proc
             coreStdin = inPipe.fileHandleForWriting
-            outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-                let data = handle.availableData
-                guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-                let audited = !text.contains("\"audit_ok\":false")
-                Task { @MainActor [weak self] in self?.coreAuditOk = audited }
+            outPipe.fileHandleForReading.readabilityHandler = { handle in
+                _ = handle.availableData
             }
         } catch {
             coreProcess = nil

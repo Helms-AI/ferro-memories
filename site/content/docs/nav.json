@@ -1,0 +1,6 @@
+[
+  { "title": "Start", "pages": ["install", "first-memory", "connect"] },
+  { "title": "How it remembers", "pages": ["four-layers", "kinds", "search", "strength", "freshness"] },
+  { "title": "Use it", "pages": ["the-app", "sharing", "vaults"] },
+  { "title": "Look up", "pages": ["commands", "privacy", "limits"] }
+]

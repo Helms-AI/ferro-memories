@@ -7,11 +7,19 @@ let package = Package(
         .macOS(.v14),
     ],
     products: [
+        .library(name: "FerroScopedKnowledge", type: .dynamic, targets: ["FerroScopedKnowledge"]),
+        .executable(name: "ferro-memories-knowledge", targets: ["FerroKnowledgeWorker"]),
         .executable(name: "FerroMemories", targets: ["FerroMemories"]),
         .executable(name: "ferro-memories", targets: ["FerroMemoriesCli"]),
         .library(name: "FerroMemoriesKit", targets: ["FerroMemoriesKit"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/Helms-AI/ferro-ui.git", exact: "0.8.1"),
+    ],
     targets: [
+        .target(name: "FerroScopedKnowledge"),
+        .executableTarget(name: "FerroKnowledgeWorker", dependencies: ["FerroScopedKnowledge"]),
+        .testTarget(name: "ScopedKnowledgeTests", dependencies: ["FerroScopedKnowledge"], resources: [.copy("Vectors")]),
         .target(
             name: "FerroMemoriesKit",
             linkerSettings: [
@@ -24,10 +32,19 @@ let package = Package(
         ),
         .executableTarget(
             name: "FerroMemories",
-            dependencies: ["FerroMemoriesKit"],
+            dependencies: [
+                "FerroMemoriesKit",
+                .product(name: "FerroUIThemeKit", package: "ferro-ui"),
+                .product(name: "FerroUIWindow", package: "ferro-ui"),
+            ],
             resources: [
                 .process("Resources"),
             ]
+        ),
+        .testTarget(
+            name: "FerroMemoriesTests",
+            dependencies: ["FerroMemories", "FerroMemoriesKit"],
+            resources: [.copy("Fixtures")]
         ),
         .testTarget(
             name: "FerroMemoriesKitTests",

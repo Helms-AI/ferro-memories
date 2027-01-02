@@ -1,0 +1,397 @@
+// Disposable host and manual mirror the project-knowledge@0.1 revision 0.1.0 TCK.
+namespace ferromemories.tests;
+
+priv fn dimension(name: str, value: str) -> KnowledgeDimension {
+    KnowledgeDimension { id: name, value_ref: value, mandatory: true }
+}
+
+priv fn sample_scope() -> KnowledgeScope {
+    let sources: Vec<str> = Vec.new()
+    sources.push("manual")
+    let dims: Vec<KnowledgeDimension> = Vec.new()
+    dims.push(dimension("example.org/team", "team-a"))
+    KnowledgeScope {
+        scope_ref: "grant-a", binding_id: "binding-a", provider_id: "sample-knowledge",
+        contract_version: "0.1.0", purpose: "example.org/investigate", permitted_sources: sources,
+        revision: "r1", expires_at: "2099-01-01T00:00:00Z", revocation_generation: 3u64, dimensions: dims,
+    }
+}
+
+priv struct TestAuthority {
+    pub live: KnowledgeGrant,
+    pub calls: u64,
+    pub revoke_on_delivery: bool,
+    pub change_on_delivery: bool,
+}
+
+impl KnowledgeAuthority for TestAuthority {
+    fn resolve(mut self, scope_ref: str, operation: str) -> KnowledgeGrant {
+        self.calls = self.calls + 1u64
+        if self.calls == 2u64 && self.revoke_on_delivery { self.live.scope.revocation_generation = 4u64 }
+        if self.calls == 2u64 && self.change_on_delivery { self.live.snapshot = 2u64 }
+        self.live
+    }
+}
+
+priv fn test_authority() -> TestAuthority {
+    let vaults: Vec<str> = Vec.new()
+    vaults.push("team")
+    let grant: KnowledgeGrant = KnowledgeGrant {
+        scope: sample_scope(), vaults: vaults, lookup: true, expand: true,
+        now: "2026-01-02T00:00:00Z", snapshot: 1u64, online: true,
+    }
+    TestAuthority { live: grant, calls: 0u64, revoke_on_delivery: false, change_on_delivery: false }
+}
+
+priv fn sample_provider() -> KnowledgeProvider {
+    let dims: Vec<str> = Vec.new()
+    dims.push("example.org/team")
+    let kinds: Vec<str> = Vec.new()
+    kinds.push("example.org/decision")
+    KnowledgeProvider { provider_id: "sample-knowledge", dimensions: dims, kinds: kinds }
+}
+
+priv fn sample_request() -> KnowledgeRequest {
+    KnowledgeRequest {
+        scope: sample_scope(), mode: "preview", operation: "lookup", query: "retry",
+        ref_id: "", tokenizer: "utf8-byte", max_tokens: 600u64,
+    }
+}
+
+priv fn manual() -> KnowledgeLedger {
+    let c: KnowledgeClaim = example_claim("lesson-1", "one")
+    c.origin.dimensions.push(dimension("example.org/team", "team-a"))
+    let book: KnowledgeLedger = KnowledgeLedger.new()
+    assert record_observation(mut book, c) == "accepted"
+    assert propose_claim(mut book.claims[0u64])
+    assert reproduce_claim(mut book.claims[0u64], CheckReceipt.new("queue-test", "r1", false, "failure-1"))
+    assert verify_claim(mut book.claims[0u64], CheckReceipt.new("queue-test", "r1", true, "pass-1"))
+    assert review_claim(mut book.claims[0u64], "peer", "r1", "review-1")
+    book.snapshot = 1u64
+    book
+}
+
+priv fn assert_denied(result: KnowledgeResponse) {
+    assert result.error_code == "PERMISSION_DENIED"
+    assert result.payload.len() == 0u64
+}
+
+test "knowledge_describe_and_repeated_read_modes" {
+    let host: TestAuthority = test_authority()
+    let book: KnowledgeLedger = manual()
+    let req: KnowledgeRequest = sample_request()
+    let provider: KnowledgeProvider = sample_provider()
+    assert project_knowledge_contract() == "project-knowledge@0.1"
+    req.operation = "unknown"
+    assert read_knowledge(mut host, provider, book, req).error_code == "UNSUPPORTED_OP"
+    req.operation = "describe"
+    let description: KnowledgeResponse = read_knowledge(mut host, provider, book, req)
+    assert description.payload.contains("contributions")
+    assert description.payload.contains("example.org/decision")
+    assert !description.payload.contains("team-a")
+    assert host.calls == 0u64
+    let modes: Vec<str> = Vec.new()
+    modes.push("preview")
+    modes.push("explain")
+    modes.push("replay")
+    modes.push("read")
+    req.operation = "lookup"
+    let i: u64 = 0u64
+    while i < modes.len() {
+        req.mode = modes[i]
+        let first: KnowledgeResponse = read_knowledge(mut host, provider, book, req)
+        let repeat_read: KnowledgeResponse = read_knowledge(mut host, provider, book, req)
+        assert first.payload == repeat_read.payload
+        assert first.payload == "{\"outcome\":\"complete\",\"cards\":[{\"ref\":\"lesson-1\",\"kind\":\"example.org/decision\",\"sourceId\":\"manual\",\"owner\":\"author\",\"revision\":\"r1\",\"observedAt\":\"2026-01-01T00:00:00Z\",\"summary\":\"Retry only after checking delivery.\",\"freshness\":\"current\",\"evidenceState\":\"reviewed\",\"evidenceRef\":\"review-1\"}]}"
+        i = i + 1u64
+    }
+    assert host.calls == 16u64
+    assert book.claims[0u64].atom.recall_count == 0u64
+    assert book.claims[0u64].atom.synaptic_weight_bp == 7500u64
+    assert book.claims[0u64].origin.observed_at == "2026-01-01T00:00:00Z"
+    req.operation = "expand"
+    req.query = ""
+    req.ref_id = "lesson-1"
+    assert read_knowledge(mut host, provider, book, req).payload.contains("details")
+    host.live.scope.revocation_generation = 4u64
+    assert_denied(read_knowledge(mut host, provider, book, req))
+}
+
+test "knowledge_deny_missing_expired_stale_or_changed_scope" {
+    let provider: KnowledgeProvider = sample_provider()
+    let book: KnowledgeLedger = manual()
+    let i: u64 = 0u64
+    while i < 22u64 {
+        let host: TestAuthority = test_authority()
+        let req: KnowledgeRequest = sample_request()
+        if i == 0u64 { req.scope.revocation_generation = 2u64 }
+        if i == 1u64 { req.scope.scope_ref = "" }
+        if i == 2u64 { req.scope.permitted_sources = Vec.new() }
+        if i == 3u64 { req.scope.dimensions = Vec.new() }
+        if i == 4u64 { req.scope.dimensions.push(dimension("unknown/mandatory", "x")) }
+        if i == 5u64 { req.scope.expires_at = "2000-01-01T00:00:00Z" }
+        if i == 6u64 { req.scope.binding_id = "other" }
+        if i == 7u64 { req.scope.contract_version = "0.2.0" }
+        if i == 8u64 { req.scope.provider_id = "other" }
+        if i == 9u64 { req.scope.purpose = "other/use" }
+        if i == 10u64 { req.scope.permitted_sources[0u64] = "other" }
+        if i == 11u64 { req.scope.revision = "r2" }
+        if i == 12u64 { req.scope.scope_ref = "absent" }
+        if i == 13u64 { host.live.online = false }
+        if i == 14u64 { host.revoke_on_delivery = true }
+        if i == 15u64 { host.change_on_delivery = true }
+        if i == 16u64 { host.live.lookup = false }
+        if i == 17u64 { host.live.now = "2099-01-01T00:00:00Z" }
+        if i == 18u64 { host.live.now = "2026-02-29T00:00:00Z" }
+        if i == 19u64 { req.scope.dimensions[0u64].value_ref = "room-b" }
+        if i == 20u64 { req.scope.dimensions.push(dimension("example.org/team", "team-a")) }
+        if i == 21u64 { host.live.vaults = Vec.new() }
+        assert_denied(read_knowledge(mut host, provider, book, req))
+        i = i + 1u64
+    }
+}
+
+test "knowledge_unicode_complete_serialized_budgets" {
+    let host: TestAuthority = test_authority()
+    let book: KnowledgeLedger = manual()
+    let req: KnowledgeRequest = sample_request()
+    let provider: KnowledgeProvider = sample_provider()
+    req.max_tokens = 64u64
+    assert read_knowledge(mut host, provider, book, req).payload == "{\"outcome\":\"omitted\",\"cards\":[]}"
+    req.max_tokens = 1u64
+    assert read_knowledge(mut host, provider, book, req).error_code == "INVALID_PARAMS"
+    req.max_tokens = 600u64
+    req.query = "unrelated"
+    assert read_knowledge(mut host, provider, book, req).payload == "{\"outcome\":\"abstained\",\"cards\":[]}"
+    req.query = "retry"
+    book.claims[0u64].atom.summary = "Retry ✨ 雪 \"queue\"\n"
+    let result: KnowledgeResponse = read_knowledge(mut host, provider, book, req)
+    assert result.payload.contains("✨ 雪")
+    assert result.payload.contains("\\n")
+    assert result.payload.len() < 600u64
+    req.max_tokens = result.payload.len()
+    assert read_knowledge(mut host, provider, book, req).payload == result.payload
+    req.max_tokens = req.max_tokens - 1u64
+    assert read_knowledge(mut host, provider, book, req).payload.contains("omitted")
+    req.operation = "briefing"
+    req.max_tokens = 150u64
+    req.tokenizer = "ferro/lexical-v1"
+    let brief: KnowledgeResponse = read_knowledge(mut host, provider, book, req)
+    assert brief.payload.contains("✨ 雪")
+    assert brief.tokens <= 150u64
+    req.tokenizer = "unknown"
+    assert read_knowledge(mut host, provider, book, req).error_code == "INVALID_PARAMS"
+}
+
+priv fn project_dimensions() -> Vec<KnowledgeDimension> {
+    let dims: Vec<KnowledgeDimension> = Vec.new()
+    dims.push(dimension("host/project", "project-a"))
+    dims.push(dimension("host/account", "account-a"))
+    dims.push(dimension("host/worktree", "tree-a"))
+    dims.push(dimension("bus/room", "room-a"))
+    dims.push(dimension("extensions.example/iteration", "week-one"))
+    dims
+}
+
+test "knowledge_colliding_ids_pre_filter_all_personal_aliases" {
+    let provider: KnowledgeProvider = sample_provider()
+    provider.dimensions = Vec.new()
+    let host: TestAuthority = test_authority()
+    host.live.scope.dimensions = project_dimensions()
+    let req: KnowledgeRequest = sample_request()
+    req.scope.dimensions = project_dimensions()
+    req.tokenizer = "ferro/lexical-v1"
+    let book: KnowledgeLedger = KnowledgeLedger.new()
+    let i: u64 = 0u64
+    while i < req.scope.dimensions.len() {
+        provider.dimensions.push(req.scope.dimensions[i].id)
+        i = i + 1u64
+    }
+    let allowed: KnowledgeClaim = example_claim("lesson-1", "one")
+    allowed.origin.dimensions = project_dimensions()
+    assert record_observation(mut book, allowed) == "accepted"
+    i = 0u64
+    while i < 24u64 {
+        let ref_id: str = "foreign-"
+        ref_id.push_u64(i)
+        let c: KnowledgeClaim = example_claim(ref_id, ref_id)
+        c.origin.dimensions = project_dimensions()
+        c.atom.summary = "private retry queue"
+        c.atom.title = "private retry"
+        c.atom.body = "private-body"
+        c.atom.cited_path = "private-path"
+        if i < 5u64 { c.origin.dimensions[i].value_ref = "foreign" }
+        else if i == 5u64 { c.atom.vault_id = "private" }
+        else if i == 6u64 { c.origin.source_id = "private" }
+        else if i == 7u64 { c.atom.valid_as_of_commit = "r2" }
+        else if i == 8u64 { c.atom.ring = TrustRing.Ring0Subconscious }
+        else if i == 9u64 { c.origin.binding_id = "other" }
+        else { c.origin.dimensions[0u64].value_ref = "project-b" }
+        assert record_observation(mut book, c) == "accepted"
+        i = i + 1u64
+    }
+    book.snapshot = 1u64
+    let ops: Vec<str> = Vec.new()
+    ops.push("search")
+    ops.push("briefing")
+    ops.push("why")
+    ops.push("fix")
+    i = 0u64
+    while i < ops.len() {
+        req.operation = ops[i]
+        let response: KnowledgeResponse = read_knowledge(mut host, provider, book, req)
+        assert response.payload.contains("lesson-1")
+        assert response.payload.contains("complete")
+        assert !response.payload.contains("private")
+        assert !response.payload.contains("count")
+        assert !response.payload.contains("details")
+        i = i + 1u64
+    }
+    req.operation = "get"
+    req.query = ""
+    req.ref_id = "foreign-2"
+    let hidden: KnowledgeResponse = read_knowledge(mut host, provider, book, req)
+    req.ref_id = "nonexistent"
+    assert hidden.payload == read_knowledge(mut host, provider, book, req).payload
+    req.ref_id = "lesson-1"
+    let expanded: KnowledgeResponse = read_knowledge(mut host, provider, book, req)
+    assert expanded.payload.contains("details")
+    assert !expanded.payload.contains("private")
+    host.live.expand = false
+    assert_denied(read_knowledge(mut host, provider, book, req))
+    host.live.expand = true
+    req.scope.dimensions[3u64].value_ref = "room-b"
+    assert_denied(read_knowledge(mut host, provider, book, req))
+}
+
+test "knowledge_stale_snapshot_and_retired_cards" {
+    let provider: KnowledgeProvider = sample_provider()
+    let host: TestAuthority = test_authority()
+    let book: KnowledgeLedger = manual()
+    let req: KnowledgeRequest = sample_request()
+    host.live.snapshot = 2u64
+    assert_denied(read_knowledge(mut host, provider, book, req))
+    host.live.snapshot = 1u64
+    assert withdraw_claim(mut book.claims[0u64])
+    assert read_knowledge(mut host, provider, book, req).payload.contains("abstained")
+    req.operation = "get"
+    req.ref_id = "lesson-1"
+    req.query = ""
+    assert read_knowledge(mut host, provider, book, req).payload.contains("abstained")
+}
+
+test "knowledge_no_body_as_summary_or_forged_proof" {
+    let provider: KnowledgeProvider = sample_provider()
+    let host: TestAuthority = test_authority()
+    let req: KnowledgeRequest = sample_request()
+    let book: KnowledgeLedger = manual()
+    book.claims[0u64].atom.body = "retry private body"
+    book.claims[0u64].atom.summary = "retry private body"
+    assert !read_knowledge(mut host, provider, book, req).payload.contains("private body")
+    let forged: KnowledgeLedger = manual()
+    forged.claims[0u64].origin.check_id = "unrelated"
+    assert read_knowledge(mut host, provider, forged, req).payload.contains("abstained")
+}
+
+test "knowledge_non_learning_replay_on_disposable_personal_snapshot" {
+    let provider: KnowledgeProvider = sample_provider()
+    let host: TestAuthority = test_authority()
+    let req: KnowledgeRequest = sample_request()
+    let store: BrainStore = BrainStore.new()
+    let c: KnowledgeClaim = example_claim("lesson-1", "one")
+    let _ = store_add_atom(mut store, c.atom)
+    let before: str = brain_store_dump_json(store)
+    let book: KnowledgeLedger = KnowledgeLedger.new()
+    c.origin.dimensions = sample_scope().dimensions
+    let view: KnowledgeClaim = KnowledgeClaim.observe(store.atoms[0u64], c.origin, "lesson-1", "one")
+    assert record_observation(mut book, view) == "accepted"
+    book.snapshot = 1u64
+    req.mode = "replay"
+    assert read_knowledge(mut host, provider, book, req).payload.contains("lesson-1")
+    req.operation = "expand"
+    req.query = ""
+    req.ref_id = "lesson-1"
+    assert read_knowledge(mut host, provider, book, req).payload.contains("details")
+    assert brain_store_dump_json(store) == before
+    assert store.episodes_count == 0u64
+    assert store.dead_letters_count == 0u64
+    assert book.claims.len() == 1u64
+    assert book.edges.len() == 0u64
+}
+
+test "knowledge_budget_omits_an_entire_oversize_card_and_retains_smaller_citation" {
+    let provider: KnowledgeProvider = sample_provider()
+    let host: TestAuthority = test_authority()
+    let book: KnowledgeLedger = manual()
+    let req: KnowledgeRequest = sample_request()
+    let huge: KnowledgeClaim = example_claim("large", "two")
+    huge.origin.dimensions = sample_scope().dimensions
+    let i: u64 = 0u64
+    while i < 100u64 {
+        huge.atom.summary.push("✨雪")
+        i = i + 1u64
+    }
+    assert record_observation(mut book, huge) == "accepted"
+    let result: KnowledgeResponse = read_knowledge(mut host, provider, book, req)
+    assert result.payload.contains("omitted")
+    assert result.payload.contains("lesson-1")
+    assert !result.payload.contains("✨")
+    assert !result.payload.contains("large")
+    assert result.tokens == result.payload.len()
+    assert result.tokens <= 600u64
+    assert replace_claim(mut book, "binding-a", "lesson-1", "large")
+    req.operation = "expand"
+    req.query = ""
+    req.ref_id = "lesson-1"
+    assert read_knowledge(mut host, provider, book, req).payload.contains("abstained")
+}
+
+test "shared_wire_summary_never_substitutes_private_body" {
+    let book: KnowledgeLedger = manual()
+    let provider: KnowledgeProvider = sample_provider()
+    let host: TestAuthority = test_authority()
+    let req: KnowledgeRequest = sample_request()
+    req.operation = "expand"
+    req.ref_id = "lesson-1"
+    req.query = ""
+    let response: KnowledgeResponse = read_shared_summary(mut host, provider, book, req)
+    assert !response.payload.contains("details")
+    assert response.payload.contains("Retry only after checking delivery.")
+}
+
+test "shared_wire_conflict_requires_visible_peer" {
+    let book: KnowledgeLedger = manual()
+    let other: KnowledgeClaim = example_claim("lesson-2", "two")
+    other.origin.dimensions = sample_scope().dimensions
+    assert record_observation(mut book, other) == "accepted"
+    assert relate_claims(mut book, "binding-a", "lesson-2", "ferro-memories/disputes", "lesson-1")
+    let req: KnowledgeRequest = sample_request()
+    req.operation = "expand"
+    req.query = ""
+    req.ref_id = "lesson-1"
+    let host: TestAuthority = test_authority()
+    let provider: KnowledgeProvider = sample_provider()
+    assert read_shared_summary(mut host, provider, book, req).payload.contains("conflicting")
+    book.claims[1u64].atom.vault_id = "isolated"
+    assert !read_shared_summary(mut host, provider, book, req).payload.contains("conflicting")
+    req.operation = "get"
+    assert read_shared_summary(mut host, provider, book, req).error_code == "UNSUPPORTED_OP"
+}
+
+test "shared_wire_counts_query_scalars_and_serialized_bytes_separately" {
+    let provider: KnowledgeProvider = sample_provider()
+    let host: TestAuthority = test_authority()
+    let book: KnowledgeLedger = manual()
+    let req: KnowledgeRequest = sample_request()
+    let text: str = ""
+    let n: u64 = 0u64
+    while n < 2048u64 {
+        text.push("é")
+        n = n + 1u64
+    }
+    req.query = text
+    assert read_shared_summary(mut host, provider, book, req).error_code == ""
+    text.push("é")
+    req.query = text
+    assert read_shared_summary(mut host, provider, book, req).error_code == "INVALID_PARAMS"
+}

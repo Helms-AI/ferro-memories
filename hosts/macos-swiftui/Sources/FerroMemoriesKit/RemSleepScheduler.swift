@@ -211,67 +211,6 @@ public struct OllamaConsolidationAdapter: SleepConsolidationAdapter {
     }
 }
 
-/// Checks Apple Intelligence FoundationModels runtime availability (macOS 26+) with graceful fallback.
-public struct AppleFoundationModelsAdapter: SleepConsolidationAdapter {
-    public let id = "apple-foundation-models"
-
-    public init() {}
-
-    public static func isRuntimeSupported() -> Bool {
-        if #available(macOS 26.0, *) {
-            return NSClassFromString("FoundationModels.SystemLanguageModel") != nil
-        }
-        return false
-    }
-
-    public func isAvailable() async -> Bool {
-        Self.isRuntimeSupported()
-    }
-
-    public func consolidate(episodes: [EpisodicTurn]) async throws -> ConsolidationResult {
-        // Until FoundationModels exposes a direct non-UI Swift module in macOS SDK, delegate cleanly to deterministic extractor.
-        let det = try await DeterministicConsolidationAdapter().consolidate(episodes: episodes)
-        return ConsolidationResult(
-            adapterUsed: Self.isRuntimeSupported() ? id : "deterministic-only",
-            fallbackUsed: true,
-            candidates: det.candidates,
-            durationMs: det.durationMs,
-            notes: Self.isRuntimeSupported()
-                ? "FoundationModels runtime detected; used deterministic safety pass."
-                : "FoundationModels unavailable on this macOS version; fell back to deterministic extractor."
-        )
-    }
-}
-
-/// Delegates idle consolidation to an available ACP harness CLI (`claude` / `codex` / `opencode`) when invoked.
-public struct AcpHarnessConsolidationAdapter: SleepConsolidationAdapter {
-    public let id = "acp-harness"
-    public let executableURL: URL?
-
-    public init(executableURL: URL? = nil) {
-        self.executableURL = executableURL ?? SubprocessRunner.locateExecutable(["opencode", "claude", "codex"])
-    }
-
-    public func isAvailable() async -> Bool {
-        executableURL != nil
-    }
-
-    public func consolidate(episodes: [EpisodicTurn]) async throws -> ConsolidationResult {
-        guard executableURL != nil else {
-            throw TransportError.toolMissing("opencode/claude/codex")
-        }
-        // Safe non-destructive deterministic consolidation until explicit user consent enables headless harness prompts.
-        let det = try await DeterministicConsolidationAdapter().consolidate(episodes: episodes)
-        return ConsolidationResult(
-            adapterUsed: id,
-            fallbackUsed: true,
-            candidates: det.candidates,
-            durationMs: det.durationMs,
-            notes: "ACP harness detected at \(executableURL!.path); used deterministic offline pass."
-        )
-    }
-}
-
 public struct SleepRunRecord: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let ranAt: Date
@@ -309,7 +248,8 @@ public actor RemSleepScheduler {
         case .manualOnly:
             return false
         case .deterministicOnly:
-            return powerState.idleSeconds >= idleThresholdSeconds
+            guard powerState.idleSeconds >= idleThresholdSeconds else { return false }
+            return lastRunDate.map { now.timeIntervalSince($0) >= 1800 } ?? true
         case .idleOnAC:
             guard powerState.isOnACPower && powerState.idleSeconds >= idleThresholdSeconds else {
                 return false
@@ -334,10 +274,6 @@ public actor RemSleepScheduler {
             let cached = LocalRuntimeProbeCache.get()
             let model = cached.ollamaModels.first ?? "qwen3.8-fast:latest"
             return OllamaConsolidationAdapter(modelName: model)
-        case "apple-foundation-models":
-            return AppleFoundationModelsAdapter()
-        case "acp-harness":
-            return AcpHarnessConsolidationAdapter()
         default:
             return DeterministicConsolidationAdapter()
         }
@@ -379,19 +315,23 @@ public actor RemSleepScheduler {
                 citedPaths: cand.citedPath.isEmpty ? [] : [cand.citedPath],
                 errorSig: cand.errorSig
             )
-            if (try? store.remember(atom)) != nil {
+            if (try? store.remember(atom, unchosen: [.vault, .ring])) != nil {
                 promoted += 1
             }
         }
 
-        let remReport = store.runRemSleep(elapsedDays: autoPruneEnabled ? 30 : 0)
+        // The app or an agent may have changed the memories since this process read them.
+        store.reloadFromStore()
+        let dupMerged = MemoryHygieneEngine.mergeNearDuplicates(store: store)
+        let remReport = store.runRemSleep(options: SleepOptions(removesUnused: autoPruneEnabled, offersToShare: stageAirlockEnabled))
+        _ = AdaptiveEngineController.evaluateAndApply(store: store, trigger: "rem_sleep", dryRun: false)
         let combined = SleepReport(
             episodesIngested: episodes.count,
             noiseLinesStripped: remReport.noiseLinesStripped,
-            duplicatesFolded: remReport.duplicatesFolded,
+            duplicatesFolded: remReport.duplicatesFolded + dupMerged,
             atomsPromoted: promoted,
-            atomsPruned: autoPruneEnabled ? remReport.atomsPruned : 0,
-            airlockStaged: stageAirlockEnabled ? remReport.airlockStaged : 0,
+            atomsPruned: remReport.atomsPruned,
+            airlockStaged: remReport.airlockStaged,
             durationMs: result.durationMs + remReport.durationMs
         )
         let rec = SleepRunRecord(
@@ -414,7 +354,8 @@ public actor RemSleepScheduler {
         modeProvider: @escaping @Sendable () -> SleepScheduleMode,
         llmIdProvider: @escaping @Sendable () -> String,
         autoPruneProvider: @escaping @Sendable () -> Bool,
-        stageAirlockProvider: @escaping @Sendable () -> Bool
+        stageAirlockProvider: @escaping @Sendable () -> Bool,
+        onRunComplete: (@Sendable (SleepRunRecord) -> Void)? = nil
     ) {
         stop()
         isRunning = true
@@ -423,14 +364,15 @@ public actor RemSleepScheduler {
                 guard let self else { break }
                 let mode = modeProvider()
                 let state = SystemPowerMonitor.currentState()
-                let last = await self.lastRunDate
+                // The app, the command line and every agent share one store, so they share the last sleep too.
+                let last = store.sleepClock.lastRun
                 if Self.shouldRunNow(
                     mode: mode,
                     powerState: state,
                     idleThresholdSeconds: await self.idleThresholdSeconds,
                     lastRunDate: last
                 ) {
-                    _ = await self.runOnce(
+                    let rec = await self.runOnce(
                         store: store,
                         mode: mode,
                         selectedLlmId: llmIdProvider(),
@@ -438,6 +380,7 @@ public actor RemSleepScheduler {
                         stageAirlockEnabled: stageAirlockProvider(),
                         powerState: state
                     )
+                    onRunComplete?(rec)
                 }
                 let nanos = UInt64(max(5.0, await self.pollIntervalSeconds) * 1_000_000_000)
                 try? await Task.sleep(nanoseconds: nanos)

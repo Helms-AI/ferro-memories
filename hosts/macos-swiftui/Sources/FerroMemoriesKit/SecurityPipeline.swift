@@ -2,7 +2,7 @@ import Foundation
 import os
 import Security
 
-// MARK: - EIP GuardedPipeline, RedactorChain, DeadLetterSink & OS Keychain Secret Store
+// MARK: - GuardedPipeline, RedactorChain, DeadLetterSink & OS Keychain Secret Store
 
 public struct RedactionResult: Sendable, Equatable {
     public let text: String
@@ -27,6 +27,7 @@ public struct DeadLetterEntry: Codable, Sendable, Equatable, Identifiable {
 
 public enum GuardedPipelineError: Error, Sendable, Equatable, LocalizedError {
     case secretPathExcluded(String)
+    case pathIgnored(String)
     case ringViolation(String)
     case isolatedVaultEgress(String)
     case secretBlockedOnWire(String)
@@ -35,6 +36,7 @@ public enum GuardedPipelineError: Error, Sendable, Equatable, LocalizedError {
     public var code: String {
         switch self {
         case .secretPathExcluded: return "E_SECRET_PATH_EXCLUDED"
+        case .pathIgnored: return "E_PATH_IGNORED"
         case .ringViolation: return "E_RING_VIOLATION"
         case .isolatedVaultEgress: return "E_ISOLATED_VAULT_EGRESS"
         case .secretBlockedOnWire: return "E_SECRET_BLOCKED"
@@ -45,6 +47,7 @@ public enum GuardedPipelineError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .secretPathExcluded(let p): return "Hard Security Floor blocked excluded secret path: \(p)"
+        case .pathIgnored(let p): return "The project's .memoriesignore or .ferro-memories.toml keeps this path out of memory: \(p)"
         case .ringViolation(let id): return "E_RING_VIOLATION: Ring 0 subconscious atom (\(id)) cannot leave the local node."
         case .isolatedVaultEgress(let v): return "E_ISOLATED_VAULT_EGRESS: Isolated vault (\(v)) cannot enter Synapse egress."
         case .secretBlockedOnWire(let id): return "E_SECRET_BLOCKED: Residual secret pattern blocked on outbound wire (\(id))."
@@ -197,21 +200,17 @@ public final class RedactorChain: Sendable {
                 if let slashIdx = rest.firstIndex(of: "/") {
                     return String(rest[rest.index(after: slashIdx)...])
                 }
+                return "~"
             }
         }
         return rawPath
     }
 
     public func generalizeText(_ text: String, repoSlug: String) -> String {
-        guard text.contains("/Users/") || text.contains("/home/") else { return text }
-        let tokens = text.split(separator: " ", omittingEmptySubsequences: false)
-        return tokens.map { tok in
-            let s = String(tok)
-            if s.hasPrefix("/Users/") || s.hasPrefix("/home/") {
-                return generalizePath(s, repoSlug: repoSlug)
-            }
-            return s
-        }.joined(separator: " ")
+        // Anywhere in the text: in quotes, brackets, backticks, after "=" or in a file address.
+        text.replacing(#/(^|[^A-Za-z0-9_.\-])(/(?:Users|home)/[^\s`"'()\[\]{}<>,;]+)/#) { match in
+            "\(match.output.1)\(generalizePath(String(match.output.2), repoSlug: repoSlug))"
+        }
     }
 }
 
@@ -242,7 +241,7 @@ public final class KeychainSecretStore: SecretStoreProtocol, @unchecked Sendable
         return NSClassFromString("XCTestCase") != nil
     }
 
-    public init(service: String = "ai.helms.ferromemories") {
+    public init(service: String = BuildIdentity.bundleID) {
         self.service = service
         self.useInMemory = Self.shouldUseInMemoryFallback
     }

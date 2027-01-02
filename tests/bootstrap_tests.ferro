@@ -2,7 +2,7 @@
 namespace ferromemories.tests;
 
 test "fm_00_version_and_contract_lockstep" {
-    assert ferro_memories_version() == "0.1.0"
+    assert ferro_memories_version() == build_version()
     assert ferro_memories_contract_id() == "@ferro/memories@1"
     assert ferro_embedder_contract_id() == "@ferro/embedder@1"
     assert ferro_synapse_contract_id() == "@ferro/synapse-transport@1"

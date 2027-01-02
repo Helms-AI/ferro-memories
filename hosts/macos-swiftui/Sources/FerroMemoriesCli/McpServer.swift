@@ -3,7 +3,30 @@ import Foundation
 
 /// Thin stdio JSON-RPC 2.0 MCP server strictly delegating `tools/call` -> `CommandDispatcher`.
 public final class McpServer: @unchecked Sendable {
+    private static let supportedProtocolVersions = [
+        "2024-11-05",
+        "2025-03-26",
+        "2025-06-18",
+        "2025-11-25",
+    ]
+    private static let integerArgs: Set<String> = ["budget_tokens", "ring", "revision"]
+    private static let booleanArgs: Set<String> = ["pinned", "write", "install_launch_agent", "uninstall_launch_agent", "status", "dry_run", "quarantine"]
+    private static let requiredArgsByTool: [String: [String]] = [
+        "memories_search": ["query"],
+        "memories_get": ["id"],
+        "memories_why": ["query"],
+        "memories_fix": ["query"],
+        "memories_remember": ["title"],
+        "memories_supersede": ["old_id", "title"],
+        "memories_pin": ["id"],
+        "memories_forget": ["id"],
+        "memories_graduate": ["id"],
+        "memories_route_explain": ["path"],
+        "memories_feedback": ["id", "rating"],
+    ]
+
     private let dispatcher: CommandDispatcher
+    private var clientHarnessName: String = "MCP"
 
     public init(dispatcher: CommandDispatcher) {
         self.dispatcher = dispatcher
@@ -33,32 +56,62 @@ public final class McpServer: @unchecked Sendable {
 
         switch method {
         case "initialize":
+            let params = (req["params"] as? [String: Any]) ?? [:]
+            let requested = params["protocolVersion"] as? String ?? "2024-11-05"
+            let negotiated = Self.supportedProtocolVersions.contains(requested) ? requested : "2024-11-05"
+            if let clientInfo = params["clientInfo"] as? [String: Any],
+               let name = clientInfo["name"] as? String,
+               !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                clientHarnessName = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
+            }
             let result: [String: Any] = [
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": negotiated,
                 "serverInfo": [
                     "name": "ferro-memories",
                     "version": FerroMemoriesConstants.version,
                 ],
-                "capabilities": ["tools": [String: Any]()],
+                "capabilities": [
+                    "tools": [String: Any](),
+                    "resources": [String: Any](),
+                    "prompts": [String: Any](),
+                ],
             ]
             return makeResult(id: reqId, result: result)
 
         case "ping":
             return makeResult(id: reqId, result: [String: Any]())
 
+        case "resources/list":
+            return makeResult(id: reqId, result: ["resources": [[String: Any]]()])
+
+        case "prompts/list":
+            return makeResult(id: reqId, result: ["prompts": [[String: Any]]()])
+
         case "tools/list":
             let tools: [[String: Any]] = AiNativeHelp.commandSpecs.map { spec in
                 var props: [String: Any] = [:]
                 for (k, v) in spec.argsSchema {
-                    props[k] = ["type": "string", "description": v]
+                    let typeName: String
+                    if Self.integerArgs.contains(k) {
+                        typeName = "integer"
+                    } else if Self.booleanArgs.contains(k) {
+                        typeName = "boolean"
+                    } else {
+                        typeName = "string"
+                    }
+                    props[k] = ["type": typeName, "description": v]
+                }
+                var inputSchema: [String: Any] = [
+                    "type": "object",
+                    "properties": props,
+                ]
+                if let reqKeys = Self.requiredArgsByTool[spec.mcpTool] {
+                    inputSchema["required"] = reqKeys
                 }
                 return [
                     "name": spec.mcpTool,
                     "description": "\(spec.summary) [side_effects=\(spec.sideEffects)]",
-                    "inputSchema": [
-                        "type": "object",
-                        "properties": props,
-                    ],
+                    "inputSchema": inputSchema,
                 ]
             }
             return makeResult(id: reqId, result: ["tools": tools])
@@ -77,7 +130,7 @@ public final class McpServer: @unchecked Sendable {
                     strArgs[k] = String(describing: v)
                 }
             }
-            let envelope = dispatcher.dispatch(command: toolName, args: strArgs, harness: "MCP")
+            let envelope = dispatcher.dispatch(command: toolName, args: strArgs, harness: clientHarnessName)
             let result: [String: Any] = [
                 "isError": !envelope.ok,
                 "content": [

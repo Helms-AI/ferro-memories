@@ -23,22 +23,6 @@ public struct EmbedderOption: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-public struct SleepLlmOption: Codable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public let displayName: String
-    public let available: Bool
-    public let recommended: Bool
-    public let detail: String
-
-    public init(id: String, displayName: String, available: Bool, recommended: Bool, detail: String) {
-        self.id = id
-        self.displayName = displayName
-        self.available = available
-        self.recommended = recommended
-        self.detail = detail
-    }
-}
-
 public struct DetectedHarnessItem: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let displayName: String
@@ -163,50 +147,6 @@ public enum SmartAutoDetect {
 
     public static func recommendedEmbedderId() -> String {
         detectEmbedders().first(where: { $0.recommended })?.id ?? "tier0-bm25-ngram"
-    }
-
-    public static func detectSleepLlms() -> [SleepLlmOption] {
-        let probe = LocalRuntimeProbeCache.get()
-        let ollamaPresent = probe.ollamaReachable || SubprocessRunner.locateExecutable(["ollama"]) != nil
-        let fmSupported = AppleFoundationModelsAdapter.isRuntimeSupported()
-        let acpAvailable = SubprocessRunner.locateExecutable(["opencode", "claude", "codex"]) != nil
-
-        return [
-            SleepLlmOption(
-                id: "deterministic-only",
-                displayName: "Pure Deterministic Extractor (Zero LLM)",
-                available: true,
-                recommended: !fmSupported && !ollamaPresent,
-                detail: "Always active · extracts verified error -> fix pairs & user corrections offline"
-            ),
-            SleepLlmOption(
-                id: "apple-foundation-models",
-                displayName: "Apple Intelligence FoundationModels (On-Device)",
-                available: fmSupported,
-                recommended: fmSupported,
-                detail: fmSupported
-                    ? "On-device macOS Apple Silicon consolidation during idle AC power"
-                    : "Requires macOS 26+ FoundationModels runtime (falls back to deterministic)"
-            ),
-            SleepLlmOption(
-                id: "local-ollama-magnitude",
-                displayName: "Local Ollama / Magnitude Instruct Model",
-                available: ollamaPresent,
-                recommended: !fmSupported && ollamaPresent,
-                detail: probe.ollamaReachable
-                    ? "Ollama live (\(probe.ollamaModels.prefix(2).joined(separator: ", ")))"
-                    : (ollamaPresent ? "Ollama installed · start server to enable REM clustering" : "Not currently installed")
-            ),
-            SleepLlmOption(
-                id: "acp-harness",
-                displayName: "Detected ACP Harness (opencode / claude / codex)",
-                available: acpAvailable,
-                recommended: false,
-                detail: acpAvailable
-                    ? "Delegates idle consolidation over @ferro/harness-discovery@1"
-                    : "No ACP harness CLI detected on PATH"
-            ),
-        ]
     }
 
     private static func vendorForHarness(_ id: String, fallback: String) -> String {

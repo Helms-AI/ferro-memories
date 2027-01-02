@@ -93,7 +93,7 @@ public struct AppPreferences: Codable, Sendable, Equatable {
         pinnedPillars: [String] = AppPreferences.defaultPinnedPillars,
         trayOnlyMode: Bool = false,
         sleepSchedule: String = "Idle on AC (Recommended)",
-        selectedSleepLlmId: String = "apple-foundation-models",
+        selectedSleepLlmId: String = "deterministic-only",
         autoPruneEnabled: Bool = true,
         stageAirlockEnabled: Bool = true,
         enabledTransports: [String] = ["git-ref"],
@@ -146,9 +146,7 @@ public final class PreferencesStore: @unchecked Sendable {
     private let postsNotifications: Bool
 
     public static func defaultURL() -> URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".ferro-memories", isDirectory: true)
-            .appendingPathComponent("preferences.json")
+        AppFolders.data().appendingPathComponent("preferences.json")
     }
 
     public init(fileURL: URL = PreferencesStore.defaultURL(), postsNotifications: Bool = true) {
@@ -166,6 +164,12 @@ public final class PreferencesStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return prefs
+    }
+
+    /// The settings as they are on disk now, for a process that runs beside the app.
+    public var latest: AppPreferences {
+        reload()
+        return current
     }
 
     public func update(_ transform: (inout AppPreferences) -> Void) {

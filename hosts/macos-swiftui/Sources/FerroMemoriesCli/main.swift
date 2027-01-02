@@ -39,7 +39,7 @@ let cmd = rawArgs[0]
 let rest = Array(rawArgs.dropFirst())
 let parsed = parseFlags(rest)
 
-if cmd == "help" || cmd == "--help" || cmd == "-h" {
+if AiNativeHelp.isAskedFor(by: rawArgs) {
     if parsed.flags["json"] == "true" {
         print(AiNativeHelp.helpJsonString())
     } else {
@@ -51,7 +51,9 @@ if cmd == "help" || cmd == "--help" || cmd == "-h" {
 let storeURL = parsed.flags["store"].map { URL(fileURLWithPath: $0) } ?? BrainStore.defaultPersistenceURL()
 let auditURL = storeURL.deletingLastPathComponent().appendingPathComponent("audit.jsonl")
 let store = BrainStore(persistenceURL: storeURL, seedDemoData: false)
-let dispatcher = CommandDispatcher(store: store, auditURL: auditURL)
+let dispatcher = CommandDispatcher(
+    store: store, auditURL: auditURL, meaning: ["search", "why", "fix", "mcp"].contains(cmd) ? MeaningSearch.onThisMac() : nil
+)
 
 if cmd == "mcp" {
     let server = McpServer(dispatcher: dispatcher)
@@ -114,10 +116,10 @@ if cmd == "watch"
     let sleepTask = Task {
         await scheduler.start(
             store: store,
-            modeProvider: { SleepScheduleMode(rawValue: prefs.current.sleepSchedule) ?? .idleOnAC },
-            llmIdProvider: { prefs.current.selectedSleepLlmId },
-            autoPruneProvider: { prefs.current.autoPruneEnabled },
-            stageAirlockProvider: { prefs.current.stageAirlockEnabled }
+            modeProvider: { SleepScheduleMode(rawValue: prefs.latest.sleepSchedule) ?? .idleOnAC },
+            llmIdProvider: { prefs.latest.selectedSleepLlmId },
+            autoPruneProvider: { prefs.latest.autoPruneEnabled },
+            stageAirlockProvider: { prefs.latest.stageAirlockEnabled }
         )
     }
 
@@ -156,13 +158,28 @@ if (cmd == "search" || cmd == "why" || cmd == "fix"), mappedFlags["query"] == ni
 if (cmd == "get" || cmd == "pin" || cmd == "forget" || cmd == "graduate"), mappedFlags["id"] == nil, let firstPos = parsed.positional.first {
     mappedFlags["id"] = firstPos
 }
-if cmd == "synapse", mappedFlags["action"] == nil, let firstPos = parsed.positional.first {
+if cmd == "synapse" || cmd == "tune" || cmd == "hygiene", mappedFlags["action"] == nil, let firstPos = parsed.positional.first {
     mappedFlags["action"] = firstPos
     if parsed.positional.count >= 2 && mappedFlags["id"] == nil {
         mappedFlags["id"] = parsed.positional[1]
     }
 }
+if cmd == "feedback" {
+    if mappedFlags["id"] == nil, let firstPos = parsed.positional.first {
+        mappedFlags["id"] = firstPos
+    }
+    if mappedFlags["rating"] == nil, parsed.positional.count >= 2 {
+        mappedFlags["rating"] = parsed.positional[1]
+    }
+}
 
 let env = dispatcher.dispatch(command: cmd, args: mappedFlags, harness: "CLI")
+if cmd == "briefing", parsed.flags["hook"] == "true" {
+    // Silence is fine: an agent without memories starts as usual.
+    if let cue = try? JSONDecoder().decode(PrimingCue.self, from: Data(env.json.utf8)), let line = SessionStartOutput(cue).json {
+        print(line)
+    }
+    exit(0)
+}
 print(env.json)
 exit(env.ok ? 0 : 1)

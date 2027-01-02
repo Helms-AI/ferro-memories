@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "profile": "plugin",
+  "name": "FerroMemories",
+  "slug": "ferro-memories",
+  "bundle_id": "ai.helms.ferromemories",
+  "data_folder": "FerroMemories",
+  "data_paths": [
+    { "normal": "~/.ferro-memories", "preview": "~/Library/Application Support/{data_folder}" }
+  ],
+  "plugin": "plugin",
+  "app": {
+    "executable": "FerroMemories",
+    "package": "hosts/macos-swiftui",
+    "icon": "branding/AppIcon.icns",
+    "entitlements": "hosts/macos-swiftui/FerroMemories.entitlements",
+    "minimum_macos": "14.0",
+    "resources": ["FerroMemories_FerroMemories.bundle", "ferro-ui_FerroUIThemeKit.bundle"]
+  },
+  "programs": [
+    { "name": "ferro-memories", "signing_name": "ai.helms.ferromemories.cli", "kind": "swift", "package": "hosts/macos-swiftui", "in_plugin": true, "smoke": ["help", "--json"] },
+    { "name": "ferro-memories-core", "kind": "command", "build": ["sh", "scripts/build-core.sh", "{platform}", "{out}"], "in_app": true }
+  ],
+  "identity_files": [
+    { "path": "hosts/macos-swiftui/Sources/FerroMemoriesKit/BuildIdentity.swift", "language": "swift" },
+    { "path": "src/core/build_identity.ferro", "language": "ferro", "namespace": "ferromemories" }
+  ],
+  "version_files": [
+    "plugin/.antigravity-plugin/plugin.json",
+    "plugin/.claude-plugin/plugin.json",
+    "plugin/.codex-plugin/plugin.json",
+    "plugin/.cursor-plugin/plugin.json",
+    "plugin/plugin.json"
+  ],
+  "siblings": ["Helms-AI/ferro-ui@v0.4.0"],
+  "tests": [
+    ["sh", "scripts/build-core.sh", "macos-arm64", ".build/ferro-memories-core"],
+    ["ferro", "test", "."],
+    ["sh", "scripts/verify-crossplatform-ci.sh"]
+  ]
+}
