@@ -50,8 +50,14 @@ private struct Conversation: View {
                 FerroSecondaryButton("Start over") { model.clearConsoleMessages() }
             }
             HStack(spacing: 8) {
-                TextField("Ask about your memories…", text: $model.consoleInput)
+                TextField("", text: $model.consoleInput)
                     .textFieldStyle(.plain)
+                    .overlay(alignment: .leading) {
+                        // macOS draws its own prompt too dim to read.
+                        if model.consoleInput.isEmpty {
+                            Text("Ask about your memories…").foregroundStyle(theme.textMuted).allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
                     .font(theme.bodyFont(14, weight: .regular)).foregroundStyle(theme.textPrimary)
                     .accessibilityLabel("Question")
                     .padding(.horizontal, 12)
@@ -110,7 +116,7 @@ private struct MessageRow: View {
         .overlay(alignment: .bottom) { HairLine() }
     }
 
-    private static let actions = ["quarantine_noise": "Set aside noise", "run_tune": "Adapt the ranking now", "optimize_db": "Optimise the database"]
+    private static let actions = ["quarantine_noise": "Set aside noise", "merge_duplicates": "Merge near copies", "run_tune": "Adapt the ranking now", "optimize_db": "Optimise the database"]
 
     private var name: String {
         if message.role == .user { return "You" }
