@@ -898,6 +898,8 @@ public final class BrainStore: @unchecked Sendable {
     @discardableResult
     public func runRemSleep(options: SleepOptions = SleepOptions(), now: Date = Date()) -> SleepReport {
         let t0 = DispatchTime.now().uptimeNanoseconds
+        // The app or an agent may have changed the memories since this process read them.
+        reloadFromStore()
         var log = sleepLog
         let fading = log.fade(until: now)
         let result = lock.withLock { $0.sleep(options: options, fading: fading, now: now) }
