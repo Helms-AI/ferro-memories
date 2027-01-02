@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Unified 4-Layer EIP Content-Based MemoryRouter & Shared RouteTrace Simulator
+// MARK: - Unified 4-Layer Content-Based MemoryRouter & Shared RouteTrace Simulator
 
 public struct RepoPolicy: Codable, Sendable, Equatable {
     public let repoMatch: String

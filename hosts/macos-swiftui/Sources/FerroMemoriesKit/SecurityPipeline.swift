@@ -2,7 +2,7 @@ import Foundation
 import os
 import Security
 
-// MARK: - EIP GuardedPipeline, RedactorChain, DeadLetterSink & OS Keychain Secret Store
+// MARK: - GuardedPipeline, RedactorChain, DeadLetterSink & OS Keychain Secret Store
 
 public struct RedactionResult: Sendable, Equatable {
     public let text: String
