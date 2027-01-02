@@ -1,5 +1,6 @@
 import AppKit
 import FerroMemoriesKit
+import FerroUIWindow
 import SwiftUI
 
 @main
@@ -94,7 +95,7 @@ struct FerroMemoriesRootShell: View {
                     )
                     .tracking(1.0)
                 }
-                .padding(.leading, 80)
+                .padding(.leading, FerroTitlebarMetrics.contentInset)
 
                 Spacer(minLength: 12)
 
@@ -162,7 +163,7 @@ struct FerroMemoriesRootShell: View {
                 }
                 .padding(.trailing, 14)
             }
-            .frame(height: 50)
+            .frame(height: FerroTitlebarMetrics.barHeight)
             .background(theme.surface)
             .overlay(alignment: .bottom) { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
 
@@ -182,7 +183,7 @@ struct FerroMemoriesRootShell: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(theme.canvas)
         }
-        .background(TitlebarChromeConfigurator(barHeight: 50))
+        .background(FerroTitlebarChrome())
         .ignoresSafeArea(.container, edges: .top)
     }
 }
