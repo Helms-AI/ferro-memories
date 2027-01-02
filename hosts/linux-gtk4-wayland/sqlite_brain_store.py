@@ -682,7 +682,7 @@ def detect_live_working_context(repo_root: Path) -> WorkingContext:
     )
 
 
-# ---- 4-Layer EIP Content-Based MemoryRouter ----
+# ---- 4-Layer Content-Based MemoryRouter ----
 
 class MemoryRouter:
     def __init__(

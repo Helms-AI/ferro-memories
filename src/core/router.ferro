@@ -1,4 +1,4 @@
-// FerroMemories — Unified 4-Layer EIP Content-Based MemoryRouter & Shared RouteTrace Simulator.
+// FerroMemories — Unified 4-Layer Content-Based MemoryRouter & Shared RouteTrace Simulator.
 // Layer 1: Immovable Hard Security Floor (.env*, *.pem, *.key, .git/, Rulebook projections)
 // Layer 2: In-Repo Policy (.ferro-memories.toml)
 // Layer 3: Ordered User Routing Rules

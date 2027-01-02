@@ -1,5 +1,5 @@
 // FerroMemories — Fail-Closed GuardedPipeline, RedactorChain, DeadLetterSink & IdempotentReceiver.
-// Zero-vtable GoF Chain of Responsibility + EIP Pipes & Filters (Trap 5 Hard Security Floor).
+// Zero-vtable Chain of Responsibility + Pipes and Filters (Trap 5 Hard Security Floor).
 namespace ferromemories;
 
 pub trait MemoryRedactorFilter {

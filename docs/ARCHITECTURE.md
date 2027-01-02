@@ -21,7 +21,7 @@ FerroMemories uses the zero-GC, zero-vtable, zero-Electron architecture shared b
 │   (External read-only compiler: `ferro` from Helms-AI/ferro)                 │
 │                                                                              │
 │  - 4-Strata Cognitive Engine: Working -> Hippocampus -> Neocortex -> Sleep   │
-│  - EIP 9-Stage GuardedPipeline + RedactorChain + DeadLetterSink              │
+│  - 9-Stage GuardedPipeline + RedactorChain + DeadLetterSink                  │
 │  - Unified MemoryRouter (4-layer precedence + deterministic RouteTrace)      │
 │  - Hybrid Retriever: Code-Aware BM25F + Int8 Dense + 1-Hop Graph + RRF       │
 │  - Bounded-Token Whole-Card Packer (`--budget-tokens`) + Priming (`<=150`)   │
@@ -66,7 +66,7 @@ All public contracts use explicit named structs and enums (zero vtables, zero un
 - `RouteRule` & `RouteTrace`: ordered rule matcher over `(git_org, remote_url, path_glob, branch, harness, atom_kind, tag)` emitting `(vault_id, ring, retention_ttl_days, airlock_mode, matched_layer, matched_rule_id, blocked_reason, steps[])`.
 - `ScoreBreakdown` & `SearchHit`: explicit `bm25_bp`, `vector_bp`, `graph_bp`, `freshness_bp`, `trust_bp`, `rrf_score_bp`, `freshness_label`, `source_attribution`.
 
-## 4. Unified Dynamic Compartmentalization (`MemoryRouter` — EIP Content-Based Router)
+## 4. Unified Dynamic Compartmentalization (`MemoryRouter` — Content-Based Router)
 
 Every ingest, query, and outbound Synapse candidate passes through one deterministic pure-Ferro `MemoryRouter` with strict 4-layer precedence:
 
