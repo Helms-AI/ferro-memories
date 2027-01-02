@@ -69,7 +69,7 @@ Every surface routes through the same typed dispatcher and emits deterministic `
 | 12 | `forget` | `memories_forget` | `local_write` | Delete/tombstone an atom from local Neocortex/Hippocampus |
 | 13 | `graduate` | `memories_graduate` | `local_write` | **Rulebook Synergy:** promote a recurring `Gotcha`/`Preference` atom into a canonical `.rules/<slug>.md` draft ready for `rulebook sync` |
 | 14 | `route-explain` | `memories_route_explain` | `read_only` | Execute pure-Ferro `MemoryRouter` dry run and return step-by-step `RouteTrace` |
-| 15 | `sleep` | `memories_sleep` | `local_write` | Run or inspect REM Sleep Consolidation (deterministic extraction, dedupe, decay/pruning, airlock staging) |
+| 15 | `sleep` | `memories_sleep` | `local_write` | Fold exact copies, remove memories of deleted files that nobody used for 180 days, and offer team memories for review. `--restore ID` brings a removed memory back for 30 days |
 | 16 | `synapse` | `memories_synapse` | `network_opt_in` | Manage Ring 1–3 Synapse Mesh: `status`, `airlock`, `approve`, `reject`, `pull`, `push`, `ask`, `pair` (blocks Ring 0 with `E_RING_VIOLATION`) |
 | 17 | `tui` | `memories_tui` | `ui_overlay` | Launch interactive terminal Brain inspector / lens switcher |
 | 18 | `mcp` | *(server mode)* | `stdio_rpc` | Start stdio JSON-RPC 2.0 MCP server exposing all 1:1 tools |

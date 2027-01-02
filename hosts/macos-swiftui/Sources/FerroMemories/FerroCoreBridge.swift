@@ -943,7 +943,7 @@ final class FerroMemoriesAppModel {
     }
 
     func triggerRemSleep() {
-        lastSleepReport = store.runRemSleep(elapsedDays: 30)
+        lastSleepReport = store.runRemSleep(options: SleepOptions(removesUnused: autoPruneEnabled, offersToShare: stageAirlockEnabled))
         powerState = SystemPowerMonitor.currentState()
         statusBanner = "REM Sleep finished in \(String(format: "%.1f", lastSleepReport?.durationMs ?? 0)) ms"
         recordAudit(command: "memories_sleep", detail: "Deduped \(lastSleepReport?.duplicatesFolded ?? 0) · staged \(lastSleepReport?.airlockStaged ?? 0)", ok: true)

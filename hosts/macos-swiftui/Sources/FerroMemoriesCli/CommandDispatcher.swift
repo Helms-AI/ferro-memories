@@ -357,8 +357,16 @@ public final class CommandDispatcher: @unchecked Sendable {
             result = .encoded(trace)
 
         case "sleep":
-            let days = Int(args["elapsed_days"] ?? "30") ?? 30
-            result = .encoded(store.runRemSleep(elapsedDays: days))
+            if let id = args["restore"], !id.isEmpty {
+                if let restored = try? store.restoreRemoved(id: id) {
+                    result = .encoded(restored)
+                } else {
+                    result = .error(code: "E_NOT_FOUND", message: "No removed memory has this id: \(id)")
+                }
+                break
+            }
+            let settings = PreferencesStore().current
+            result = .encoded(store.runRemSleep(options: SleepOptions(removesUnused: settings.autoPruneEnabled, offersToShare: settings.stageAirlockEnabled)))
 
         case "synapse":
             result = handleSynapse(args: args, repoURL: repoURL)
