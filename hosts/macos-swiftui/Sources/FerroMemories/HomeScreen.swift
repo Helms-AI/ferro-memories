@@ -45,7 +45,7 @@ struct HomeScreen: View {
     }
 }
 
-private struct HairLine: View {
+struct HairLine: View {
     @Environment(\.uiTheme) private var theme
     var body: some View { Rectangle().fill(theme.borderSubtle).frame(height: 1) }
 }
@@ -129,10 +129,11 @@ private struct BriefingCardRow: View {
 }
 
 /// The Ferro Memories character. The picture only decorates, so VoiceOver skips it.
-private struct CharacterPicture: View {
+struct CharacterPicture: View {
     enum Pose: String {
         case handingOver = "memories-briefing"
         case emptyDrawer = "memories-empty"
+        case holdingTheDoor = "memories-door"
     }
 
     @Environment(\.uiTheme) private var theme

@@ -483,7 +483,7 @@ public final class CommandDispatcher: @unchecked Sendable {
             }
 
         case "push":
-            let approved = store.airlockQueue.filter(\.approved)
+            let approved = store.approvedToShare
             guard !approved.isEmpty else {
                 return .success([
                     "action": "push",

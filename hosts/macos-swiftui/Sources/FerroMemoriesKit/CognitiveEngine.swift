@@ -382,17 +382,20 @@ public final class BrainStore: @unchecked Sendable {
         let entry = AtomIndexEntry(atom: finalClean)
         try sqlite.upsertAtom(finalClean, notify: notify)
 
-        let newRedactions = lock.withLock { cache -> Int in
+        let (newRedactions, needsNewReview) = lock.withLock { cache -> (Int, Bool) in
             cache.redactionsApplied += totalRed
+            var changed = false
             if let idx = cache.atomPos[finalClean.id] {
+                changed = !finalClean.sharesSameContent(as: cache.atoms[idx])
                 cache.atoms[idx] = finalClean
             } else {
                 cache.atomPos[finalClean.id] = cache.atoms.count
                 cache.atoms.append(finalClean)
             }
             cache.index[finalClean.id] = entry
-            return cache.redactionsApplied
+            return (cache.redactionsApplied, changed)
         }
+        if needsNewReview { withdrawCopies(ofAtoms: [finalClean.id]) }
         if totalRed > 0 {
             try? sqlite.setMeta(key: "redactions_applied", value: String(newRedactions), notify: false)
         }
@@ -466,6 +469,7 @@ public final class BrainStore: @unchecked Sendable {
             return true
         }
         _ = try? sqlite.deleteAtom(id: id, notify: true)
+        withdrawCopies(ofAtoms: [id])
         return removed
     }
 
@@ -479,6 +483,7 @@ public final class BrainStore: @unchecked Sendable {
             return cache.atoms[idx]
         }
         if let oldUpdated {
+            withdrawCopies(ofAtoms: [oldId])
             try? sqlite.upsertAtom(oldUpdated, notify: true)
             let edge = GraphEdge(fromId: storedNew.id, toId: oldId, relation: "supersedes", weight: 1.0)
             try? sqlite.upsertGraphEdge(edge, notify: false)
@@ -841,7 +846,7 @@ public final class BrainStore: @unchecked Sendable {
                 }
                 newPos[atom.id] = kept.count
                 kept.append(atom)
-                if atom.ring == .ring2Team && atom.freshness == .fresh && !cache.airlock.contains(where: { $0.atomHash == atom.contentHash }) {
+                if atom.ring == .ring2Team && atom.freshness == .fresh && !cache.airlock.contains(where: { $0.atomId == atom.id }) {
                     if let env = try? SynapseAirlock.prepareEnvelope(atom: atom, channel: atom.repoSlug) {
                         cache.airlock.insert(env, at: 0)
                         stagedList.append(env)
@@ -855,6 +860,7 @@ public final class BrainStore: @unchecked Sendable {
         }
 
         for id in removedIds { _ = try? sqlite.deleteAtom(id: id, notify: false) }
+        withdrawCopies(ofAtoms: Set(removedIds))
         try? sqlite.upsertAtoms(updatedAtoms, notify: false)
         for env in newEnvelopes { try? sqlite.upsertAirlock(env, notify: false) }
         sqlite.postChangedNotification()
@@ -1002,6 +1008,7 @@ public final class BrainStore: @unchecked Sendable {
         }
         do {
             let env = try SynapseAirlock.prepareEnvelope(atom: atom, channel: channel)
+            withdrawCopies(ofAtoms: [atomId])
             try sqlite.upsertAirlock(env, notify: true)
             lock.withLock { $0.airlock.insert(env, at: 0) }
             return env
@@ -1022,6 +1029,51 @@ public final class BrainStore: @unchecked Sendable {
         }
         if ok { _ = try? sqlite.setAirlockApproved(atomHash: atomHash, approved: true, notify: true) }
         return ok
+    }
+
+    /// The copies that may leave this Mac: approved by a person, and still backed by a memory that holds.
+    public var approvedToShare: [SynapseEnvelope] {
+        lock.withLock { cache in
+            cache.airlock.filter { copy in
+                guard copy.approved, let idx = cache.atomPos[copy.atomId] else { return false }
+                return cache.atoms[idx].supersededBy == nil
+            }
+        }
+    }
+
+    /// The copies that reached every route they were sent on, by envelope hash. An edited memory gets a new hash.
+    public var sentCopies: Set<String> {
+        guard let text = sqlite.getMeta(key: Self.sentCopiesKey) else { return [] }
+        return Set(text.split(separator: "\n").map(String.init))
+    }
+
+    public func markSent(_ copies: [SynapseEnvelope]) throws {
+        let hashes = sentCopies.union(copies.map(\.envelopeHash))
+        try sqlite.setMeta(key: Self.sentCopiesKey, value: hashes.sorted().joined(separator: "\n"), notify: true)
+    }
+
+    private static let sentCopiesKey = "sent_copies"
+
+    /// Takes an approval back. The copy waits for review again.
+    @discardableResult
+    public func withdrawApproval(atomHash: String) -> Bool {
+        let found: Bool = lock.withLock { cache in
+            guard let idx = cache.airlock.firstIndex(where: { $0.atomHash == atomHash }) else { return false }
+            cache.airlock[idx].approved = false
+            return true
+        }
+        if found { _ = try? sqlite.setAirlockApproved(atomHash: atomHash, approved: false, notify: true) }
+        return found
+    }
+
+    /// Removes the waiting and approved copies of memories that changed or are gone.
+    private func withdrawCopies(ofAtoms ids: Set<String>) {
+        let hashes: [String] = lock.withLock { cache in
+            let gone = cache.airlock.filter { ids.contains($0.atomId) }.map(\.atomHash)
+            cache.airlock.removeAll { ids.contains($0.atomId) }
+            return gone
+        }
+        for hash in hashes { try? sqlite.deleteAirlock(atomHash: hash, notify: true) }
     }
 
     public func rejectAirlock(atomHash: String) {
