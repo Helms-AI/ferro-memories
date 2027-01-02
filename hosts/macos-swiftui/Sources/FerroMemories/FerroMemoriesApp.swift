@@ -177,7 +177,7 @@ struct FerroMemoriesRootShell: View {
                 case .synapse: SharingScreen(model: model)
                 case .vaults: VaultsScreen(model: model)
                 case .harnesses: AgentsScreen(model: model)
-                case .settings: SettingsCliMcpView(model: model)
+                case .settings: SettingsScreen(model: model)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

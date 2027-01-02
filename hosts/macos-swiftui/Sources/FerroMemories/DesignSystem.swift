@@ -350,15 +350,17 @@ struct FerroDropdown<Option: Hashable>: View {
                     .foregroundStyle(theme.textPrimary)
                     .lineLimit(1)
                 if fullWidth { Spacer(minLength: 4) }
-                Text("▾")
-                    .font(.system(size: 10))
-                    .foregroundStyle(theme.textMuted)
+                if !fullWidth { Spacer(minLength: 0) }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, 10)
             .frame(minWidth: minWidth, maxWidth: fullWidth ? .infinity : nil, minHeight: height, maxHeight: height, alignment: .leading)
             .fixedSize(horizontal: !fullWidth, vertical: false)
             .background(RoundedRectangle(cornerRadius: theme.inputRadius).fill(theme.canvas))
-            .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).strokeBorder(isOpen ? theme.borderStrong : theme.borderSubtle, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: theme.inputRadius).strokeBorder(theme.borderStrong, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
