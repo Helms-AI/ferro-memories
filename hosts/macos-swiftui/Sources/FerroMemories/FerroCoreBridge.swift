@@ -1639,18 +1639,11 @@ final class FerroMemoriesAppModel {
 
     func installSelectedHarness() {
         guard !selectedHarnessId.isEmpty else { return }
-        let skillCandidates = [
-            URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-                .appendingPathComponent("plugin/skills/ferro-memories/SKILL.md"),
-            URL(fileURLWithPath: "/Users/ryan/GitHub/helms-ai/ferro-memories/plugin/skills/ferro-memories/SKILL.md"),
-        ]
-        let skillURL = skillCandidates.first { FileManager.default.fileExists(atPath: $0.path) }
         let opts = HarnessInstallOptions(
             includeMcp: harnessInstallMcp,
             includeSkill: harnessInstallSkill,
             includePrimingHook: harnessInstallHook,
-            serverCommand: HarnessInstaller.resolveDefaultServerCommand(),
-            skillSourceURL: skillURL
+            serverCommand: HarnessInstaller.resolveDefaultServerCommand()
         )
         do {
             let res = try HarnessInstaller.install(harnessId: selectedHarnessId, options: opts)
