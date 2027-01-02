@@ -10,13 +10,6 @@ public enum OverviewTab: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-public enum VaultsTab: String, CaseIterable, Identifiable, Sendable {
-    case rulesPolicy = "Rules & Policy"
-    case simulator = "Rule Simulator"
-
-    public var id: String { rawValue }
-}
-
 public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     case workspace = "Appearance & Workspace"
     case cliMcp = "CLI & MCP"
@@ -138,7 +131,6 @@ final class FerroMemoriesAppModel {
 
     // Overview + Remember / Edit / Supersede / Forget Atom CRUD
     var overviewTab: OverviewTab = .memories
-    var vaultsTab: VaultsTab = .rulesPolicy
     var settingsTab: SettingsTab = .workspace
     var overviewKindFilter: String = "All"
     var selectedOverviewAtomId: String?
@@ -250,17 +242,12 @@ final class FerroMemoriesAppModel {
     var storedPeers: [StoredPeerRecord] = []
 
     // Vaults & Rule Simulator + Layer 3 Rule CRUD + Layer 2 Disk Readout
-    var simulatorPath: String = ""
-    var simulatorOrg: String = ""
-    var simulatorTrace: RouteTrace
     var repoPolicyFile: RepoPolicyFile?
-    var showNewRuleForm: Bool = false
-    var editingRuleId: String?
-    var newRulePath: String = ""
-    var newRuleGlob: String = ""
-    var newRuleVault: String = "personal"
-    var newRuleRing: TrustRing = .ring1Personal
-    var newRuleIsolated: Bool = false
+    var ruleDraft: RuleDraft?
+    var ruleToDelete: VaultsPresentation.Rule?
+    private(set) var vaultsPresentation = VaultsPresentation(router: .default, atoms: [], outsideRules: 0)
+    /// The vault that the "one vault" and "isolated" lenses show.
+    private var chosenVault: String?
 
     // Harnesses, Smart Auto-Detect Embedders, CoreML & Keychain BYO Keys
     var detectedHarnesses: [DetectedHarnessItem] = SmartAutoDetect.detectHarnesses()
@@ -348,13 +335,6 @@ final class FerroMemoriesAppModel {
             if let firstPolicy = mergedRouter.repoPolicies.first {
                 self.rememberVault = firstPolicy.defaultVault
             }
-            let simPath = repo.appendingPathComponent(".ferro-memories.toml").path
-            let simOrg = liveCtx.repoSlug.split(separator: "/").first.map(String.init) ?? ""
-            self.simulatorPath = simPath
-            self.simulatorOrg = simOrg
-            self.simulatorTrace = mergedRouter.routeExplain(path: simPath, gitOrg: simOrg, branch: liveCtx.branch, harness: "desktop")
-        } else {
-            self.simulatorTrace = brainStore.router.routeExplain(path: "", gitOrg: "", branch: "", harness: "desktop")
         }
 
         // Initial live queries (zero seeded data!)
@@ -449,7 +429,7 @@ final class FerroMemoriesAppModel {
     }
 
     var visibleOverviewAtoms: [MemoryAtom] {
-        let activeVault = activeLens == .isolated ? "isolated-client" : rememberVault
+        let activeVault = lensVault
         let visible = atoms.filter {
             MemoryRouter.isAtomVisible($0, lens: activeLens, activeVault: activeVault, activeRepo: workingContext.repoSlug)
         }
@@ -630,6 +610,7 @@ final class FerroMemoriesAppModel {
         knownIngestIds = Set(liveIngestEvents.map(\.id))
         knownQuarantineCount = quarantinedAtoms.count
         knownPolicyRevision = activePolicyRevision?.revision ?? 0
+        if activePillar == .vaults { refreshVaults() }
         runSearch()
         syncCoreState()
         onTrayChanged?()
@@ -722,7 +703,7 @@ final class FerroMemoriesAppModel {
     // MARK: - Search & Priming Cue
 
     func runSearch() {
-        let vault = activeLens == .isolated ? "isolated-client" : rememberVault
+        let vault = lensVault
         let trimmedQuery = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         searchResponse = store.search(
             query: searchQuery,
@@ -1135,7 +1116,7 @@ final class FerroMemoriesAppModel {
         ))
         consoleAutoScrollTick += 1
 
-        let vault = activeLens == .isolated ? "isolated-client" : rememberVault
+        let vault = lensVault
         let response = MemoryDialogueEngine.answer(
             question: raw,
             store: store,
@@ -1548,70 +1529,61 @@ final class FerroMemoriesAppModel {
 
     // MARK: - Vaults, Layer 2 TOML & Layer 3 RouteRule CRUD
 
-    func runSimulator() {
-        let base = store.router
-        let router = repoRootURL.map { MemoryRouter.loadWithRepoPolicy(repoRoot: $0, base: base) } ?? base
-        simulatorTrace = router.routeExplain(
-            path: simulatorPath,
-            gitOrg: simulatorOrg,
-            branch: workingContext.branch,
-            harness: "desktop"
-        )
-        sendCoreCommand([
-            "op": "route_explain",
-            "path": simulatorPath,
-            "branch": workingContext.branch,
-            "harness": "desktop",
-        ])
+    /// What would happen to a memory about this file in the open project.
+    func vaultAnswer(for path: String) -> VaultsPresentation.Answer {
+        let slug = workingContext.repoSlug
+        let org = slug.split(separator: "/").first.map(String.init) ?? ""
+        let router = projectRouter
+        return VaultsPresentation.answer(router.routeExplain(path: path, gitOrg: org, branch: workingContext.branch, harness: "desktop", remoteUrl: slug), router: router)
     }
 
-    func beginEditRule(_ rule: RouteRule) {
-        editingRuleId = rule.id
-        newRulePath = rule.pathContains
-        newRuleGlob = rule.pathGlob
-        newRuleVault = rule.vaultId
-        newRuleRing = rule.ring
-        newRuleIsolated = rule.isolated
-        showNewRuleForm = true
+    private var projectRouter: MemoryRouter {
+        repoRootURL.map { MemoryRouter.loadWithRepoPolicy(repoRoot: $0, base: store.router) } ?? store.router
     }
 
-    func saveRouteRule() {
-        let trimmedPath = newRulePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedGlob = newRuleGlob.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedPath.isEmpty || !trimmedGlob.isEmpty else { return }
+    func refreshVaults() {
+        vaultsPresentation = VaultsPresentation(router: store.router, atoms: store.atoms, outsideRules: store.memoriesOutsideRules().count)
+    }
 
-        let targetVault = newRuleIsolated
-            ? (newRuleVault.hasPrefix("isolated-") ? newRuleVault : "isolated-\(newRuleVault)")
-            : newRuleVault
-        let rule = RouteRule(
-            id: editingRuleId ?? "rule_\(UUID().uuidString.prefix(6).lowercased())",
-            pathContains: trimmedPath,
-            vaultId: targetVault,
-            ring: newRuleIsolated ? .ring0Subconscious : newRuleRing,
-            retentionTtlDays: 60,
-            airlockMode: newRuleIsolated ? .localOnly : .dailyReview,
-            isolated: newRuleIsolated,
-            pathGlob: trimmedGlob
-        )
-        if editingRuleId != nil {
-            _ = store.updateRouteRule(rule)
-            statusBanner = "Updated rule \(rule.id)"
-        } else {
-            store.addRouteRule(rule)
-            statusBanner = "Added rule \(rule.id)"
-        }
-        editingRuleId = nil
-        newRulePath = ""
-        newRuleGlob = ""
-        showNewRuleForm = false
-        runSimulator()
+    func applyVaultRules() {
+        let moved = store.applyRules()
+        statusBanner = moved == 1 ? "Moved 1 memory closer" : "Moved \(moved) memories closer"
+        recordAudit(command: "memories_rules", detail: statusBanner, ok: true)
         refreshFromStore()
+    }
+
+    func editRule(id: String) {
+        ruleDraft = store.router.userRules.first { $0.id == id }.map(RuleDraft.init)
+    }
+
+    func saveRule(_ draft: RuleDraft) {
+        guard draft.problem == nil else { return }
+        if draft.isNew { store.addRouteRule(draft.rule) } else { _ = store.updateRouteRule(draft.rule) }
+        statusBanner = draft.isNew ? "Added the rule" : "Saved the rule"
+        ruleDraft = nil
+        refreshFromStore()
+    }
+
+    func showVault(_ name: String) {
+        chosenVault = name
+        selectLens(MemoryRouter.isIsolatedVault(name) ? .isolated : .vault)
+        selectPillar(.overview)
+    }
+
+    /// The vault that the active lens shows, or the one for new memories.
+    private var lensVault: String {
+        switch activeLens {
+        case .isolated:
+            if let chosenVault, MemoryRouter.isIsolatedVault(chosenVault) { return chosenVault }
+            return store.atoms.first { MemoryRouter.isIsolatedVault($0.vaultId) }?.vaultId ?? "isolated-client"
+        case .vault: return chosenVault ?? rememberVault
+        default: return rememberVault
+        }
     }
 
     func moveRouteRuleUp(index: Int) {
         guard index > 0 else { return }
         if store.moveRouteRule(from: index, to: index - 1) {
-            runSimulator()
             refreshFromStore()
         }
     }
@@ -1619,16 +1591,14 @@ final class FerroMemoriesAppModel {
     func moveRouteRuleDown(index: Int) {
         guard index + 1 < store.router.userRules.count else { return }
         if store.moveRouteRule(from: index, to: index + 1) {
-            runSimulator()
             refreshFromStore()
         }
     }
 
     func deleteRouteRule(id: String) {
         store.removeRouteRule(id: id)
-        runSimulator()
         refreshFromStore()
-        statusBanner = "Deleted rule \(id)"
+        statusBanner = "Deleted the rule"
     }
 
     // MARK: - Harnesses, Installer, Rollback, Embedders & Keychain BYO Keys
