@@ -59,6 +59,34 @@ public enum HarnessInstallerError: Error, Sendable, Equatable, LocalizedError {
     }
 }
 
+/// What an agent has of its connection to FerroMemories.
+public struct AgentConnection: Sendable, Equatable {
+    public enum Part: Sendable, CaseIterable {
+        /// It can read and save memories.
+        case memory
+        /// It knows when to use them.
+        case guide
+        /// A new session starts with the most important ones.
+        case startBriefing
+    }
+
+    public let present: [Part]
+    /// Parts that the agent supports and doesn't have.
+    public let missing: [Part]
+
+    public init(present: [Part], missing: [Part]) {
+        self.present = present
+        self.missing = missing
+    }
+}
+
+/// A file that connecting an agent creates or changes.
+public struct AgentConnectionFile: Sendable, Equatable {
+    public enum Role: Sendable { case server, guide, briefingScript, briefingHook }
+    public let role: Role
+    public let url: URL
+}
+
 public enum HarnessInstaller {
     public static let serverKey = "ferro-memories"
     private static let startScriptName = "ferro-memories-session-start.sh"
@@ -237,6 +265,55 @@ public enum HarnessInstaller {
         return false
     }
 
+    /// Every file that connecting this agent creates or changes.
+    public static func connectionFiles(
+        for harnessId: String,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [AgentConnectionFile] {
+        let lay = layout(for: harnessId, homeDirectory: homeDirectory)
+        var files = [
+            AgentConnectionFile(role: .server, url: lay.configURL),
+            AgentConnectionFile(role: .guide, url: lay.skillsDirURL.appendingPathComponent("SKILL.md")),
+        ]
+        if let settingsURL = lay.startHooksURL {
+            files.append(AgentConnectionFile(role: .briefingScript, url: lay.hooksDirURL.appendingPathComponent(startScriptName)))
+            files.append(AgentConnectionFile(role: .briefingHook, url: settingsURL))
+        }
+        return files
+    }
+
+    public static func connection(
+        harnessId: String,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> AgentConnection {
+        let lay = layout(for: harnessId, homeDirectory: homeDirectory)
+        func has(_ part: AgentConnection.Part) -> Bool {
+            switch part {
+            case .memory: return isInstalled(harnessId: harnessId, homeDirectory: homeDirectory)
+            case .guide: return FileManager.default.fileExists(atPath: lay.skillsDirURL.appendingPathComponent("SKILL.md").path)
+            case .startBriefing: return hasStartBriefing(lay)
+            }
+        }
+        let supported = AgentConnection.Part.allCases.filter { $0 != .startBriefing || lay.startHooksURL != nil }
+        return AgentConnection(present: supported.filter(has), missing: supported.filter { !has($0) })
+    }
+
+    /// Earlier versions wrote a script whose output no agent reads, so the script's text counts too.
+    private static func hasStartBriefing(_ lay: HarnessLayout) -> Bool {
+        guard let settingsURL = lay.startHooksURL,
+              let script = try? String(contentsOf: lay.hooksDirURL.appendingPathComponent(startScriptName), encoding: .utf8),
+              script.contains("--hook"),
+              let data = try? Data(contentsOf: settingsURL),
+              let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = (settings["hooks"] as? [String: Any])?["SessionStart"] as? [[String: Any]]
+        else { return false }
+        return entries.contains(where: isOurStartHook)
+    }
+
+    private static func isOurStartHook(_ entry: [String: Any]) -> Bool {
+        (entry["hooks"] as? [[String: Any]] ?? []).contains { ($0["command"] as? String)?.contains(startScriptName) == true }
+    }
+
     private static func createBackupIfExists(for configURL: URL) throws -> URL? {
         let fm = FileManager.default
         guard fm.fileExists(atPath: configURL.path) else { return nil }
@@ -373,30 +450,14 @@ public enum HarnessInstaller {
         let fm = FileManager.default
         let lay = layout(for: harnessId, homeDirectory: homeDirectory)
         var changed: [String] = []
-        let backupURL = try createBackupIfExists(for: lay.configURL)
-
-        if fm.fileExists(atPath: lay.configURL.path) {
-            if lay.isTOML {
-                var text = try String(contentsOf: lay.configURL, encoding: .utf8)
-                text = removeTomlSection(in: text, header: "[mcp_servers.\(serverKey)]")
-                text = removeTomlSection(in: text, header: ignoredCodexHookHeader)
-                try Data(text.utf8).write(to: lay.configURL, options: .atomic)
-            } else {
-                let raw = try Data(contentsOf: lay.configURL)
-                if var root = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] {
-                    if var servers = root[lay.jsonRootKey] as? [String: Any] {
-                        servers.removeValue(forKey: serverKey)
-                        if lay.jsonRootKey == "mcp", var nested = servers["servers"] as? [String: Any] {
-                            nested.removeValue(forKey: serverKey)
-                            servers["servers"] = nested
-                        }
-                        root[lay.jsonRootKey] = servers
-                    }
-                    let outData = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
-                    try outData.write(to: lay.configURL, options: .atomic)
-                }
-            }
-            changed.append(lay.configURL.path)
+        var backupURL: URL?
+        for url in [lay.configURL] + lay.fallbackConfigURLs where fm.fileExists(atPath: url.path) {
+            let current = try Data(contentsOf: url)
+            guard let cleaned = try withoutServer(current, lay, path: url.path) else { continue }
+            let backup = try createBackupIfExists(for: url)
+            backupURL = backupURL ?? backup
+            try cleaned.write(to: url, options: .atomic)
+            changed.append(url.path)
         }
 
         if let settingsURL = lay.startHooksURL, fm.fileExists(atPath: settingsURL.path),
@@ -426,6 +487,30 @@ public enum HarnessInstaller {
         )
     }
 
+    /// The settings without our entry. Nil if they have none, so that the file stays as it is.
+    private static func withoutServer(_ data: Data, _ lay: HarnessLayout, path: String) throws -> Data? {
+        if lay.isTOML {
+            guard let text = String(data: data, encoding: .utf8) else { throw HarnessInstallerError.malformedConfig(path) }
+            let cleaned = ["[mcp_servers.\(serverKey)]", "[mcp_servers.\"\(serverKey)\"]", ignoredCodexHookHeader]
+                .reduce(text) { removeTomlSection(in: $0, header: $1) }
+            return cleaned == text ? nil : Data(cleaned.utf8)
+        }
+        guard var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw HarnessInstallerError.malformedConfig(path)
+        }
+        var found = false
+        for key in Set([lay.jsonRootKey, "mcpServers"]) {
+            guard var servers = root[key] as? [String: Any] else { continue }
+            if servers.removeValue(forKey: serverKey) != nil { found = true }
+            if key == "mcp", var nested = servers["servers"] as? [String: Any], nested.removeValue(forKey: serverKey) != nil {
+                servers["servers"] = nested
+                found = true
+            }
+            root[key] = servers
+        }
+        return found ? try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) : nil
+    }
+
     /// Adds or removes our start hook and keeps every other setting. Returns whether the file changed.
     private static func updateStartHooks(at settingsURL: URL, adding scriptPath: String?) throws -> Bool {
         let fm = FileManager.default
@@ -438,15 +523,12 @@ public enum HarnessInstaller {
         }
         var hooks = settings["hooks"] as? [String: Any] ?? [:]
         let existing = hooks["SessionStart"] as? [[String: Any]] ?? []
-        func isOurs(_ entry: [String: Any]) -> Bool {
-            (entry["hooks"] as? [[String: Any]] ?? []).contains { ($0["command"] as? String)?.contains(startScriptName) == true }
-        }
         var updated = existing
         if let scriptPath {
-            guard !existing.contains(where: isOurs) else { return false }
+            guard !existing.contains(where: isOurStartHook) else { return false }
             updated.append(["hooks": [["type": "command", "command": scriptPath, "timeout": 10, "statusMessage": "Loading memories"]]])
         } else {
-            updated.removeAll(where: isOurs)
+            updated.removeAll(where: isOurStartHook)
             guard updated.count != existing.count else { return false }
         }
         hooks["SessionStart"] = updated

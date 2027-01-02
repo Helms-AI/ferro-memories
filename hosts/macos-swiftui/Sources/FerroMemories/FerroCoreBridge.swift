@@ -38,7 +38,7 @@ public enum AppPillar: String, CaseIterable, Identifiable, Sendable {
         case .activitySleep: return "Activity & Sleep"
         case .synapse: return "Sharing"
         case .vaults: return "Vaults"
-        case .harnesses: return "Harnesses"
+        case .harnesses: return "Agents"
         case .settings: return "Settings"
         }
     }
@@ -54,7 +54,7 @@ public enum AppPillar: String, CaseIterable, Identifiable, Sendable {
         case "activity", "sleep", "inbox", "activity_sleep": return .activitySleep
         case "synapse", "mesh": return .synapse
         case "vaults", "rules": return .vaults
-        case "harnesses", "embedders": return .harnesses
+        case "agents", "harnesses", "embedders": return .harnesses
         case "settings": return .settings
         default: return .overview
         }
@@ -112,8 +112,6 @@ final class FerroMemoriesAppModel {
     // Version & revision counters so SwiftUI views react to live DB reloads
     var dataRevision: Int = 0
     var isSyncing: Bool = false
-    var isProbingRuntimes: Bool = false
-    var isDownloadingModel: Bool = false
     var isSyncingSynapse: Bool = false
 
     // Navigation, Theme & Workspace Customization
@@ -254,24 +252,17 @@ final class FerroMemoriesAppModel {
     /// The vault that the "one vault" and "isolated" lenses show.
     private var chosenVault: String?
 
-    // Harnesses, Smart Auto-Detect Embedders, CoreML & Keychain BYO Keys
-    var detectedHarnesses: [DetectedHarnessItem] = SmartAutoDetect.detectHarnesses()
-    var selectedHarnessId: String = ""
-    var harnessInstallMcp: Bool = true
-    var harnessInstallSkill: Bool = true
-    var harnessInstallHook: Bool = true
-    var harnessBackups: [URL] = []
-    var harnessStatusMessage: String = ""
-    var embedders: [EmbedderOption] = SmartAutoDetect.detectEmbedders()
-    var activeEmbedderId: String
-    var selectedCoreMlModel: String = "bge-small-en-v1.5" {
-        didSet { persistPreferencesIfReady() }
+    // Agents
+    private var foundAgents: [AgentsPresentation.Found] = []
+    var selectedHarnessId: String = "" {
+        didSet { if selectedHarnessId != oldValue { agentMessage = "" } }
     }
-    var coreMlStatusText: String = ""
-    var showByoKeySheet: Bool = false
-    var selectedByoVendor: ByoApiVendor = .openAI
-    var byoKeyDraft: String = ""
-    var byoKeyStatusMessage: String = ""
+    private(set) var agentMessage = ""
+    /// Keys from earlier versions. Nothing uses them.
+    private(set) var savedKeys: [ByoApiVendor] = []
+    /// Kept so that the preferences file stays readable for earlier versions.
+    private var activeEmbedderId: String
+    private var selectedCoreMlModel: String
 
     // Settings, Plugin Manifest Lockstep, CLI/MCP Help & Live Audit Log
     var graduatedPreview: String = ""
@@ -322,8 +313,7 @@ final class FerroMemoriesAppModel {
         self.stageAirlockEnabled = prefs.stageAirlockEnabled
         let parsedTransports = Set(prefs.enabledTransports.compactMap { SynapseTransportKind(rawValue: $0) })
         self.enabledTransports = parsedTransports.isEmpty ? [.gitRef] : parsedTransports
-        let coreMlModel = prefs.selectedCoreMlModel.components(separatedBy: " ").first ?? "bge-small-en-v1.5"
-        self.selectedCoreMlModel = coreMlModel
+        self.selectedCoreMlModel = prefs.selectedCoreMlModel
 
         self.activeLens = prefs.activeLens
         brainStore.activeLens = prefs.activeLens
@@ -360,14 +350,9 @@ final class FerroMemoriesAppModel {
         self.knownPolicyRevision = self.activePolicyRevision?.revision ?? 0
         self.consoleMessages = MemoryDialogueEngine.buildInitialBriefing(store: brainStore)
 
-        self.coreMlStatusText = Self.describeCoreMlStatus(modelId: coreMlModel)
         self.pluginLockstepLabel = Self.detectPluginLockstepLabel(repoRoot: resolvedRepo)
         self.cachedHelpLlms = HelpCatalog.helpLlmsString()
 
-        if let firstHarness = detectedHarnesses.first {
-            self.selectedHarnessId = firstHarness.id
-            self.refreshHarnessBackups()
-        }
 
         launchCoreBridge()
         syncCoreState()
@@ -501,7 +486,6 @@ final class FerroMemoriesAppModel {
         }
 
         // Background async probe of local LLM/embedding runtimes (Ollama/LM Studio/Magnitude)
-        refreshRuntimeProbesAsync()
         // Initial non-blocking transport health refresh
         refreshTransportHealth()
     }
@@ -637,10 +621,9 @@ final class FerroMemoriesAppModel {
         autoPruneEnabled = p.autoPruneEnabled
         stageAirlockEnabled = p.stageAirlockEnabled
         enabledTransports = Set(p.enabledTransports.compactMap { SynapseTransportKind(rawValue: $0) })
-        selectedCoreMlModel = p.selectedCoreMlModel.components(separatedBy: " ").first ?? "bge-small-en-v1.5"
+        selectedCoreMlModel = p.selectedCoreMlModel
         activeLens = p.activeLens
         activeEmbedderId = p.activeEmbedderId
-        coreMlStatusText = Self.describeCoreMlStatus(modelId: selectedCoreMlModel)
         onTrayChanged?()
     }
 
@@ -696,12 +679,6 @@ final class FerroMemoriesAppModel {
         } else {
             pinnedPillars.insert(pillar)
         }
-        persistPreferencesIfReady()
-    }
-
-    func updateCoreMlModel(_ modelId: String) {
-        selectedCoreMlModel = modelId
-        coreMlStatusText = Self.describeCoreMlStatus(modelId: modelId)
         persistPreferencesIfReady()
     }
 
@@ -1640,141 +1617,52 @@ final class FerroMemoriesAppModel {
         statusBanner = "Deleted the rule"
     }
 
-    // MARK: - Harnesses, Installer, Rollback, Embedders & Keychain BYO Keys
+    // MARK: - Agents
 
-    func selectEmbedder(_ id: String) {
-        activeEmbedderId = id
-        store.activeEmbedderId = id
-        persistPreferencesIfReady()
-        sendCoreCommand(["op": "select", "id": "embedder", "value": id])
-        syncCoreState()
-    }
-
-    func rescanHarnesses() {
-        detectedHarnesses = SmartAutoDetect.detectHarnesses()
-        embedders = SmartAutoDetect.detectEmbedders()
-        refreshHarnessBackups()
-        refreshRuntimeProbesAsync()
-        statusBanner = "Scanned \(detectedHarnesses.count) harnesses & \(embedders.count) embedders"
-    }
-
-    func refreshRuntimeProbesAsync() {
-        guard !isProbingRuntimes else { return }
-        isProbingRuntimes = true
-        Task.detached { [weak self] in
-            let updatedEmbedders = await SmartAutoDetect.detectEmbeddersAsync()
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                self.embedders = updatedEmbedders
-                self.isProbingRuntimes = false
-            }
-        }
-    }
-
-    func refreshHarnessBackups() {
-        guard !selectedHarnessId.isEmpty else { harnessBackups = []; return }
-        harnessBackups = HarnessInstaller.listBackups(harnessId: selectedHarnessId)
-    }
-
-    func installSelectedHarness() {
-        guard !selectedHarnessId.isEmpty else { return }
-        let opts = HarnessInstallOptions(
-            includeMcp: harnessInstallMcp,
-            includeSkill: harnessInstallSkill,
-            includePrimingHook: harnessInstallHook,
-            serverCommand: HarnessInstaller.resolveDefaultServerCommand()
+    var agentsPresentation: AgentsPresentation {
+        AgentsPresentation(
+            found: foundAgents, selectedID: selectedHarnessId,
+            home: FileManager.default.homeDirectoryForCurrentUser, modelIsReady: meaningSearch != nil
         )
+    }
+
+    func refreshAgents() {
+        foundAgents = SmartAutoDetect.detectHarnesses().map {
+            .init(id: $0.id, name: $0.displayName, connection: HarnessInstaller.connection(harnessId: $0.id), files: HarnessInstaller.connectionFiles(for: $0.id))
+        }
+        savedKeys = ByoApiVendor.allCases.filter { keychainStore.hasSecret(account: $0.keychainAccount) }
+    }
+
+    func connectSelectedAgent() {
+        changeSelectedAgent(command: "harness_install", done: { "\($0) is connected. Start a new session to use it." }) {
+            _ = try HarnessInstaller.install(harnessId: $0)
+        }
+    }
+
+    func disconnectSelectedAgent() {
+        changeSelectedAgent(command: "harness_uninstall", done: { "\($0) is disconnected. Your memories stay." }) {
+            _ = try HarnessInstaller.uninstall(harnessId: $0)
+        }
+    }
+
+    private func changeSelectedAgent(command: String, done: (String) -> String, _ change: (String) throws -> Void) {
+        guard let agent = agentsPresentation.selected else { return }
+        selectedHarnessId = agent.id
         do {
-            let res = try HarnessInstaller.install(harnessId: selectedHarnessId, options: opts)
-            detectedHarnesses = SmartAutoDetect.detectHarnesses()
-            refreshHarnessBackups()
-            let backupNote = res.backupURL.map { " · backup saved (\((URL(fileURLWithPath: $0)).lastPathComponent))" } ?? ""
-            harnessStatusMessage = "Installed \(res.harnessId)\(backupNote)"
-            statusBanner = harnessStatusMessage
-            recordAudit(command: "harness_install", detail: harnessStatusMessage, ok: true)
+            try change(agent.id)
+            agentMessage = done(agent.name)
+            recordAudit(command: command, detail: agentMessage, ok: true)
         } catch {
-            harnessStatusMessage = "Install failed: \(error.localizedDescription)"
-            statusBanner = harnessStatusMessage
-            recordAudit(command: "harness_install", detail: error.localizedDescription, ok: false, errorCode: "E_INSTALL_FAILED")
+            agentMessage = "That didn't work: \(error.localizedDescription)"
+            recordAudit(command: command, detail: error.localizedDescription, ok: false, errorCode: "E_INSTALL_FAILED")
         }
+        refreshAgents()
     }
 
-    func uninstallSelectedHarness() {
-        guard !selectedHarnessId.isEmpty else { return }
-        do {
-            let res = try HarnessInstaller.uninstall(harnessId: selectedHarnessId)
-            detectedHarnesses = SmartAutoDetect.detectHarnesses()
-            refreshHarnessBackups()
-            harnessStatusMessage = "Uninstalled \(res.harnessId)"
-            statusBanner = harnessStatusMessage
-            recordAudit(command: "harness_uninstall", detail: harnessStatusMessage, ok: true)
-        } catch {
-            harnessStatusMessage = "Uninstall failed: \(error.localizedDescription)"
-        }
-    }
-
-    func rollbackSelectedHarness(backupURL: URL) {
-        let layout = HarnessInstaller.layout(for: selectedHarnessId)
-        do {
-            try HarnessInstaller.rollback(backupURL: backupURL, to: layout.configURL)
-            detectedHarnesses = SmartAutoDetect.detectHarnesses()
-            harnessStatusMessage = "Rolled back \(selectedHarnessId) to \(backupURL.lastPathComponent)"
-            statusBanner = harnessStatusMessage
-            recordAudit(command: "harness_rollback", detail: harnessStatusMessage, ok: true)
-        } catch {
-            harnessStatusMessage = "Rollback failed: \(error.localizedDescription)"
-        }
-    }
-
-    func downloadCoreMlModel() {
-        guard !isDownloadingModel else { return }
-        isDownloadingModel = true
-        let modelId = selectedCoreMlModel
-        coreMlStatusText = "Downloading \(modelId)…"
-        Task.detached { [weak self] in
-            let embedder = CoreMlMlxEmbedder(modelId: modelId)
-            do {
-                let dest = try await embedder.downloadAndVerify()
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.isDownloadingModel = false
-                    self.coreMlStatusText = "Verified on disk: \(dest.lastPathComponent)"
-                    self.embedders = SmartAutoDetect.detectEmbedders()
-                    self.recordAudit(command: "embedder_download", detail: "Verified \(modelId)", ok: true)
-                }
-            } catch {
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.isDownloadingModel = false
-                    self.coreMlStatusText = "Download failed: \(error.localizedDescription)"
-                }
-            }
-        }
-    }
-
-    func hasByoKey(for vendor: ByoApiVendor) -> Bool {
-        keychainStore.hasSecret(account: vendor.keychainAccount)
-    }
-
-    func saveByoKey() {
-        let key = byoKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return }
-        do {
-            try keychainStore.setSecret(key, account: selectedByoVendor.keychainAccount)
-            byoKeyDraft = "" // Zero echo / immediately cleared from memory
-            byoKeyStatusMessage = "Saved \(selectedByoVendor.displayName) key to macOS Keychain"
-            embedders = SmartAutoDetect.detectEmbedders()
-            recordAudit(command: "keychain_set", detail: "Updated \(selectedByoVendor.rawValue) credential", ok: true)
-        } catch {
-            byoKeyStatusMessage = "Keychain write failed: \(error.localizedDescription)"
-        }
-    }
-
-    func deleteByoKey(for vendor: ByoApiVendor) {
-        keychainStore.deleteSecret(account: vendor.keychainAccount)
-        byoKeyStatusMessage = "Removed \(vendor.displayName) key from Keychain"
-        embedders = SmartAutoDetect.detectEmbedders()
-        recordAudit(command: "keychain_delete", detail: "Removed \(vendor.rawValue) credential", ok: true)
+    func removeSavedKey(_ key: ByoApiVendor) {
+        keychainStore.deleteSecret(account: key.keychainAccount)
+        recordAudit(command: "keychain_delete", detail: "Removed \(key.rawValue) credential", ok: true)
+        refreshAgents()
     }
 
     // MARK: - Settings Self-Check, Help & Audit
@@ -1845,17 +1733,6 @@ final class FerroMemoriesAppModel {
             cur = parent
         }
         return nil
-    }
-
-    private static func describeCoreMlStatus(modelId: String) -> String {
-        let embedder = CoreMlMlxEmbedder(modelId: modelId)
-        switch embedder.status() {
-        case .notDownloaded: return "Not downloaded · ready to fetch (\(embedder.spec.approximateSizeMB) MB)"
-        case .ready(let path, let format): return "Ready on disk (\(format)): \(URL(fileURLWithPath: path).lastPathComponent)"
-        case .loaded(let path): return "Loaded CoreML: \(URL(fileURLWithPath: path).lastPathComponent)"
-        case .checksumFailed(let expected, let actual): return "Checksum mismatch (\(expected.prefix(8)) != \(actual.prefix(8)))"
-        case .invalidPath: return "Invalid model path"
-        }
     }
 
     private static func detectPluginLockstepLabel(repoRoot: URL?) -> String {
