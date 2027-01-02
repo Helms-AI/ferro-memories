@@ -175,7 +175,7 @@ struct FerroMemoriesRootShell: View {
                 case .search: SearchScreen(model: model)
                 case .activitySleep: SleepScreen(model: model)
                 case .synapse: SharingScreen(model: model)
-                case .vaults: VaultsRoutingView(model: model)
+                case .vaults: VaultsScreen(model: model)
                 case .harnesses: HarnessEmbedderView(model: model)
                 case .settings: SettingsCliMcpView(model: model)
                 }

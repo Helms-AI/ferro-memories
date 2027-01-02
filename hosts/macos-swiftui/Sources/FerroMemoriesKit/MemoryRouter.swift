@@ -123,6 +123,8 @@ public struct Placement: Sendable, Equatable {
     public let ring: TrustRing
     /// As far as the memory may travel, whoever chose.
     public let limit: TrustRing
+    /// The rule that decided, if one of the user's rules did.
+    public let ruleID: String?
     public var isIsolated: Bool { MemoryRouter.isIsolatedVault(vaultId) }
 
     /// The same memory, moved closer if it goes further than the rules allow.
@@ -247,11 +249,11 @@ public struct MemoryRouter: Codable, Sendable, Equatable {
             let rule = userRules.first { $0.id == trace.matchedRuleId }
             let policy = repoPolicies.first { path.contains($0.repoMatch) || atom.repoSlug.contains($0.repoMatch) }
             let isLimit = trace.matchedLayer == "user_rule" && rule?.isCatchAll != true
-            return Placement(vaultId: trace.vaultId, ring: ring, limit: isLimit ? ring : policy?.maxRing ?? .ring3Ecosystem)
+            return Placement(vaultId: trace.vaultId, ring: ring, limit: isLimit ? ring : policy?.maxRing ?? .ring3Ecosystem, ruleID: rule?.id)
         }
         return placements.min { a, b in
             (a.isIsolated ? 0 : 1, a.limit.rawValue, a.ring.rawValue) < (b.isIsolated ? 0 : 1, b.limit.rawValue, b.ring.rawValue)
-        } ?? Placement(vaultId: "personal", ring: .ring1Personal, limit: .ring3Ecosystem)
+        } ?? Placement(vaultId: "personal", ring: .ring1Personal, limit: .ring3Ecosystem, ruleID: nil)
     }
 
     /// Returns a router enriched with `<repoRoot>/.ferro-memories.toml` and `<repoRoot>/.memoriesignore`.

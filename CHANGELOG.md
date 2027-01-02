@@ -23,6 +23,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Portable checks, independent review, source invalidation and replacement history for project knowledge. Existing records are preserved as observations.
 
 ### Changed
+- **The Vaults screen says in plain words how far each memory may travel.** It lists the rules in order, with the number of memories each one decides. If older memories go further than the rules allow, one button moves them closer. "Try a file" answers while you type.
+- Choosing a vault shows only what is in it. Before, the isolated lens always showed the vault `isolated-client`.
+- Editing a rule keeps the conditions that the form doesn't show.
 - The Graph screen is now **Map**. It shows the folders and files of a project, how many memories each file has, and which ones are outdated. Choose a file to read its memories. Beside the map are the folders that no memory mentions yet. The 3D view, its path tracer and its export are gone.
 - The Activity & Sleep screen now says what the last sleep did, and lists the memories that are set aside, each with its reason and **Bring back**. Below them is what your agents taught it. The settings say in plain words when sleep runs and what it may do.
 - The choice of a language model for sleep is gone from the app. Sleep never used one.
